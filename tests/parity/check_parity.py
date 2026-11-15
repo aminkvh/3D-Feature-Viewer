@@ -1,0 +1,71 @@
+"""Checks that data.js, plugins/ufv_core.py and the VMD GUI agree on shared definitions.
+
+Run: py -3.12 tests/parity/check_parity.py   (exit 0 = parity, 1 = drift report)
+"""
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+# (path into dump_js.js output, name in ufv_core.py). Later tasks append here.
+PARITY = [
+    ("AF_CATEGORIES", "AF_COLORS"),
+    ("SUBST_CATEGORIES", "SUBST_COLORS"),
+]
+# (classifier key in dump_js.js output, function in ufv_core.py)
+CLASSIFIERS = [("classifyAf", "_classify_af")]
+# (key in ::ufv::gui::FACTOK, name in ufv_core.py)
+TOKEN_LISTS = [("af", "ANN_AF_TOKENS"), ("sub", "ANN_SUB_TOKENS")]
+
+
+def load_core():
+    spec = importlib.util.spec_from_file_location("ufv_core", os.path.join(ROOT, "plugins", "ufv_core.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def dump_js():
+    out = subprocess.run(["node", os.path.join(ROOT, "tests", "parity", "dump_js.js")],
+                         capture_output=True, text=True, encoding="utf-8", check=True)
+    return json.loads(out.stdout)
+
+
+def tcl_token_list(tcl, key):
+    m = re.search(r"set ::ufv::gui::FACTOK \[dict create(.*?)\n\s*alias", tcl, re.S)
+    if not m:
+        return None
+    m = re.search(r"(?<![\w])%s \{([^{}]*)\}" % re.escape(key), m.group(1))
+    return m.group(1).split() if m else None
+
+
+def main():
+    js, core, errors = dump_js(), load_core(), []
+    for js_name, py_name in PARITY:
+        j, p = list(js[js_name].items()), list(getattr(core, py_name).items())
+        if j != p:
+            errors.append("%s vs %s differ:\n  js: %s\n  py: %s" % (js_name, py_name, j, p))
+    for key, fn in CLASSIFIERS:
+        for x, expected in js["classifiers"][key]:
+            got = getattr(core, fn)(x)
+            if got != expected:
+                errors.append("%s(%r): js=%r py=%r" % (fn, x, expected, got))
+    with open(os.path.join(ROOT, "plugins", "vmd", "ufv_gui.tcl"), encoding="utf-8") as fh:
+        tcl = fh.read()
+    for key, py_name in TOKEN_LISTS:
+        t, p = tcl_token_list(tcl, key), list(getattr(core, py_name))
+        if t != p:
+            errors.append("ufv_gui.tcl FACTOK %s vs %s differ:\n  tcl: %s\n  py:  %s" % (key, py_name, t, p))
+    if errors:
+        print("PARITY FAIL\n" + "\n".join(errors))
+        return 1
+    print("PARITY OK (%d tables, %d classifier, %d token lists)" % (len(PARITY), len(CLASSIFIERS), len(TOKEN_LISTS)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

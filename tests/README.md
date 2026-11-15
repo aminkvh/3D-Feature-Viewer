@@ -1,0 +1,9 @@
+# Tests
+
+Run from the repo root (Windows: `py -3.12`, Node 20 on PATH).
+
+- Parity (data.js vs `plugins/ufv_core.py` vs VMD GUI tokens): `py -3.12 tests/parity/check_parity.py`
+- Python core baseline: `py -3.12 -m unittest discover tests/py`
+- JS loaders (`tests/js/load.js`: `loadDataProcessor()`, `loadApi()`) are used by the parity dump and by JS tests: `node tests/parity/dump_js.js`
+
+Add new shared tables, classifiers or token lists to the `PARITY`, `CLASSIFIERS` and `TOKEN_LISTS` registries in `tests/parity/check_parity.py`.
