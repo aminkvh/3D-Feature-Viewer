@@ -592,6 +592,8 @@ const DataProcessor = {
     },
 
     // ---- ClinVar link-outs and on-demand details (api.js getClinvarSummary; NCBI is contacted only on a click) -----
+    CLINVAR_FAIL_TTL_MS: 60000,  // after a network failure NCBI is not asked again for this long (host-level negative cache)
+    CLINVAR_TIMEOUT_MS: 15000,   // a hung request is given up after this long
     CLINVAR_RETRY_MS: 1000,      // one retry of a 429 after this long
     CLINVAR_MIN_GAP_MS: 334,     // NCBI E-utilities allow 3 requests/s without an API key: spaced >= 334 ms apart
     CLINVAR_URL: 'https://www.ncbi.nlm.nih.gov/clinvar/',
@@ -615,6 +617,11 @@ const DataProcessor = {
     /** An NCBI esummary (db=clinvar) -> {rcv, vcv, version, reviewStatus, lastEvaluated, condition, url, stars, rcvs} | {error}.
      *  Reads germline_classification (newer records), else clinical_significance (older). `uid` picks the record; the
      *  first listed uid is used when it is absent. The record is per variation: every RCV of it shares one summary. */
+    _clinvarVariationUrl(vcv) {
+        const m = /^VCV0*(\d+)$/.exec(String(vcv || ''));
+        return m ? `${this.CLINVAR_URL}variation/${m[1]}/` : '';
+    },
+
     clinvarSummary(j, rcv, uid) {
         const res = j && j.result;
         const rec = res && ((uid != null && res[uid]) || (res.uids && res.uids.length && res[res.uids[0]]));
@@ -626,7 +633,7 @@ const DataProcessor = {
         const sub = rec.supporting_submissions || {};
         return { rcv, vcv: rec.accession || '', version: rec.accession_version || rec.accession || '', reviewStatus,
             lastEvaluated: this._clinvarDate(cls.last_evaluated), condition: names.join('; '),
-            url: `${this.CLINVAR_URL}${rcv}/`, stars: this._clinvarStars([reviewStatus]), rcvs: (sub.rcv || []).slice() };
+            url: `${this.CLINVAR_URL}${rcv}/`, variationUrl: this._clinvarVariationUrl(rec.accession), stars: this._clinvarStars([reviewStatus]), rcvs: (sub.rcv || []).slice() };
     },
 
     _starsText(stars, status) {

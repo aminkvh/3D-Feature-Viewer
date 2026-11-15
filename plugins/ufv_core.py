@@ -366,7 +366,7 @@ def _release_unknown(url):
     return _cache_read(url + "#release", stale=True) is None
 
 
-def _http_get(url):
+def _http_get(url, timeout=60):
     if _OFFLINE:
         raise OSError("offline (UFV_OFFLINE=1)")
     ureq = _urlreq()
@@ -374,14 +374,14 @@ def _http_get(url):
     host = urllib.parse.urlparse(url).hostname
     if host not in _SSL_FALLBACK["hosts"]:
         try:
-            with ureq.urlopen(req, timeout=60, context=_ssl_default()) as r:
+            with ureq.urlopen(req, timeout=timeout, context=_ssl_default()) as r:
                 _note_release(url, r)
                 return r.read()
         except Exception as exc:
             if not _is_cert_error(exc) or not _ssl_fallback_context():
                 raise
     ctx = _ssl_fallback_context()
-    with ureq.urlopen(req, timeout=60, context=ctx) as r:
+    with ureq.urlopen(req, timeout=timeout, context=ctx) as r:
         _note_release(url, r)
         data = r.read()
     _SSL_FALLBACK["hosts"].add(host)      # verified with the fallback: use it straight away next time
@@ -1267,12 +1267,13 @@ def gnomad_merge_for(uid):
 # NCBI E-utilities: the ClinVar accession and tool=3DFeatureViewer are the only things sent (no email, no other user data),
 # and only on an explicit command. esearch (RCV -> variation uid) then esummary; spaced >= CLINVAR_MIN_GAP_MS apart (3 requests/s
 # without an API key) and cached per session. One esummary covers every RCV of its variation (the summary is the variation's
-# germline classification). Results are {"error"} dicts, never raised; network failures are remembered for CLINVAR_FAIL_TTL seconds.
+# germline classification). Results are {"error"} dicts, never raised; a network failure is remembered per host for CLINVAR_FAIL_TTL_MS.
 CLINVAR_MIN_GAP_MS = 334
 CLINVAR_URL = "https://www.ncbi.nlm.nih.gov/clinvar/"
 CLINVAR_EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 CLINVAR_TOOL = "3DFeatureViewer"
-CLINVAR_FAIL_TTL = 60.0
+CLINVAR_FAIL_TTL_MS = 60000   # after a network failure NCBI is not asked again for this long (host-level negative cache)
+CLINVAR_TIMEOUT_MS = 15000    # eutils replies are small: a hung request is given up after this long
 CLINVAR_RETRY_MS = 1000     # one 429 is retried once after this long (NCBI's limit is per IP, shared with other tools)
 _RE_RCV = re.compile(r"RCV[0-9]+")
 
@@ -1291,6 +1292,12 @@ def _clinvar_date(d):
     """'2024/09/06 00:00' (or 2024-09-06) -> '2024-09-06'; '' when absent or malformed."""
     m = re.match(r"([0-9]{4})[/-]([0-9]{2})[/-]([0-9]{2})", str(d or ""))
     return "%s-%s-%s" % m.groups() if m else ""
+
+
+def _clinvar_variation_url(vcv):
+    """'VCV000012374' -> 'https://www.ncbi.nlm.nih.gov/clinvar/variation/12374/' (lists every RCV of the variation); '' otherwise."""
+    m = re.fullmatch(r"VCV0*([0-9]+)", str(vcv or ""))
+    return "%svariation/%s/" % (CLINVAR_URL, m.group(1)) if m else ""
 
 
 def clinvar_parse_summary(j, rcv, uid=None):
@@ -1313,7 +1320,8 @@ def clinvar_parse_summary(j, rcv, uid=None):
     status = str(cls.get("review_status") or "")
     return {"rcv": rcv, "vcv": rec.get("accession") or "", "version": rec.get("accession_version") or rec.get("accession") or "",
             "reviewStatus": status, "lastEvaluated": _clinvar_date(cls.get("last_evaluated")), "condition": "; ".join(names),
-            "url": "%s%s/" % (CLINVAR_URL, rcv), "stars": _clinvar_stars([status]),
+            "url": "%s%s/" % (CLINVAR_URL, rcv), "variationUrl": _clinvar_variation_url(rec.get("accession")),
+            "stars": _clinvar_stars([status]),
             "rcvs": list((rec.get("supporting_submissions") or {}).get("rcv") or [])}
 
 
@@ -1331,11 +1339,11 @@ def clinvar_detail_text(s, ebi_stars=None):
 
 
 def _clinvar_get(url):
-    return _http_get(url)
+    return _http_get(url, CLINVAR_TIMEOUT_MS / 1000.0)
 
 
 _CLINVAR_HOOKS = {"get": _clinvar_get, "now": time.monotonic, "sleep": time.sleep}
-_CLINVAR = {"rcv_uid": {}, "summaries": {}, "fail": {}, "last": None}
+_CLINVAR = {"rcv_uid": {}, "summaries": {}, "fail": None, "last": None}
 _CLINVAR_LOCK = threading.Lock()
 
 
@@ -1343,7 +1351,7 @@ def _clinvar_reset():
     with _CLINVAR_LOCK:
         _CLINVAR["rcv_uid"].clear()
         _CLINVAR["summaries"].clear()
-        _CLINVAR["fail"].clear()
+        _CLINVAR["fail"] = None
         _CLINVAR["last"] = None
     _CLINVAR_HOOKS.update(get=_clinvar_get, now=time.monotonic, sleep=time.sleep)
 
@@ -1352,8 +1360,8 @@ def _clinvar_json(path):
     """One throttled eutils call -> parsed JSON dict or {"error": rate_limited | network}. The caller holds _CLINVAR_LOCK
     (which also serialises requests: the throttle is per client)."""
     h = _CLINVAR_HOOKS
-    t = _CLINVAR["fail"].get(path)
-    if t is not None and h["now"]() - t < CLINVAR_FAIL_TTL:
+    t = _CLINVAR["fail"]
+    if t is not None and h["now"]() - t < CLINVAR_FAIL_TTL_MS / 1000.0:
         return {"error": "network"}
     for attempt in (0, 1):
         if _CLINVAR["last"] is not None:
@@ -1370,9 +1378,9 @@ def _clinvar_json(path):
                     h["sleep"](CLINVAR_RETRY_MS / 1000.0)
                     continue
                 return {"error": "rate_limited"}
-            _CLINVAR["fail"][path] = h["now"]()
+            _CLINVAR["fail"] = h["now"]()
             return {"error": "network"}
-        _CLINVAR["fail"].pop(path, None)
+        _CLINVAR["fail"] = None
         return j if isinstance(j, dict) else {"error": "network"}
 
 
@@ -1408,47 +1416,67 @@ def clinvar_summary(rcv, uniprot_acc=None):
 
 
 def clinvar_position(ann, pos):
-    """`ufv_clinvar <pos>`: for each variant at `pos` with RCV xrefs -> [{change, stars, items: [{rcv, url, summary, error}]}].
-    Contacts NCBI (on this explicit command only) once per variation: sibling RCVs are answered from the first summary."""
-    out = []
+    """`ufv_clinvar <pos>`: for each variant at `pos` with RCV xrefs -> ([{change, stars, rcvs, summary, error}], stop) where stop is the
+    error that ended the run (None | 'network' | 'rate_limited'). NCBI is asked once per variation (the summary is per variation, so the
+    first RCV that answers serves them all); on the first network / rate-limit error it stops: no further request is made."""
+    out, stop = [], None
     for v in ann.get("variants") or []:
         ids = clinvar_ids(v)
         if v.get("position") != pos or not ids:
             continue
-        items = []
+        row = {"change": "%s%d%s" % (v.get("wildType") or "?", pos, v.get("mutant") or "?"), "stars": v.get("clinvarStars"),
+               "rcvs": ids, "summary": None, "error": ""}
+        out.append(row)
+        if stop:
+            row["error"] = "skipped"
+            continue
         for rid in ids:
             s = clinvar_summary(rid, ann.get("uid"))
-            items.append({"rcv": rid, "url": "%s%s/" % (CLINVAR_URL, rid), "summary": None if s.get("error") else s,
-                          "error": s.get("error") or ""})
-        out.append({"change": "%s%d%s" % (v.get("wildType") or "?", pos, v.get("mutant") or "?"),
-                    "stars": v.get("clinvarStars"), "items": items})
-    return out
+            if not s.get("error"):
+                row["summary"], row["error"] = s, ""
+                break
+            row["error"] = s["error"]
+            if s["error"] in ("network", "rate_limited"):
+                stop = s["error"]
+                break
+    return out, stop
 
 
 CLINVAR_ERROR_TEXT = {"network": "request failed", "not_found": "not found at NCBI", "rate_limited": "NCBI rate limit - try again shortly",
                       "accession": "not an RCV accession"}
+CLINVAR_STOP_TEXT = {"network": "NCBI is unreachable - the remaining ClinVar details were skipped; try again later.",
+                     "rate_limited": "NCBI is rate-limiting requests - the remaining ClinVar details were skipped; try again shortly."}
+CLINVAR_RCV_LINKS_MAX = 5
 
 
-def clinvar_lines(rows, pos=None):
-    """The text `ufv_clinvar` prints (PyMOL and VMD alike): per variant 'R175H', then per RCV its link and the ClinVar details."""
+def clinvar_lines(rows, pos=None, stop=None):
+    """The text `ufv_clinvar` prints (PyMOL and VMD alike): per variant 'R175H', one line with its RCV links (the first
+    CLINVAR_RCV_LINKS_MAX, then '...' and the variation page when there are more), one ClinVar details line (the summary is per variation)."""
     if not rows:
         return ["no ClinVar accessions at position %d." % pos] if pos is not None else ["no ClinVar accessions."]
     out = []
     for r in rows:
         out.append(r["change"])
-        for it in r["items"]:
-            out.append("  %s  %s" % (it["rcv"], it["url"]))
-            out.append("    " + (clinvar_detail_text(it["summary"], r["stars"]) if it["summary"]
-                                 else "ClinVar details unavailable (%s)" % CLINVAR_ERROR_TEXT.get(it["error"], it["error"])))
+        ids, s = r["rcvs"], r["summary"]
+        line = "  RCVs (%d): %s" % (len(ids), " ".join("%s%s/" % (CLINVAR_URL, i) for i in ids[:CLINVAR_RCV_LINKS_MAX]))
+        if len(ids) > CLINVAR_RCV_LINKS_MAX:
+            line += " ..." + ((" (all: %s)" % s["variationUrl"]) if s and s.get("variationUrl") else "")
+        out.append(line)
+        if r["error"] == "skipped":
+            continue
+        out.append("  " + (clinvar_detail_text(s, r["stars"]) if s
+                           else "ClinVar details unavailable (%s)" % CLINVAR_ERROR_TEXT.get(r["error"], r["error"])))
+    if stop:
+        out.append(CLINVAR_STOP_TEXT[stop])
     return out
 
+
 def clinvar_report(uid, pos):
-    """`ufv_clinvar <pos>` for `uid` -> {uid, pos, lines, n}: the text both plugins print (variants at `pos` with RCV xrefs: RCV, link,
-    review status + stars, last evaluated, condition). Contacts NCBI only here, on the explicit command."""
+    """`ufv_clinvar <pos>` for `uid` -> {uid, pos, lines, n}: the text both plugins print. Contacts NCBI only here, on the explicit command."""
     ann = fetch_annotations(uid)
-    rows = clinvar_position(ann, int(pos))
-    return {"uid": ann.get("uid") or uid, "pos": int(pos), "n": sum(len(r["items"]) for r in rows),
-            "lines": ["ClinVar details, %s position %d:" % (ann.get("uid") or uid, int(pos))] + clinvar_lines(rows, int(pos))}
+    rows, stop = clinvar_position(ann, int(pos))
+    return {"uid": ann.get("uid") or uid, "pos": int(pos), "n": len(rows),
+            "lines": ["ClinVar details, %s position %d:" % (ann.get("uid") or uid, int(pos))] + clinvar_lines(rows, int(pos), stop)}
 
 
 # ---- MaveDB deep mutational scanning (data.js DMS_* / maveOffset / aggregateDms; api.js searchMaveScoreSets) ----------

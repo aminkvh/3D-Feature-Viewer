@@ -53,6 +53,8 @@ assert.strictEqual(DP.clinvarDetailText(sum, 3), 'ClinVar now: \u2605\u2605\u260
 assert.strictEqual(DP.clinvarDetailText(sum, null), DP.clinvarDetailText(sum, 3));
 assert.strictEqual(DP.clinvarDetailText(sum, 2), DP.clinvarDetailText(sum, 3) + '; UniProt/EBI: \u2605\u2605\u2606\u2606');
 assert.ok(/^ClinVar now: no review status/.test(DP.clinvarDetailText(none, 1)));
+assert.strictEqual(sum.variationUrl, 'https://www.ncbi.nlm.nih.gov/clinvar/variation/12374/');
+assert.strictEqual(none.variationUrl, 'https://www.ncbi.nlm.nih.gov/clinvar/variation/9/');
 
 // ---- getClinvarSummary: request shape, throttle, cache, shared RCVs, errors, provenance ----
 let calls = [], clock = 5000000, sleeps = [], reply;
@@ -65,6 +67,7 @@ reply = url => ok(/esearch/.test(url) ? esearch : esummary);
 
 (async () => {
     assert.strictEqual(DP.CLINVAR_MIN_GAP_MS, 334);
+    assert.strictEqual(DP.CLINVAR_TIMEOUT_MS, 15000);
     Api.provenance.reset();
     const r = await Api.getClinvarSummary('RCV000013173', 'P04637');
     assert.strictEqual(calls.length, 2);
@@ -111,6 +114,12 @@ reply = url => ok(/esearch/.test(url) ? esearch : esummary);
     Api._clinvarHooks.reset(); calls = [];
     reply = () => { throw new TypeError('offline'); };
     assert.strictEqual((await Api.getClinvarSummary('RCV000000021')).error, 'network');
+    // host-level negative cache: a different RCV is not asked while NCBI is known to be unreachable
+    const nFail = calls.length;
+    assert.strictEqual((await Api.getClinvarSummary('RCV000000022')).error, 'network');
+    assert.strictEqual((await Api.getClinvarSummary('RCV000000023')).error, 'network');
+    assert.strictEqual(calls.length, nFail, 'no request during the negative-cache window');
+    clock += DP.CLINVAR_FAIL_TTL_MS + 1;
     reply = () => ok({ esearchresult: { idlist: [] } });
     assert.strictEqual((await Api.getClinvarSummary('RCV000000021')).error, 'not_found');
     reply = url => ok(/esearch/.test(url) ? esearch : esummary);

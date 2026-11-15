@@ -1504,8 +1504,8 @@ const UFVApi = (() => {
     const CLINVAR_TOOL = '3DFeatureViewer';
     const _clinvarHooks = {
         now: () => Date.now(), sleep: ms => new Promise(r => setTimeout(r, ms)),
-        last: null, chain: Promise.resolve(), rcvUid: new Map(), summaries: new Map(),    // RCV -> variation uid; uid -> Promise<esummary>
-        reset() { this.last = null; this.chain = Promise.resolve(); this.rcvUid.clear(); this.summaries.clear(); },
+        last: null, failAt: null, chain: Promise.resolve(), rcvUid: new Map(), summaries: new Map(),    // RCV -> variation uid; uid -> Promise<esummary>
+        reset() { this.last = null; this.failAt = null; this.chain = Promise.resolve(); this.rcvUid.clear(); this.summaries.clear(); },
     };
     // Wait for this request's turn (serialised, so concurrent callers also stay spaced).
     function _clinvarSlot() {
@@ -1519,15 +1519,22 @@ const UFVApi = (() => {
     }
     // One 429 (NCBI's limit is per IP, shared with other tools) is retried once after CLINVAR_RETRY_MS.
     async function _clinvarJson(path) {
+        const h = _clinvarHooks;
         for (let attempt = 0; ; attempt++) {
+            // host-level negative cache: after a network failure NCBI is not asked again for CLINVAR_FAIL_TTL_MS
+            if (h.failAt !== null && h.now() - h.failAt < DataProcessor.CLINVAR_FAIL_TTL_MS) return { error: 'network' };
             await _clinvarSlot();
             let res;
-            try { res = await fetch(`${CLINVAR_EUTILS}/${path}&retmode=json&tool=${CLINVAR_TOOL}`); } catch (_) { return { error: 'network' }; }
+            try {
+                const opts = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(DataProcessor.CLINVAR_TIMEOUT_MS) } : undefined;
+                res = await fetch(`${CLINVAR_EUTILS}/${path}&retmode=json&tool=${CLINVAR_TOOL}`, opts);
+            } catch (_) { h.failAt = h.now(); return { error: 'network' }; }
             if (res.status === 429) {
                 if (attempt === 0) { await _clinvarHooks.sleep(DataProcessor.CLINVAR_RETRY_MS); continue; }
                 return { error: 'rate_limited' };
             }
-            if (!res.ok) return { error: 'network' };
+            if (!res.ok) { h.failAt = h.now(); return { error: 'network' }; }
+            h.failAt = null;
             try { return (await res.json()) || {}; } catch (_) { return { error: 'network' }; }
         }
     }

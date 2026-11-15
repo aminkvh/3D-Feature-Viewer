@@ -161,7 +161,7 @@ class ClinvarLink(unittest.TestCase):
         n = len(net.calls)
         self.assertEqual(core.clinvar_summary("RCV000000021")["error"], "network")
         self.assertEqual(len(net.calls), n, "network failure is negative-cached")
-        net.t += core.CLINVAR_FAIL_TTL + 1
+        net.t += core.CLINVAR_FAIL_TTL_MS / 1000.0 + 1
         net.reply = lambda url: {"esearchresult": {"idlist": []}}
         self.assertEqual(core.clinvar_summary("RCV000000021")["error"], "not_found")
         net.reply = self._live
@@ -169,21 +169,49 @@ class ClinvarLink(unittest.TestCase):
 
     def test_position_rows_and_lines(self):
         net = Net(self._live).install()
+        many = ["RCV%09d" % i for i in (13173, 131301, 204931, 213054, 239398, 421746, 785352)]
         ann = {"uid": "P04637", "variants": [
-            {"position": 175, "wildType": "R", "mutant": "H", "clinvarStars": 3, "xrefs": [
-                {"name": "ClinVar", "id": "RCV000013173"}, {"name": "ClinVar", "id": "RCV000131301"}]},
+            {"position": 175, "wildType": "R", "mutant": "H", "clinvarStars": 3, "xrefs": [{"name": "ClinVar", "id": i} for i in many]},
             {"position": 175, "wildType": "R", "mutant": "C", "clinvarStars": None, "xrefs": []},
             {"position": 176, "wildType": "C", "mutant": "F", "xrefs": [{"name": "ClinVar", "id": "RCV000000099"}]}]}
-        rows = core.clinvar_position(ann, 175)
+        rows, stop = core.clinvar_position(ann, 175)
+        self.assertIsNone(stop)
         self.assertEqual([r["change"] for r in rows], ["R175H"])
-        self.assertEqual([x["rcv"] for x in rows[0]["items"]], ["RCV000013173", "RCV000131301"])
-        self.assertEqual(len(net.calls), 2)
-        lines = core.clinvar_lines(rows)
-        self.assertEqual(lines[0], "R175H")
-        self.assertEqual(lines[1], "  RCV000013173  https://www.ncbi.nlm.nih.gov/clinvar/RCV000013173/")
-        self.assertEqual(lines[2], "    ClinVar now: ★★★☆ (reviewed by expert panel), last evaluated 2024-09-06, Li-Fraumeni syndrome")
-        self.assertEqual(core.clinvar_lines(core.clinvar_position(ann, 1), 1), ["no ClinVar accessions at position 1."])
+        self.assertEqual(rows[0]["rcvs"], many)
+        self.assertEqual(len(net.calls), 2, "one request pair per variation")
+        lines = core.clinvar_lines(rows, 175, stop)
+        B = "https://www.ncbi.nlm.nih.gov/clinvar/"
+        self.assertEqual(lines, [
+            "R175H",
+            "  RCVs (7): " + " ".join("%s%s/" % (B, i) for i in many[:5]) + " ... (all: " + B + "variation/12374/)",
+            "  ClinVar now: \u2605\u2605\u2605\u2606 (reviewed by expert panel), last evaluated 2024-09-06, Li-Fraumeni syndrome"])
+        short = [{"position": 1, "wildType": "A", "mutant": "B", "xrefs": [{"name": "ClinVar", "id": i} for i in many[:2]]}]
+        sl = core.clinvar_lines(*core.clinvar_position({"uid": "P04637", "variants": short}, 1))
+        self.assertEqual(sl[1], "  RCVs (2): %s%s/ %s%s/" % (B, many[0], B, many[1]))
+        self.assertEqual(core.clinvar_lines([], 1), ["no ClinVar accessions at position 1."])
 
+    def test_outage_one_attempt_for_many_rcvs(self):
+        calls = []
+
+        def boom(url):
+            calls.append(url)
+            return OSError("unreachable")
+        net = Net(boom).install()
+        ids = ["RCV%09d" % (500 + i) for i in range(21)]
+        ann = {"uid": "P04637", "variants": [
+            {"position": 175, "wildType": "R", "mutant": "H", "xrefs": [{"name": "ClinVar", "id": i} for i in ids]},
+            {"position": 175, "wildType": "R", "mutant": "C", "xrefs": [{"name": "ClinVar", "id": "RCV000000777"}]}]}
+        rows, stop = core.clinvar_position(ann, 175)
+        self.assertEqual(stop, "network")
+        self.assertEqual(len(net.calls), 1, "exactly one attempt for a 21-RCV position")
+        lines = core.clinvar_lines(rows, 175, stop)
+        self.assertEqual(lines[-1], core.CLINVAR_STOP_TEXT["network"])
+        self.assertEqual(rows[1]["error"], "skipped")
+        self.assertNotIn("ClinVar details unavailable", "\n".join(lines[3:]))   # the skipped variant is not reported as asked
+        self.assertEqual(core.CLINVAR_TIMEOUT_MS, 15000)
+        # the host-level negative cache also covers separate commands
+        core.clinvar_position(ann, 175)
+        self.assertEqual(len(net.calls), 1)
 
 if __name__ == "__main__":
     unittest.main()
