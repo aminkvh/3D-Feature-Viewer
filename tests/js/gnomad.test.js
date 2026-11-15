@@ -106,3 +106,21 @@ Api._gnomadHooks.sleep = async ms => { sleeps.push(ms); clock += ms; };
     assert.ok(sleeps.length >= 1 && sleeps.reduce((a, b) => a + b, 0) >= 5000, 'second request waited: ' + sleeps);
     console.log('gnomad.test.js OK (merged ' + out.merged + ', agreement ' + out.agreement.toFixed(3) + ')');
 })().catch(e => { console.error(e); process.exit(1); });
+
+// AF-bin filter reconcile after a merge (modal.js calls this before re-applying the filters)
+(() => {
+    const vs = [{ position: 273, wildType: 'R', mutant: 'H', afBin: 'No gnomAD frequency' }, { position: 5, wildType: 'A', mutant: 'G', afBin: 'Common (≥1%)' }];
+    const old = new Map(vs.map(v => [v, v.afBin]));
+    const active = new Set(['No gnomAD frequency']);   // 'Ultra-rare' bin not ticked yet
+    DP.mergeGnomad(vs, { version: 'gnomad_r4', variants: [{ variant_id: 'x', hgvsp: 'p.Arg273His', exome: { ac: 1, an: 1000000, homozygote_count: 0 }, genome: null }] },
+        'AAAAAAAAA'.repeat(1) + 'A'.repeat(264) + 'R');
+    DP.reconcileAfBins(vs, old, active);
+    assert.ok(vs.filter(v => v.gnomad).length === 0 || active.has(vs[0].afBin), 'new bin ticked when old was');
+    const vs2 = [{ position: 273, wildType: 'R', mutant: 'H', afBin: 'No gnomAD frequency' }];
+    const o2 = new Map(vs2.map(v => [v, v.afBin])); vs2[0].afBin = DP._classifyAf(1e-6);
+    const a2 = DP.reconcileAfBins(vs2, o2, new Set(['No gnomAD frequency']));
+    assert.ok(a2.has('Ultra-rare (<0.01%)'), 'moved variant stays visible');
+    const a3 = DP.reconcileAfBins(vs2, o2, new Set(['Common (≥1%)']));
+    assert.ok(!a3.has('Ultra-rare (<0.01%)'), 'unticked old bin stays hidden');
+    console.log('reconcileAfBins OK');
+})();

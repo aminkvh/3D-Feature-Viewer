@@ -3042,7 +3042,13 @@ const UFVModal = (() => {
                     if (_gnomadOn && s.gnomadStatus === null) {
                         st.textContent = 'loading…';
                         const res = await UFVApi.getGnomadCounts(s.gene);
+                        const oldBins = new Map(s.variants.map(v => [v, v.afBin]));
                         const out = DataProcessor.mergeGnomad(s.variants, res, s.sequence);
+                        if (out.status === 'ok') { // merged AF re-bins variants: keep the AF filter state consistent
+                            DataProcessor.reconcileAfBins(s.variants, oldBins, s.activeAfBins);
+                            syncVariantFilterChecks();
+                            applyMode();
+                        }
                         s.gnomadStatus = (out.status === 'rate_limited' || out.status === 'network') ? null : out.status; // retry later
                         if (out.status === 'rate_limited' || out.status === 'network') st.dataset.err = out.status;
                         if (out.status !== 'ok') { gRefresh(); st.textContent = DataProcessor.GNOMAD_STATUS_TEXT[out.status] || out.status; return; }

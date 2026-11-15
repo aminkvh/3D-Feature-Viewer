@@ -651,6 +651,16 @@ const DataProcessor = {
         return { merged, agreement, status: 'ok' };
     },
 
+    /** After mergeGnomad rewrote v.afBin: a variant that moved from a ticked bin into a new bin stays visible
+     *  (the new bin is ticked); variants whose old bin was unticked stay hidden. `oldBins` = Map(variant -> old afBin). */
+    reconcileAfBins(variants, oldBins, active) {
+        (variants || []).forEach(v => {
+            const old = oldBins.get(v);
+            if (old !== undefined && old !== v.afBin && active.has(old)) active.add(v.afBin);
+        });
+        return active;
+    },
+
     /** Variant-block line for merged counts (v.gnomad): 'gnomAD v4: AC 3 / AN 1,461,874 (AF 2.1e-6), 0 hom · exomes 3, genomes 0'. */
     gnomadText(v) {
         const g = v && v.gnomad;

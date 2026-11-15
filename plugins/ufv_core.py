@@ -1053,6 +1053,8 @@ def gnomad_merge_for(uid):
     out["gene"] = gene
     if out["status"] == "ok":
         _VMD_ANN_MEMO.pop(ann.get("uid"), None)
+        for k in [k for k in _ANN_ROWS_MEMO if k[0] == id(ann)]:    # rows carry the AF facet / colour
+            _ANN_ROWS_MEMO.pop(k, None)
         _invalidate_uid(ann.get("uid"))
     return out
 
@@ -6599,6 +6601,7 @@ def _vmd_annotations_build(uid, ann):
             "dcolor": v.get("diseaseColor") or UNCLASSIFIED_COLOR, "am": v.get("alphaMissense"),
             "gnomad": v.get("gnomad"), "clinvar": v.get("clinVar") or "",
             "af": _ANN_AF_OF.get(v.get("afBin"), ""), "cv": _ANN_CV_OF.get(v.get("cvBin"), "none"),
+            "gtext": _gnomad_counts_text(v["gnomadCounts"]) if v.get("gnomadCounts") else "",
             "stars": v.get("clinvarStars"), "sub": _ANN_SUB_OF.get(v.get("substClass"), ""),
             "label": "%s%d%s  %s%s" % (wt, v["position"], mt, v.get("consequence") or "",
                                        (" — " + "; ".join(dis)) if dis else "")})

@@ -93,6 +93,11 @@ proc ufv_gnomad {{uid ""}} {
         ::ufv::status "$uid: gnomAD counts not merged ([dict get $r text])."
         return $r
     }
+    # refresh the Tcl-side annotation copy (merged AF / afBin / counts) through the same path as a fetch
+    set ::ufv::ann($uid) [::ufv::backend::call annotations [dict create uid $uid]]
+    unset -nocomplain ::ufv::feat::acmap($uid)
+    array unset ::ufv::annot::rowcache $uid,*
+    ::ufv::emit fetched $uid
     puts [format "\[UFV\] %s (%s): merged gnomAD v4 counts into %d variant(s); residue agreement %.1f%%."         $uid [dict get $r gene] [dict get $r merged] [expr {100.0 * [dict get $r agreement]}]]
     set n 0
     foreach v [dict get $r variants] {

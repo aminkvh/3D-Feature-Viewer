@@ -2128,6 +2128,11 @@ def ufv_gnomad(uid=None):
         return out
     print("[UFV] %s (%s): merged gnomAD v4 counts into %d variant(s); residue agreement %.1f%%."
           % (uid, out["gene"], out["merged"], 100.0 * out["agreement"]))
+    # merged AF re-bins variants (afBin / gnomad): redraw this accession's drawn variant layers and tell the panel
+    for (_o, _u), _st in list(_ANN_ON.items()):
+        if _u == uid and _st.get("var"):
+            _ann_apply(_o, uid, ("var",))
+    _notify_layers()
     ann = fetch_annotations(uid)
     shown = sorted((v for v in ann["variants"] if v.get("gnomadCounts")), key=lambda v: -v["gnomadCounts"]["ac"])
     for v in shown[:10]:
