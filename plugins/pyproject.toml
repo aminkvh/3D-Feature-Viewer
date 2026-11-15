@@ -8,8 +8,9 @@ name = "ufv3d"
 dynamic = ["version"]
 description = "3D Feature Viewer core: UniProt annotations, variants and structure analysis shared by the browser extension, PyMOL and VMD plugins"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.9"
 license = "MIT"
+license-files = ["LICENSE"]
 dependencies = []
 
 [project.optional-dependencies]

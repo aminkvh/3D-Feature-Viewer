@@ -43,7 +43,7 @@ class Static(unittest.TestCase):
         self.assertIn('name = "ufv3d"', t)
         self.assertIn("2.3.0", t)                       # documented; the value itself comes from TOOL_VERSION
         self.assertIn("ufv_core.TOOL_VERSION", t)
-        self.assertIn('requires-python = ">=3.8"', t)
+        self.assertIn('requires-python = ">=3.9"', t)
         self.assertIn("numpy", t)
         self.assertIn("ufv3d = ", t)
         self.assertEqual(core.TOOL_VERSION, "2.3.0")
@@ -77,34 +77,78 @@ class Static(unittest.TestCase):
         self.assertEqual(ufv3d_cli.main(["serve"], serve=lambda: calls.append(1)), 0)
         self.assertEqual(calls, [1])
 
-    def test_python38_syntax(self):
+    def test_license_copy_identical(self):
+        a = open(os.path.join(ROOT, "LICENSE"), "rb").read()
+        b = open(os.path.join(PLUGINS, "LICENSE"), "rb").read()
+        self.assertEqual(a, b, "plugins/LICENSE must be a byte-identical copy of the repo LICENSE")
+        self.assertIn("license-files", open(os.path.join(PLUGINS, "pyproject.toml"), encoding="utf-8").read())
+
+    def test_annotate_errors_exit_1(self):
+        import ufv3d_cli
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "x.csv")
+            self.assertEqual(ufv3d_cli.main(["annotate", "NOTANACC", "--csv", out]), 1)
+            def boom(uid):
+                raise OSError("offline")
+            self.assertEqual(ufv3d_cli.main(["annotate", "P04637", "--csv", out], fetch=boom), 1)
+            self.assertEqual(ufv3d_cli.main(["annotate", "P04637", "--csv", out], fetch=lambda u: None), 1)
+            ann = {"uid": "P04637", "sequence": "MEEPQ", "ptms": [], "variants": [], "sites": [], "mutagenesis": [],
+                   "burden": set(), "amMap": {}, "gene": "TP53"}
+            self.assertEqual(ufv3d_cli.main(["annotate", "P04637", "--csv", td], fetch=lambda u: ann), 1)   # a directory
+            self.assertFalse(os.path.exists(out))
+
+    def test_python39_syntax(self):
         for f in ("ufv_core.py", "ufv3d_cli.py"):
             src = open(os.path.join(PLUGINS, f), encoding="utf-8").read()
             try:
-                ast.parse(src, feature_version=(3, 8))
+                ast.parse(src, feature_version=(3, 9))
             except SyntaxError as e:
-                self.fail("%s is not Python 3.8 syntax: %s" % (f, e))
+                self.fail("%s is not Python 3.9 syntax: %s" % (f, e))
 
 
 @unittest.skipUnless(os.environ.get("UFV_SLOW") == "1", "slow: set UFV_SLOW=1 to build and install in a temporary venv")
 class BuildInstall(unittest.TestCase):
+    def _run(self, cmd, **kw):
+        return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
     def test_build_install_run(self):
         if not _online():
             self.skipTest("no network")
+        import shutil
+        import tarfile
+        import zipfile
         py = _py312()
         with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, "src")                       # build from a copy: the checkout stays clean
+            shutil.copytree(PLUGINS, src, ignore=shutil.ignore_patterns("__pycache__", "dist", "build", "*.egg-info", "vmd"))
             venv = os.path.join(td, "venv")
             subprocess.run(py + ["-m", "venv", venv], check=True)
-            vpy = os.path.join(venv, "Scripts" if os.name == "nt" else "bin", "python")
-            r = subprocess.run([vpy, "-m", "pip", "install", "--quiet", PLUGINS], capture_output=True, text=True)
+            bindir = os.path.join(venv, "Scripts" if os.name == "nt" else "bin")
+            vpy = os.path.join(bindir, "python")
+            r = self._run([vpy, "-m", "pip", "install", "--quiet", "build"])
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            exe = os.path.join(venv, "Scripts" if os.name == "nt" else "bin", "ufv3d")
-            r = subprocess.run([exe, "--version"], capture_output=True, text=True, cwd=td)
+            r = self._run([vpy, "-m", "build", src])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            dist = os.path.join(src, "dist")
+            sdist = [f for f in os.listdir(dist) if f.endswith(".tar.gz")]
+            wheel = [f for f in os.listdir(dist) if f.endswith(".whl")]
+            self.assertEqual((len(sdist), len(wheel)), (1, 1))
+            with tarfile.open(os.path.join(dist, sdist[0])) as t:
+                self.assertTrue(any(n.endswith("/LICENSE") for n in t.getnames()), t.getnames())
+            with zipfile.ZipFile(os.path.join(dist, wheel[0])) as z:
+                self.assertTrue(any(n.endswith("LICENSE") and ".dist-info" in n for n in z.namelist()), z.namelist())
+            # install from the sdist (the pip-from-source route)
+            r = self._run([vpy, "-m", "pip", "install", "--quiet", os.path.join(dist, sdist[0])])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            exe = os.path.join(bindir, "ufv3d")
+            r = self._run([exe, "--version"], cwd=td)
             self.assertEqual(r.stdout.strip(), "2.3.0", r.stderr)
-            r = subprocess.run([vpy, "-c", "import ufv_core; print(ufv_core.TOOL_VERSION)"], capture_output=True, text=True, cwd=td)
+            r = self._run([vpy, "-c", "import ufv_core; print(ufv_core.TOOL_VERSION)"], cwd=td)
             self.assertEqual(r.stdout.strip(), "2.3.0", r.stderr)
-            r = subprocess.run([vpy, "-m", "pip", "show", "ufv3d"], capture_output=True, text=True)
+            r = self._run([vpy, "-m", "pip", "show", "ufv3d"])
             self.assertIn("Version: 2.3.0", r.stdout)
+            r = self._run([exe, "annotate", "NOTANACC", "--csv", os.path.join(td, "x.csv")], cwd=td)
+            self.assertEqual(r.returncode, 1)
 
 
 if __name__ == "__main__":
