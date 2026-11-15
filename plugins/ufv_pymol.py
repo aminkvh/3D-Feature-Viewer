@@ -813,7 +813,8 @@ def _conf_entry(obj):
 
 
 def _obj_source(obj):
-    return (_STATE.get("sources") or {}).get(obj, "PDB")
+    """Source of a structure the plugin fetched (AlphaFold, PDB, ...); "custom" for objects the user loaded."""
+    return (_STATE.get("sources") or {}).get(obj, "custom")
 
 
 def _plddt_map(obj):
@@ -2184,9 +2185,14 @@ def ufv_confidence(mode=None, thr=None, obj=None):
         _notify_layers()
     src, tt = confidence_effective(_obj_source(obj), _conf_entry(obj))
     n = len(_faded_set(obj))
+    if on and src is None:
+        print("[UFV] %s is an experimental PDB structure (fetched): confidence fade refused - experimental structures "
+              "are never faded." % obj)
+    elif on and str(_obj_source(obj)).lower() not in ("alphafold", "predicted"):
+        print("[UFV] %s: user structure - B-factors are read as pLDDT." % obj)
     if src is None:
         print("[UFV] %s: confidence fade off (source %s%s)." % (
-            obj, _obj_source(obj), "" if _conf_entry(obj).get("on") is False else "; ufv_confidence on to treat it as predicted"))
+            obj, _obj_source(obj), "" if (_conf_entry(obj).get("on") is False or str(_obj_source(obj)).lower() == "pdb") else "; ufv_confidence on to treat it as predicted"))
     else:
         print("[UFV] %s: confidence fade on - markers on residues with pLDDT < %g are translucent (%d residue(s))."
               % (obj, tt, n))
@@ -2676,7 +2682,6 @@ def ufv_csv(filename=None, obj=None, uid=None, protvar=0):
     return filename
 
 
-@_undo_paused       # read-only; at top level this also heals lost object names first (_heal_object_names)
 def _conf_tag(obj, uni_pos, geom):
     """'low confidence (pLDDT 54)' when the residue is below the fade threshold on a predicted model, else ''."""
     src, thr = confidence_effective(_obj_source(obj), _conf_entry(obj))
@@ -2686,6 +2691,7 @@ def _conf_tag(obj, uni_pos, geom):
     return confidence_tag(b) if is_low_confidence(b, src, thr) else ""
 
 
+@_undo_paused       # read-only; at top level this also heals lost object names first (_heal_object_names)
 def residue_report(obj, uid, uni_pos):
     """Everything the extension's detail panel shows for one residue, as a plain dict."""
     ann = fetch_annotations(uid)

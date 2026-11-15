@@ -5566,12 +5566,12 @@ def confidence_parse(mode=None, thr=None):
 def confidence_effective(source, entry=None):
     """(effective source, thr) for a structure: `entry` = {"on": True|False|None, "thr"} (the user's ufv_confidence).
     Default (on None): fade AlphaFold / predicted models only. Explicit on: the structure counts as predicted
-    (B-factor = pLDDT). off: (None, thr) - nothing fades. Returns (None, thr) when no fade applies."""
+    (B-factor = pLDDT) unless the source is a fetched PDB entry (never faded). off: (None, thr) - nothing fades. Returns (None, thr) when no fade applies."""
     entry = entry or {}
     thr = entry.get("thr")
     thr = PLDDT_FADE_DEFAULT if thr is None else thr
     on = entry.get("on")
-    if on is False:
+    if on is False or (on is True and str(source or "").lower() == "pdb"):   # fetched experimental: never faded
         return None, thr
     if on is True:
         return "predicted", thr
@@ -5581,7 +5581,7 @@ def confidence_effective(source, entry=None):
 def plddt_data_source(source, entry=None):
     """Source whose B-factors are pLDDT for the plddt: facet and report tag, even while the fade is off
     (AlphaFold / predicted, or a structure the user declared predicted with ufv_confidence on); else None."""
-    if (entry or {}).get("on") is True:
+    if (entry or {}).get("on") is True and str(source or "").lower() != "pdb":
         return "predicted"
     return source if str(source or "").lower() in _PREDICTED_SOURCES else None
 
@@ -8749,7 +8749,7 @@ def _op_confidence(a):
     mode = str(a.get("mode") or "auto").lower()
     entry = {"on": True if mode == "on" else False if mode == "off" else None,
              "thr": float(a["thr"]) if a.get("thr") not in (None, "") else None}
-    src = a.get("source") or "PDB"
+    src = a.get("source") or "custom"
     pl = plddt_by_pos(geom)
     eff, thr = confidence_effective(src, entry)
     if a.get("key"):

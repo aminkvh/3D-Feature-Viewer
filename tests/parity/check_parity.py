@@ -18,6 +18,7 @@ PARITY = [
     ("CLINVAR_CATEGORIES", "CV_COLORS"),
     ("GNOMAD_STATUS_TEXT", "GNOMAD_STATUS_TEXT"),
     ("GNOMAD_MIN_AGREEMENT", "GNOMAD_MIN_AGREEMENT"),
+    ("PLDDT_FADE_DEFAULT", "PLDDT_FADE_DEFAULT"),
 ]
 # (classifier key in dump_js.js output, function in ufv_core.py)
 CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"),

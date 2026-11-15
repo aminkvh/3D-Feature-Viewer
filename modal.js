@@ -131,7 +131,7 @@ const UFVModal = (() => {
                             </div>
                             <button class="ufv-all-pockets-btn ufv-hidden" id="ufv-all-pockets-btn" title="Compute and display all predicted pockets across the whole protein">All Pockets</button>
                         </div>
-                        <div class="ufv-fade-row ufv-hidden" id="ufv-fade-wrap" title="AlphaFold models only: annotation markers on residues with pLDDT below 70 are drawn faded (smaller, greyed). Type plddt:&lt;70 or plddt:&gt;=70 to show only the variants whose residue matches.">
+                        <div class="ufv-fade-row ufv-fade-off" id="ufv-fade-wrap" title="AlphaFold models only: annotation markers on residues with pLDDT below 70 are drawn faded (smaller, greyed). Type plddt:&lt;70 or plddt:&gt;=70 to show only the variants whose residue matches.">
                             <label class="ufv-toggle-switch"><input type="checkbox" id="ufv-fade-chk" checked><span class="ufv-toggle-slider"></span></label>
                             <span class="ufv-fade-lbl">Fade low-confidence (pLDDT &lt; 70)</span>
                             <input type="text" id="ufv-plddt-facet" class="ufv-fade-facet" placeholder="plddt:&lt;70" spellcheck="false" autocomplete="off">
@@ -1125,6 +1125,7 @@ const UFVModal = (() => {
         byId('ufv-sens-wrap')?.classList.add('ufv-hidden');
     }
 
+    let _facetKey = '';
     function updateStructureMeta() {
         const st = UFVState.selectedStructure();
         const idx = UFVState.state.selectedStructureIndex;
@@ -1151,7 +1152,14 @@ const UFVModal = (() => {
         const apBtn = byId('ufv-all-pockets-btn');
         if (apBtn) apBtn.classList.toggle('ufv-hidden', !st);
         // pLDDT fade toggle + facet: AlphaFold models only (experimental structures are never faded; no pLDDT to filter on).
-        byId('ufv-fade-wrap')?.classList.toggle('ufv-hidden', !isAlphaFold);
+        // Row space is always reserved (visibility, not display) so the panel never changes size on selection.
+        byId('ufv-fade-wrap')?.classList.toggle('ufv-fade-off', !isAlphaFold);
+        // The facet belongs to one AlphaFold model: clear it (state + box) whenever the structure changes or is not predicted.
+        const _fk = isAlphaFold ? (st.url || st.id || 'af') : '';
+        if (_fk !== _facetKey) {
+            _facetKey = _fk; UFVState.state.plddtFacet = null;
+            const fi = byId('ufv-plddt-facet'); if (fi) { fi.value = ''; fi.classList.remove('ufv-fade-bad'); fi.disabled = !isAlphaFold; }
+        }
         StructureViewer.confidence.enabled = byId('ufv-fade-chk') ? byId('ufv-fade-chk').checked : true;
         // Reset panel when structure changes
         const apPanel = byId('ufv-all-pockets-panel');
@@ -1974,9 +1982,9 @@ const UFVModal = (() => {
             ? s.variants.filter(v => _forcedVariantKeys.has(variantKey(v)) && !_baseKeys.has(variantKey(v)))
             : [];
         let filteredVariants = _base.concat(_forced).filter(v => !_hiddenVariantKeys.has(variantKey(v)));
-        if (s.plddtFacet) {     // plddt:<N / plddt:>=N facet: rows without pLDDT (experimental structures) never match
-            const pl = StructureViewer.plddtByUni();
-            filteredVariants = filteredVariants.filter(v => DataProcessor.plddtFacetMatch(s.plddtFacet, pl ? pl.get(v.position) : null));
+        const _pl0 = s.plddtFacet ? StructureViewer.plddtByUni() : null;
+        if (s.plddtFacet && _pl0) {     // plddt:<N / plddt:>=N facet: rows without pLDDT (experimental structures) never match
+            filteredVariants = filteredVariants.filter(v => DataProcessor.plddtFacetMatch(s.plddtFacet, _pl0.get(v.position)));
         }
         // Cartoon colouring. The Family & Domains window colours by domain ranges; every other
         // window uses the chosen colour mode. defer=true skips the intermediate render.

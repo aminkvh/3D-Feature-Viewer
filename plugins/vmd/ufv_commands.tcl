@@ -91,7 +91,7 @@ proc ::ufv::conf::get {mol} {
 }
 proc ::ufv::conf::source {mol} {
     set s [::ufv::st::get $mol source]
-    return [expr {$s eq "" ? "PDB" : $s}]
+    return [expr {$s eq "" ? "custom" : $s}]
 }
 # {faded {pos 1 ...} enabled 0|1 thr N}: backend op (cached per numbering version / mode / threshold / source); it also keeps
 # the molecule's pLDDT map for the search op's plddt: facet.
@@ -148,6 +148,11 @@ proc ufv_confidence {{mode ""} {thr ""} {molid ""}} {
     }
     set s [::ufv::conf::state $mol]
     set n [dict size [dict get $s faded]]
+    if {$m eq "on" && ![dict get $s enabled]} {
+        ::ufv::status "mol $mol: experimental PDB structure (fetched): confidence fade refused - experimental structures are never faded."
+    } elseif {$m eq "on" && [string tolower [::ufv::conf::source $mol]] ni {alphafold predicted}} {
+        ::ufv::status "mol $mol: user structure - B-factors are read as pLDDT."
+    }
     if {![dict get $s enabled]} {
         ::ufv::status "mol $mol: confidence fade off (source [::ufv::conf::source $mol])."
     } else {

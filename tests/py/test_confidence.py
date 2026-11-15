@@ -39,12 +39,20 @@ class ConfidenceTests(unittest.TestCase):
         self.assertEqual(core.faded_positions(pl, "AlphaFold", {"on": True, "thr": 50}), {1})
         self.assertEqual(core.faded_positions(pl, "AlphaFold", {"on": False}), set())
         self.assertEqual(core.faded_positions(pl, "PDB"), set())
-        self.assertEqual(core.faded_positions(pl, "PDB", {"on": True}), {1, 2})      # explicit on = treat as predicted
+        self.assertEqual(core.faded_positions(pl, "custom", {"on": True}), {1, 2})      # explicit on = treat as predicted
         self.assertEqual(core.confidence_parse("on", "50"), (True, 50.0))
         self.assertEqual(core.confidence_parse("off"), (False, None))
         self.assertEqual(core.confidence_parse(), (None, None))
         with self.assertRaises(ValueError):
             core.confidence_parse("maybe")
+
+    def test_explicit_on_refused_for_fetched_pdb(self):
+        pl = {1: 40.0}
+        self.assertEqual(core.faded_positions(pl, "PDB", {"on": True}), set())
+        self.assertEqual(core.faded_positions(pl, "pdb", {"on": True}), set())
+        self.assertIsNone(core.plddt_data_source("PDB", {"on": True}))
+        self.assertEqual(core.faded_positions(pl, "custom", {"on": True}), {1})     # user file: B read as pLDDT
+        self.assertEqual(core.faded_positions(pl, "custom"), set())
 
     def test_search_facet(self):
         rows = [{"id": "var:0", "cat": "var", "pos": 1, "end": 1, "pts": [1], "hay": "a", "label": "", "f": {}},
@@ -64,7 +72,7 @@ class ConfidenceTests(unittest.TestCase):
         r = core._op_confidence({"geom": geom, "source": "PDB", "mode": "auto", "thr": "", "key": "t1"})
         self.assertEqual((r["faded"], r["enabled"]), ([], False))
         self.assertNotIn("t1", core._PLDDT_STORE)               # experimental: facet has nothing to match
-        r = core._op_confidence({"geom": geom, "source": "PDB", "mode": "on", "thr": "50", "key": "t1"})
+        r = core._op_confidence({"geom": geom, "source": "custom", "mode": "on", "thr": "50", "key": "t1"})
         self.assertEqual(r["faded"], [1])
 
     def test_report_tag_line(self):
