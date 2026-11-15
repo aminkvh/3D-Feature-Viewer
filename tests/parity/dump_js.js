@@ -23,6 +23,19 @@ const GNOMAD_TEXT_INPUTS = [
     { ac: 500000, an: 1000000, af: 0.5, hom: 120000, exomeAc: 400000, genomeAc: 100000 }];
 const CONF_INPUTS = [];
 for (const plddt of [null, 54, 69.9, 70, 85]) for (const src of ['AlphaFold', 'alphafold', 'predicted', 'PDB', 'custom']) CONF_INPUTS.push([plddt, src]);
+// MaveDB: fixed inputs from the 200-row fixture slices (TP53 00000068-b-1 / BRCA1 exon 2 00000097-a-1)
+const fxRead = f => fs.readFileSync(path.join(__dirname, '..', 'fixtures', f), 'utf8');
+const maveRows = f => fxRead(f).split('\n').slice(1).filter(Boolean).map(l => l.split(',')).filter(c => c[3] !== 'NA')
+    .map(c => ({ hgvsPro: c[3], score: Number.isFinite(parseFloat(c[4])) ? parseFloat(c[4]) : null }));
+const R68 = maveRows('mavedb_00000068-b-1_scores_200.csv'), R97 = maveRows('mavedb_00000097-a-1_scores_200.csv');
+const SEQ_TP53 = JSON.parse(fxRead('P04637_variation_slice.json')).sequence, SEQ_BRCA1 = fxRead('P38398_sequence.txt').trim();
+const CAL68 = JSON.parse(fxRead('mavedb_00000068-b-1_info.json')).scoreCalibrations;
+const CAL_REVERSED = [{ title: 'synthetic', primary: true, functionalClassifications: [
+    { functionalClassification: 'normal', range: [0.5, null] }, { functionalClassification: 'abnormal', range: [null, -0.2] }] }];
+const NOISY = [{ hgvsPro: 'p.Arg273His', score: 2 }, { hgvsPro: 'p.Arg273Trp', score: null }, { hgvsPro: 'p.[Arg273His;Ala276Val]', score: 9 },
+    { hgvsPro: 'p.Arg273=', score: 7 }, { hgvsPro: 'p.Arg273Ter', score: 8 }, { hgvsPro: 'p.Arg273Ala', score: 4 }, { hgvsPro: 'p.Lys10Glu', score: 4 }];
+const MAVE_OFFSET_INPUTS = [[R68, SEQ_TP53], [R97, SEQ_BRCA1], [R68, SEQ_BRCA1], [[], SEQ_TP53], [NOISY, SEQ_TP53]];
+const DMS_SUMMARY_INPUTS = [[R68, 0, CAL68], [R68, 0, null], [R97, 0, []], [R97, 3, null], [R68, 0, CAL_REVERSED], [NOISY, 0, null]];
 const colors = cats => Object.fromEntries(Object.entries(cats).map(([k, v]) => [k, v.color]));
 
 console.log(JSON.stringify({
@@ -36,6 +49,9 @@ console.log(JSON.stringify({
         isLowConfidence: CONF_INPUTS.map(x => [x, DP.isLowConfidence(x[0], x[1])]),
         paeBetween: PAE_BETWEEN_INPUTS.map(x => [x, DP.paeBetween(...x)]),
         paeUnit: PAE_UNIT_INPUTS.map(x => [x, DP.paeUnit(x)]),
-        rampRgb: RAMP_INPUTS.map(x => [x, HM.rampRgb(...x)]) },
+        rampRgb: RAMP_INPUTS.map(x => [x, HM.rampRgb(...x)]),
+        maveOffset: MAVE_OFFSET_INPUTS.map(x => [x, DP.maveOffset(...x)]),
+        dmsSummary: DMS_SUMMARY_INPUTS.map(x => [x, DP.dmsSummary(...x, HM.rampRgb)]) },
     PLDDT_FADE_DEFAULT: DP.PLDDT_FADE_DEFAULT, PAE_UNCERTAIN_DEFAULT: DP.PAE_UNCERTAIN_DEFAULT, PAE_RAMP: DP.PAE_RAMP, PAE_RAMP_MAX: DP.PAE_RAMP_MAX, GNOMAD_MIN_AGREEMENT: DP.GNOMAD_MIN_AGREEMENT, GNOMAD_STATUS_TEXT: DP.GNOMAD_STATUS_TEXT,
+    DMS_RAMP: DP.DMS_RAMP, DMS_MIN_AGREEMENT: DP.DMS_MIN_AGREEMENT, DMS_UNCALIBRATED_LABEL: DP.DMS_UNCALIBRATED_LABEL, DMS_CALIBRATED_LABEL: DP.DMS_CALIBRATED_LABEL,
 }));

@@ -22,13 +22,17 @@ PARITY = [
     ("PAE_UNCERTAIN_DEFAULT", "PAE_UNCERTAIN_DEFAULT"),
     ("PAE_RAMP", "PAE_RAMP"),
     ("PAE_RAMP_MAX", "PAE_RAMP_MAX"),
+    ("DMS_RAMP", "DMS_RAMP"),
+    ("DMS_MIN_AGREEMENT", "DMS_MIN_AGREEMENT"),
+    ("DMS_UNCALIBRATED_LABEL", "DMS_UNCALIBRATED_LABEL"),
+    ("DMS_CALIBRATED_LABEL", "DMS_CALIBRATED_LABEL"),
 ]
 # (classifier key in dump_js.js output, function in ufv_core.py)
 CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"),
                ("gnomadHgvsp", "_gnomad_parse_hgvsp"), ("gnomadText", "_gnomad_counts_text"),
                ("isLowConfidence", "is_low_confidence"), ("paeBetween", "pae_between"), ("paeUnit", "pae_unit"),
-               ("rampRgb", "ramp_rgb")]
-MULTI_ARG = {"isLowConfidence", "paeBetween", "rampRgb"}      # classifiers called with the input list spread as arguments
+               ("rampRgb", "ramp_rgb"), ("maveOffset", "mave_offset"), ("dmsSummary", "dms_summary")]
+MULTI_ARG = {"isLowConfidence", "paeBetween", "rampRgb", "maveOffset", "dmsSummary"}      # classifiers called with the input list spread as arguments
 # (key in ::ufv::gui::FACTOK, name in ufv_core.py)
 TOKEN_LISTS = [("af", "ANN_AF_TOKENS"), ("sub", "ANN_SUB_TOKENS"), ("cv", "ANN_CV_TOKENS")]
 

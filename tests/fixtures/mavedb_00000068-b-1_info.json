@@ -1,0 +1,240 @@
+{
+ "urn": "urn:mavedb:00000068-b-1",
+ "title": "Mutated p53 with nutlin-3",
+ "numVariants": 8274,
+ "license": {
+  "shortName": "CC0",
+  "longName": "CC0 (Public domain)",
+  "link": "https://creativecommons.org/publicdomain/zero/1.0/"
+ },
+ "targetGenes": [
+  {
+   "name": "TP53 (P72R)",
+   "mappedHgncName": "TP53",
+   "uniprotIdFromMappedMetadata": "P04637"
+  }
+ ],
+ "scoreCalibrations": [
+  {
+   "title": "ExCALIBR calibration (superseded 2026-10-20)",
+   "researchUseOnly": true,
+   "primary": false,
+   "investigatorProvided": false,
+   "functionalClassifications": [
+    {
+     "label": "BS3 Strong (-4)",
+     "functionalClassification": "normal",
+     "range": [
+      null,
+      -0.5867364858708888
+     ],
+     "inclusiveLowerBound": false,
+     "inclusiveUpperBound": false
+    },
+    {
+     "label": "BS3 Moderate+ (-3)",
+     "functionalClassification": "normal",
+     "range": [
+      -0.5867364858708888,
+      -0.21403145057924178
+     ],
+     "inclusiveLowerBound": true,
+     "inclusiveUpperBound": false
+    },
+    {
+     "label": "BS3 Moderate (-2)",
+     "functionalClassification": "normal",
+     "range": [
+      -0.21403145057924178,
+      -0.031661720149695594
+     ],
+     "inclusiveLowerBound": true,
+     "inclusiveUpperBound": false
+    },
+    {
+     "label": "BS3 Supporting (-1)",
+     "functionalClassification": "normal",
+     "range": [
+      -0.031661720149695594,
+      0.11381482343433325
+     ],
+     "inclusiveLowerBound": true,
+     "inclusiveUpperBound": false
+    },
+    {
+     "label": "PS3 Supporting (1)",
+     "functionalClassification": "abnormal",
+     "range": [
+      0.4433380604863406,
+      0.5519214172248517
+     ],
+     "inclusiveLowerBound": false,
+     "inclusiveUpperBound": true
+    },
+    {
+     "label": "PS3 Moderate (2)",
+     "functionalClassification": "abnormal",
+     "range": [
+      0.5519214172248517,
+      0.6651164223190529
+     ],
+     "inclusiveLowerBound": false,
+     "inclusiveUpperBound": true
+    },
+    {
+     "label": "PS3 Moderate+ (3)",
+     "functionalClassification": "abnormal",
+     "range": [
+      0.6651164223190529,
+      0.784180798047768
+     ],
+     "inclusiveLowerBound": false,
+     "inclusiveUpperBound": true
+    },
+    {
+     "label": "PS3 Strong (4)",
+     "functionalClassification": "abnormal",
+     "range": [
+      0.784180798047768,
+      0.9133069520070789
+     ],
+     "inclusiveLowerBound": false,
+     "inclusiveUpperBound": true
+    },
+    {
+     "label": "PS3 Strong (5)",
+     "functionalClassification": "abnormal",
+     "range": [
+      0.9133069520070789,
+      1.4717356438051374
+     ],
+     "inclusiveLowerBound": false,
+     "inclusiveUpperBound": true
+    },
+    {
+     "label": "PS3 Strong (6)",
+     "functionalClassification": "abnormal",
+     "range": [
+      1.4717356438051374,
+      null
+     ],
+     "inclusiveLowerBound": false,
+     "inclusiveUpperBound": false
+    }
+   ]
+  },
+  {
+   "title": "ExCALIBR calibration (ClinVar 2018) (superseded 2026-10-20)",
+   "researchUseOnly": true,
+   "primary": false,
+   "investigatorProvided": false,
+   "functionalClassifications": [
+    {
+     "label": "BS3 Moderate+ (-3)",
+     "functionalClassification": "normal",
+     "range": [
+      null,
+      -0.5302325770330152
+     ],
+     "inclusiveLowerBound": false,
+     "inclusiveUpperBound": false
+    },
+    {
+     "label": "BS3 Moderate (-2)",
+     "functionalClassification": "normal",
+     "range": [
+      -0.5302325770330152,
+      -0.07245150505625153
+     ],
+     "inclusiveLowerBound": true,
+     "inclusiveUpperBound": false
+    },
+    {
+     "label": "BS3 Supporting (-1)",
+     "functionalClassification": "normal",
+     "range": [
+      -0.07245150505625153,
+      0.11248254391706025
+     ],
+     "inclusiveLowerBound": true,
+     "inclusiveUpperBound": false
+    },
+    {
+     "label": "PS3 Supporting (1)",
+     "functionalClassification": "abnormal",
+     "range": [
+      0.5001708393022257,
+      0.7318334060032696
+     ],
+     "inclusiveLowerBound": false,
+     "inclusiveUpperBound": true
+    },
+    {
+     "label": "PS3 Moderate (2)",
+     "functionalClassification": "abnormal",
+     "range": [
+      0.7318334060032696,
+      null
+     ],
+     "inclusiveLowerBound": false,
+     "inclusiveUpperBound": false
+    }
+   ]
+  },
+  {
+   "title": "ExCALIBR calibration",
+   "researchUseOnly": true,
+   "primary": false,
+   "investigatorProvided": false,
+   "functionalClassifications": [
+    {
+     "label": "PS3 Supporting (1)",
+     "functionalClassification": "abnormal",
+     "range": [
+      0.5039427641373324,
+      0.6596789415989868
+     ],
+     "inclusiveLowerBound": false,
+     "inclusiveUpperBound": true
+    },
+    {
+     "label": "PS3 Moderate (2)",
+     "functionalClassification": "abnormal",
+     "range": [
+      0.6596789415989868,
+      null
+     ],
+     "inclusiveLowerBound": false,
+     "inclusiveUpperBound": false
+    },
+    {
+     "label": "BS3 Supporting (-1)",
+     "functionalClassification": "normal",
+     "range": [
+      -0.03293721605942235,
+      0.10230735910464617
+     ],
+     "inclusiveLowerBound": true,
+     "inclusiveUpperBound": false
+    },
+    {
+     "label": "BS3 Moderate (-2)",
+     "functionalClassification": "normal",
+     "range": [
+      null,
+      -0.03293721605942235
+     ],
+     "inclusiveLowerBound": false,
+     "inclusiveUpperBound": false
+    }
+   ]
+  },
+  {
+   "title": "Investigator-provided functional classes",
+   "researchUseOnly": false,
+   "primary": true,
+   "investigatorProvided": true,
+   "functionalClassifications": null
+  }
+ ]
+}

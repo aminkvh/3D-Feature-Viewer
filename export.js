@@ -330,6 +330,11 @@ const UFVExport = (() => {
                 rows.push([pos, aa, pdbResi, ...ptmFlags, ...diseaseFlags, ...featCols(pos), ...pvCols(pos), amAvg, amMax, amN, hotspotTier, hubTier, burden, pocketQ, pocketClass, ...proxVals, ligandCol(pos)].join(','));
             }
         });
+        // Applied MaveDB layer: per-position median score, column dms_<urn> (same name and 4-decimal format as ufv_csv in the plugins).
+        if (analysis.dms && analysis.dms.agg) {
+            rows[0] += ',' + DataProcessor.dmsCsvColumn(analysis.dms.urn);
+            for (let p = 1; p < rows.length; p++) { const e = analysis.dms.agg.byPos.get(p); rows[p] += ',' + (e ? e.median.toFixed(4) : ''); }
+        }
         return rows.join('\n');
     }
 

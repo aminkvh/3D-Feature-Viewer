@@ -1,0 +1,114 @@
+{
+ "scoreSets": [
+  {
+   "urn": "urn:mavedb:00001234-a-1",
+   "title": "Scores from arrayed yeast-based assay of TP53 p21WAF1 promoter",
+   "numVariants": 2314,
+   "license": {
+    "shortName": "CC0",
+    "longName": "CC0 (Public domain)",
+    "link": "https://creativecommons.org/publicdomain/zero/1.0/"
+   },
+   "targetGenes": [
+    {
+     "name": "TP53",
+     "mappedHgncName": "TP53",
+     "uniprotIdFromMappedMetadata": "P04637",
+     "targetSequence": {
+      "sequenceType": "protein"
+     }
+    }
+   ],
+   "recordType": "ShortScoreSet"
+  },
+  {
+   "urn": "urn:mavedb:00001213-a-1",
+   "title": "Deep mutational scan of human TP53 in HCT116 colorectal cancer cells covering Exons 5, 6, 7 and 8",
+   "numVariants": 8052,
+   "license": {
+    "shortName": "CC0",
+    "longName": "CC0 (Public domain)",
+    "link": "https://creativecommons.org/publicdomain/zero/1.0/"
+   },
+   "targetGenes": [
+    {
+     "name": "TP53",
+     "mappedHgncName": null,
+     "uniprotIdFromMappedMetadata": null,
+     "targetSequence": {
+      "sequenceType": "dna"
+     }
+    }
+   ],
+   "recordType": "ShortScoreSet"
+  },
+  {
+   "urn": "urn:mavedb:00001235-a-1",
+   "title": "Scores from Nutlin-3a treatment of TP53 variant-expressing K562 reporter cells",
+   "numVariants": 7893,
+   "license": {
+    "shortName": "CC0",
+    "longName": "CC0 (Public domain)",
+    "link": "https://creativecommons.org/publicdomain/zero/1.0/"
+   },
+   "targetGenes": [
+    {
+     "name": "TP53",
+     "mappedHgncName": "TP53",
+     "uniprotIdFromMappedMetadata": "P04637",
+     "targetSequence": {
+      "sequenceType": "protein"
+     }
+    }
+   ],
+   "recordType": "ShortScoreSet"
+  },
+  {
+   "urn": "urn:mavedb:00000068-0-1",
+   "title": "Combined score using three assays of TP53 activity that assess loss of function or dominant negative effect",
+   "numVariants": 8258,
+   "license": {
+    "shortName": "CC0",
+    "longName": "CC0 (Public domain)",
+    "link": "https://creativecommons.org/publicdomain/zero/1.0/"
+   },
+   "targetGenes": [
+    {
+     "name": "TP53",
+     "mappedHgncName": "TP53",
+     "uniprotIdFromMappedMetadata": "P04637",
+     "targetSequence": {
+      "sequenceType": "dna"
+     }
+    }
+   ],
+   "recordType": "ShortScoreSet"
+  },
+  {
+   "urn": "urn:mavedb:00001245-a-1",
+   "title": "TP53 ABE8e tiling screen with activity based selection (Etoposide arm)",
+   "numVariants": 465,
+   "license": {
+    "shortName": "CC0",
+    "longName": "CC0 (Public domain)",
+    "link": "https://creativecommons.org/publicdomain/zero/1.0/"
+   },
+   "targetGenes": [
+    {
+     "name": "TP53",
+     "mappedHgncName": null,
+     "uniprotIdFromMappedMetadata": null,
+     "targetSequence": null
+    },
+    {
+     "name": "TP53",
+     "mappedHgncName": null,
+     "uniprotIdFromMappedMetadata": null,
+     "targetSequence": null
+    }
+   ],
+   "recordType": "ShortScoreSet"
+  }
+ ],
+ "numScoreSets": 5
+}

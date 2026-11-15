@@ -1059,6 +1059,407 @@ def gnomad_merge_for(uid):
     return out
 
 
+# ---- MaveDB deep mutational scanning (data.js DMS_* / maveOffset / aggregateDms; api.js searchMaveScoreSets) ----------
+# Score sets of one gene from api.mavedb.org (the gene symbol / a score-set URN is the only thing sent). A set is applied
+# only when its wild-type residues agree with the UniProt sequence at >= DMS_MIN_AGREEMENT under the best offset
+# (UniProt position = target position + offset). Results are {"error"} dicts, never raised; network failures are
+# remembered for MAVE_FAIL_TTL seconds (negative cache) so a dead host is not hammered.
+MAVE_URL = "https://api.mavedb.org/api/v1"
+MAVE_FAIL_TTL = 60.0
+DMS_MIN_AGREEMENT = 0.95
+DMS_RAMP = ["#2166ac", "#67a9cf", "#f7f7f7", "#ef8a62", "#b2182b"]       # 0 = normal / low score (blue) .. 1 = abnormal / high (red)
+DMS_UNCALIBRATED_LABEL = "uncalibrated: higher = ? (see assay)"
+DMS_CALIBRATED_LABEL = "calibrated: blue = normal, red = abnormal"
+_AA1_TO_3 = {v: k for k, v in _GNOMAD_AA3.items()}
+_RE_MAVE_URN = re.compile(r"urn:mavedb:[0-9]{8}-[A-Za-z0-9]+-[0-9]+")
+_RE_MAVE_HGVS = re.compile(r"(?:[A-Za-z0-9_.]+:)?p\.([A-Z][a-z]{2})([0-9]+)(=|[A-Z][a-z]{2})")
+_DMS_ACTIVE = {}        # UNIPROT ID -> the applied DMS layer (dms_load); read by the residue CSV and the colour layers
+
+
+def _mave_get(url):
+    return _http_get(url)
+
+
+def _mave_post(url, payload):
+    """POST a JSON body -> raw response bytes; raises on an HTTP error (exc.code) or network trouble."""
+    if _OFFLINE:
+        raise OSError("offline (UFV_OFFLINE=1)")
+    ureq = _urlreq()
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    req = ureq.Request(url, data=body, headers={
+        "User-Agent": _USER_AGENT, "Content-Type": "application/json", "Accept": "application/json"})
+    try:
+        r = ureq.urlopen(req, timeout=60, context=_ssl_default())
+    except Exception as exc:
+        if isinstance(exc, ureq.HTTPError) or not _is_cert_error(exc) or not _ssl_fallback_context():
+            raise
+        r = ureq.urlopen(req, timeout=60, context=_ssl_fallback_context())
+    with r:
+        return r.read()
+
+
+_MAVE_HOOKS = {"get": _mave_get, "post": _mave_post, "clock": time.monotonic}
+_MAVE = {"search": {}, "sets": {}, "scores": {}, "fail": {}}
+_MAVE_LOCK = threading.Lock()
+
+
+def _mave_reset():
+    with _MAVE_LOCK:
+        for k in _MAVE:
+            _MAVE[k].clear()
+    _MAVE_HOOKS.update(get=_mave_get, post=_mave_post, clock=time.monotonic)
+
+
+def _mave_cached(kind, key, make):
+    h = _MAVE_HOOKS
+    with _MAVE_LOCK:
+        if key in _MAVE[kind]:
+            return _MAVE[kind][key]
+        t = _MAVE["fail"].get((kind, key))
+        if t is not None and h["clock"]() - t < MAVE_FAIL_TTL:
+            return {"error": "network"}
+    res = make()
+    with _MAVE_LOCK:
+        if isinstance(res, dict) and res.get("error"):
+            if res["error"] == "network":
+                _MAVE["fail"][(kind, key)] = h["clock"]()
+        else:
+            _MAVE[kind][key] = res
+            _MAVE["fail"].pop((kind, key), None)
+    return res
+
+
+def _mave_request(url, payload=None):
+    """-> {"raw": bytes} or {"error": "not_found" | "network"}."""
+    try:
+        raw = _MAVE_HOOKS["post"](url, payload) if payload is not None else _MAVE_HOOKS["get"](url)
+    except Exception as exc:
+        return {"error": "not_found" if getattr(exc, "code", None) == 404 else "network"}
+    return {"raw": raw}
+
+
+def _mave_license(lic):
+    return ((lic or {}).get("longName") or (lic or {}).get("shortName") or "") if isinstance(lic, dict) else ""
+
+
+def mavedb_search(gene, accession=""):
+    """api.js searchMaveScoreSets: [{urn, title, numVariants, license, licenseUrl, calibrations}] of the score sets whose
+    target is `gene` (mappedHgncName) or UniProt `accession` (uniprotIdFromMappedMetadata); {error} on failure."""
+    g, acc = str(gene or "").strip(), str(accession or "").strip().upper()
+    if not g:
+        return []
+
+    def fetch():
+        r = _mave_request(MAVE_URL + "/score-sets/search", {"targets": [g]})
+        if "error" in r:
+            return r
+        try:
+            j = json.loads(r["raw"].decode("utf-8"))
+        except ValueError:
+            return {"error": "network"}
+        out = []
+        for s in (j or {}).get("scoreSets") or []:
+            if any(t.get("mappedHgncName") == g or (acc and t.get("uniprotIdFromMappedMetadata") == acc)
+                   for t in s.get("targetGenes") or []):
+                out.append({"urn": s.get("urn"), "title": s.get("title"), "numVariants": s.get("numVariants"),
+                            "license": _mave_license(s.get("license")),
+                            "licenseUrl": (s.get("license") or {}).get("link") or "",
+                            "calibrations": s.get("scoreCalibrations") or None})
+        return out
+    return _mave_cached("search", (g, acc), fetch)
+
+
+def mavedb_set(urn):
+    """api.js getMaveScoreSet: the score-set record {urn, title, numVariants, license, licenseUrl, calibrations, genes,
+    uniprotIds} (calibrations and target genes are only in the record, not in the search hits); {error} on failure."""
+    if not _RE_MAVE_URN.fullmatch(str(urn)):
+        return {"error": "urn"}
+
+    def fetch():
+        r = _mave_request("%s/score-sets/%s" % (MAVE_URL, urn))
+        if "error" in r:
+            return r
+        try:
+            s = json.loads(r["raw"].decode("utf-8"))
+        except ValueError:
+            return {"error": "network"}
+        tg = (s or {}).get("targetGenes") or []
+        return {"urn": s.get("urn") or urn, "title": s.get("title"), "numVariants": s.get("numVariants"),
+                "license": _mave_license(s.get("license")), "licenseUrl": (s.get("license") or {}).get("link") or "",
+                "calibrations": s.get("scoreCalibrations") or None,
+                "genes": [t["mappedHgncName"] for t in tg if t.get("mappedHgncName")],
+                "uniprotIds": [t["uniprotIdFromMappedMetadata"] for t in tg if t.get("uniprotIdFromMappedMetadata")]}
+    return _mave_cached("sets", str(urn), fetch)
+
+
+def mavedb_scores(urn):
+    """api.js getMaveScores: the scores CSV of a set -> [{hgvsPro, score}] (rows without hgvs_pro dropped; score None
+    when NA); {error} on failure ('format' when the CSV has no hgvs_pro / score column)."""
+    if not _RE_MAVE_URN.fullmatch(str(urn)):
+        return {"error": "urn"}
+
+    def fetch():
+        import csv
+        import io
+        r = _mave_request("%s/score-sets/%s/scores" % (MAVE_URL, urn))
+        if "error" in r:
+            return r
+        rd = csv.reader(io.StringIO(r["raw"].decode("utf-8", "replace"), newline=""))
+        head = [h.strip() for h in next(rd, [])]
+        if "hgvs_pro" not in head or "score" not in head:
+            return {"error": "format"}
+        hi, si = head.index("hgvs_pro"), head.index("score")
+        rows = []
+        for c in rd:
+            h = (c[hi] if hi < len(c) else "").strip()
+            if not h or h == "NA":
+                continue
+            try:
+                v = float((c[si] if si < len(c) else "").strip())
+            except ValueError:
+                v = None
+            rows.append({"hgvsPro": h, "score": v if v is not None and _math.isfinite(v) else None})
+        return rows
+    return _mave_cached("scores", str(urn), fetch)
+
+
+def parse_mave_hgvs(h):
+    """data.js parseMaveHgvs: 'p.Arg273His' / 'NP_009225.1:p.Cys27Phe' -> {wt, pos, mt} ('=' synonymous, '*' Ter);
+    None for multi-mutants, indels, '?', non-protein rows and an unknown wild type."""
+    m = _RE_MAVE_HGVS.fullmatch(h) if isinstance(h, str) else None
+    if not m:
+        return None
+    wt = _GNOMAD_AA3.get(m.group(1))
+    mt = "=" if m.group(3) == "=" else "*" if m.group(3) == "Ter" else _GNOMAD_AA3.get(m.group(3))
+    if not wt or not mt:
+        return None
+    return {"wt": wt, "pos": int(m.group(2)), "mt": mt}
+
+
+def mave_offset(rows, sequence):
+    """data.js maveOffset: the offset (UniProt position = target position + offset) maximising the fraction of rows whose
+    wild type equals the UniProt residue; ties go to the smallest |offset|. -> {offset, agreement, n}."""
+    seq = str(sequence or "")
+    L = len(seq)
+    counts, n = {}, 0
+    for r in rows or []:
+        p = parse_mave_hgvs((r or {}).get("hgvsPro"))
+        if not p:
+            continue
+        n += 1
+        k = (p["pos"], p["wt"])
+        counts[k] = counts.get(k, 0) + 1
+    if not n or not L:
+        return {"offset": 0, "agreement": 0, "n": n}
+    sites = [(pos, wt, c) for (pos, wt), c in counts.items()]
+    best, best_agree = 0, -1
+    for step in range(L + 1):
+        for off in ([0] if step == 0 else [step, -step]):
+            agree = 0
+            for pos, wt, c in sites:
+                i = pos + off
+                if 1 <= i <= L and seq[i - 1] == wt:
+                    agree += c
+            if agree > best_agree:
+                best_agree, best = agree, off
+    return {"offset": best, "agreement": best_agree / n, "n": n}
+
+
+def dms_bands(calibrations):
+    """data.js dmsBands: {normal: [lo, hi] | None, abnormal: [lo, hi] | None} (None bound = open end) from the score set's
+    scoreCalibrations - the primary calibration, else a non-superseded one, that has functional classifications."""
+    none = {"normal": None, "abnormal": None}
+    lst = [c for c in (calibrations if isinstance(calibrations, list) else [])
+           if isinstance(c, dict) and isinstance(c.get("functionalClassifications"), list) and c["functionalClassifications"]]
+    if not lst:
+        return none
+    live = [c for c in lst if not re.search("superseded", c.get("title") or "", re.I)]
+    pool = live or lst
+    cal = next((c for c in pool if c.get("primary")), pool[0])
+
+    def merge(cls):
+        rs = [f["range"] for f in cal["functionalClassifications"]
+              if f.get("functionalClassification") == cls and isinstance(f.get("range"), list)]
+        if not rs:
+            return None
+        lo = None if any(r[0] is None for r in rs) else min(r[0] for r in rs)
+        hi = None if any(r[1] is None for r in rs) else max(r[1] for r in rs)
+        return [lo, hi]
+    return {"normal": merge("normal"), "abnormal": merge("abnormal")}
+
+
+def _median_sorted(v):
+    s = sorted(v)
+    m = len(s) // 2
+    return s[m] if len(s) % 2 else (s[m - 1] + s[m]) / 2
+
+
+def aggregate_dms(rows, offset, calibrations):
+    """data.js aggregateDms: {byPos: {pos: {median, min, max, n}}, bySub: {'pos:mt1': score}, bands} over the missense
+    rows (synonymous, nonsense, multi-mutant, non-parsable and non-finite-score rows skipped), UniProt position =
+    target position + offset."""
+    pos, sub = {}, {}
+    for r in rows or []:
+        p = parse_mave_hgvs((r or {}).get("hgvsPro"))
+        if not p or p["mt"] in ("=", "*") or p["mt"] == p["wt"]:
+            continue
+        sc = r.get("score")
+        if isinstance(sc, bool) or not isinstance(sc, (int, float)) or not _math.isfinite(sc):
+            continue
+        u = p["pos"] + (offset or 0)
+        if u < 1:
+            continue
+        pos.setdefault(u, []).append(sc)
+        sub.setdefault("%d:%s" % (u, p["mt"]), []).append(sc)
+    return {"byPos": {u: {"median": _median_sorted(v), "min": min(v), "max": max(v), "n": len(v)} for u, v in pos.items()},
+            "bySub": {k: _median_sorted(v) for k, v in sub.items()}, "bands": dms_bands(calibrations)}
+
+
+def _dms_scale(bands):
+    n, a = (bands or {}).get("normal"), (bands or {}).get("abnormal")
+    if not n or not a:
+        return None
+    if n[1] is not None and a[0] is not None and n[1] <= a[0]:
+        d, n_edge, a_edge = 1, n[1], a[0]
+    elif a[1] is not None and n[0] is not None and a[1] <= n[0]:
+        d, n_edge, a_edge = -1, n[0], a[1]
+    else:
+        return None
+    w = abs(a_edge - n_edge)
+    return {"d": d, "mid": (n_edge + a_edge) / 2, "w": w if w > 0 else 1}
+
+
+def dms_mode(bands):
+    return "calibrated" if _dms_scale(bands) else "uncalibrated"
+
+
+def dms_units(agg):
+    """data.js dmsUnits: {pos: ramp position in [0, 1]} - 0 = normal / lowest, 1 = abnormal / highest. Calibrated: the
+    normal / abnormal band edges sit at 0.25 / 0.75; uncalibrated: mid-rank quantile of the position medians."""
+    sc = _dms_scale(agg["bands"])
+    if sc:
+        return {pos: min(1, max(0, 0.5 + sc["d"] * (e["median"] - sc["mid"]) / (2 * sc["w"]))) for pos, e in agg["byPos"].items()}
+    vals = sorted(e["median"] for e in agg["byPos"].values())
+    rank = {}
+    for i, v in enumerate(vals):
+        if v in rank:
+            rank[v][1] += 1
+        else:
+            rank[v] = [i, 1]
+    return {pos: (rank[e["median"]][0] + 0.5 * rank[e["median"]][1]) / len(vals) for pos, e in agg["byPos"].items()}
+
+
+def dms_colours(agg):
+    """data.js dmsColours: {pos: '#rrggbb'} on DMS_RAMP (the same ramp_rgb as the PAE plot)."""
+    return {pos: "#%02x%02x%02x" % tuple(ramp_rgb(DMS_RAMP, u)) for pos, u in dms_units(agg).items()}
+
+
+def dms_sub_score(agg, pos, mt):
+    return (agg or {}).get("bySub", {}).get("%d:%s" % (pos, mt))
+
+
+def dms_csv_column(urn):
+    return "dms_" + re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9_]", "_", str(urn)))
+
+
+def dms_layer(urn, rows, sequence, calibrations):
+    """data.js dmsLayer: offset check + aggregation. Refused below DMS_MIN_AGREEMENT: {ok: False, error, message (names the
+    URN and the agreement), offset, agreement, n}; else {ok: True, urn, offset, agreement, n, agg, mode, label}."""
+    o = mave_offset(rows, sequence)
+    if not o["n"]:
+        return dict(o, ok=False, error="no_rows", message="MaveDB %s not applied: it has no protein-level (hgvs_pro) rows." % urn)
+    if o["agreement"] < DMS_MIN_AGREEMENT:
+        return dict(o, ok=False, error="low_agreement",
+                    message="MaveDB %s not applied: its wild-type residues match the UniProt sequence at only %s%% (best offset %d; "
+                            "at least %g%% needed). Nothing was coloured."
+                            % (urn, _js_fixed(o["agreement"] * 100, 1), o["offset"], DMS_MIN_AGREEMENT * 100))
+    agg = aggregate_dms(rows, o["offset"], calibrations)
+    mode = dms_mode(agg["bands"])
+    return dict(o, ok=True, urn=urn, agg=agg, mode=mode,
+                label=DMS_CALIBRATED_LABEL if mode == "calibrated" else DMS_UNCALIBRATED_LABEL)
+
+
+def dms_summary(rows, offset, calibrations):
+    """data.js dmsSummary: plain sorted lists of an aggregation (parity check against the extension)."""
+    agg = aggregate_dms(rows, offset, calibrations)
+    cols = dms_colours(agg)
+    return {"byPos": [[p, e["median"], e["min"], e["max"], e["n"]] for p, e in sorted(agg["byPos"].items())],
+            "bySub": [[k, agg["bySub"][k]] for k in sorted(agg["bySub"])], "bands": agg["bands"],
+            "mode": dms_mode(agg["bands"]), "colours": [[p, cols[p]] for p in sorted(cols)]}
+
+
+def dms_load(ann, urn):
+    """Fetch the score-set record + scores, check the target, map by wild-type agreement and make the layer the active
+    one of this protein (CSV column + colour layers read it). -> {ok, urn, title, license, licenseUrl, numVariants, offset,
+    agreement, n, mode, label, layer} or {ok: False, error, message} (the layer is then left as it was)."""
+    uid = str(ann.get("uid") or "").upper()
+    urn = str(urn or "").strip()
+    if not _RE_MAVE_URN.fullmatch(urn):
+        return {"ok": False, "error": "urn", "message": "MaveDB: '%s' is not a score-set URN (urn:mavedb:00000068-b-1)." % urn}
+    info = mavedb_set(urn)
+    if info.get("error"):
+        return {"ok": False, "error": info["error"], "message": "MaveDB %s: the score-set record could not be fetched (%s)." % (urn, info["error"])}
+    rows = mavedb_scores(urn)
+    if isinstance(rows, dict):
+        return {"ok": False, "error": rows["error"], "message": "MaveDB %s: the scores could not be fetched (%s)." % (urn, rows["error"])}
+    out = dms_layer(urn, rows, ann.get("sequence") or "", info.get("calibrations"))
+    if not out["ok"]:
+        return out                      # low agreement (names the URN and the agreement) or no protein-level rows
+    gene = str(ann.get("gene") or "")
+    if (info["genes"] or info["uniprotIds"]) and gene not in info["genes"] and uid not in info["uniprotIds"]:
+        return {"ok": False, "error": "wrong_protein", "offset": out["offset"], "agreement": out["agreement"], "n": out["n"],
+                "message": "MaveDB %s not applied: its target is %s, not %s (%s), although its residues agree with the sequence at %s%%."
+                           % (urn, "/".join(info["genes"] + info["uniprotIds"]), gene or "?", uid, _js_fixed(out["agreement"] * 100, 1))}
+    layer = {"urn": urn, "title": info.get("title"), "license": info.get("license"), "licenseUrl": info.get("licenseUrl"),
+             "numVariants": info.get("numVariants"), "offset": out["offset"], "agreement": out["agreement"], "n": out["n"],
+             "agg": out["agg"], "mode": out["mode"], "label": out["label"], "colours": dms_colours(out["agg"])}
+    _DMS_ACTIVE[uid] = layer
+    return {"ok": True, "urn": urn, "title": layer["title"], "license": layer["license"], "licenseUrl": layer["licenseUrl"],
+            "numVariants": layer["numVariants"], "offset": layer["offset"], "agreement": layer["agreement"], "n": layer["n"],
+            "mode": layer["mode"], "label": layer["label"], "layer": layer}
+
+
+def dms_load_async(ann, urn, done=None, wait=False):
+    """dms_load in a background thread (a big set must not freeze the PyMOL window); done(result) runs from that thread.
+    wait=True joins it (tests / scripts). -> the thread."""
+    def work():
+        try:
+            res = dms_load(ann, urn)
+        except Exception as exc:
+            res = {"ok": False, "error": "internal", "message": "MaveDB %s: %s" % (urn, exc)}
+        if done:
+            try:
+                done(res)
+            except Exception:
+                pass
+    t = threading.Thread(target=work, name="ufv-mavedb", daemon=True)
+    t.start()
+    if wait:
+        t.join()
+    return t
+
+
+def dms_active(uid):
+    return _DMS_ACTIVE.get(str(uid or "").upper())
+
+
+def dms_clear(uid):
+    _DMS_ACTIVE.pop(str(uid or "").upper(), None)
+
+
+def dms_csv_values(uid):
+    """(header, {pos: '1.2346'}) of the active DMS layer's per-position medians (the `dms_<urn>` CSV column), else None."""
+    lay = dms_active(uid)
+    if not lay:
+        return None
+    return dms_csv_column(lay["urn"]), {p: _js_fixed(e["median"], 4) for p, e in lay["agg"]["byPos"].items()}
+
+
+def dms_list(ann):
+    """Score sets of the protein's gene (mavedb_search) -> the list, or {error}."""
+    return mavedb_search(ann.get("gene") or "", ann.get("uid") or "")
+
+
 def _compute_disease_colors(variants):
     """data.js computeDiseaseColors / getDiseaseSummary: one DISEASE_PALETTE colour per disease label in
     order of first appearance; each variant's diseaseColor = its FIRST disease's colour (grey if none).
@@ -5228,6 +5629,9 @@ def _residue_csv_text(ann, obj=None, protvar_by_pos=None, chains=(), hot=None, h
             parts.append("%d,%d" % (hot_num.get(hot.get(pos), 0), hub_num.get(hub.get(pos), 0)))
             parts.extend(tail)
         rows.append(",".join(parts))
+    dms = dms_csv_values(ann.get("uid"))
+    if dms:                             # the applied MaveDB layer: per-position median score (data.js / export.js parity)
+        rows = [rows[0] + "," + dms[0]] + [r + "," + dms[1].get(int(r.split(",", 1)[0]), "") for r in rows[1:]]
     cu = CUSTOM_ANN.get((ann.get("uid") or "").upper())
     if cu:                              # the user's custom annotations as a final column (data.js parity)
         by_pos = {}
@@ -7670,6 +8074,52 @@ def _op_gnomad(a):
                          "text": _gnomad_counts_text(v["gnomadCounts"])}
                         for v in ann["variants"] if v.get("gnomadCounts")] if out["status"] == "ok" else [])
     return out
+
+
+def _dms_groups(uid):
+    """{hex: [positions]} of the active DMS layer of `uid` (ascending positions), or None."""
+    lay = dms_active(uid)
+    if not lay:
+        return None
+    g = {}
+    for pos in sorted(lay["colours"]):
+        g.setdefault(lay["colours"][pos], []).append(pos)
+    return g
+
+
+@_serve_op("mavedb_search")
+def _op_mavedb_search(a):
+    """ufv_mavedb list: {error, sets: [{urn title numVariants license}]} (error empty on success)."""
+    sets = dms_list(fetch_annotations(_arg_uid(a)))
+    if not isinstance(sets, list):
+        return {"error": sets.get("error") or "network", "sets": []}
+    return {"error": "", "sets": [{"urn": s["urn"], "title": s["title"], "numVariants": s["numVariants"],
+                                   "license": s["license"]} for s in sets]}
+
+
+@_serve_op("mavedb_scores")
+def _op_mavedb_scores(a):
+    """ufv_mavedb load: fetch + map + make the layer active -> {ok message urn title license licenseUrl numVariants offset
+    agreement n mode label groups {hex {pos ..}}}; ok 0 + message when it is refused (nothing is applied)."""
+    uid = _arg_uid(a)
+    res = dms_load(fetch_annotations(uid), a.get("urn"))
+    if not res["ok"]:
+        return {"ok": 0, "message": res["message"]}
+    out = {k: res[k] for k in ("urn", "title", "license", "licenseUrl", "numVariants", "offset", "agreement", "n", "mode", "label")}
+    return dict(out, ok=1, message="", groups=_dms_groups(uid))
+
+
+@_serve_op("mavedb_groups")
+def _op_mavedb_groups(a):
+    """The active DMS layer's colour groups again (after a renumbering rebuild): {ok, groups}."""
+    g = _dms_groups(_arg_uid(a))
+    return {"ok": 1 if g else 0, "groups": g or {}}
+
+
+@_serve_op("mavedb_clear")
+def _op_mavedb_clear(a):
+    dms_clear(_arg_uid(a))
+    return {"ok": 1}
 
 
 @_serve_op("tractability")

@@ -463,7 +463,7 @@ def _sel_for_positions(obj, positions, ca_only=False, target=None):
 _CARTOON_LAYER = {}   # obj -> active cartoon-colouring mode (informational)
 POINT_TAGS = {"ptms": "ptm", "variants": "var", "sites": "site"}
 CARTOON_TAGS = ("domains", "topology", "alphamissense", "burden", "plddt", "bfactor",
-                "hotspots", "contacthubs", "pockets", "allpockets")
+                "hotspots", "contacthubs", "pockets", "allpockets", "dms")
 
 
 _UNDO_TLS = threading.local()
@@ -2318,6 +2318,83 @@ def ufv_gnomad(uid=None):
     return out
 
 
+_DMS_LISTENERS = []     # callables the open panel registers: run (from the fetch thread) when a background DMS load landed
+_DMS_LANDED = []        # (obj, uid, result) delivered by the fetch thread, painted by _dms_drain on the GUI thread
+
+
+def _dms_paint(obj, uid, res):
+    """GUI thread: colour the cartoon of `obj` by the applied DMS layer (per-position median on DMS_RAMP) and print the
+    legend lines (URN, title, licence, calibration state). A refused layer prints its message and changes nothing."""
+    if not res.get("ok"):
+        print("[UFV] %s" % res.get("message", "MaveDB: the layer could not be applied."))
+        return
+    lay = res["layer"]
+    _set_cartoon_layer(obj, "dms", grey=False)
+    n = _recolor_positions(obj, lay["colours"], base_name="gray80")
+    print("[UFV] %s: coloured %d residues by MaveDB DMS (per-position median of missense scores; offset %d, wild-type agreement %.1f%%)."
+          % (obj, n, lay["offset"], 100.0 * lay["agreement"]))
+    print("[UFV]   %s | %s | licence %s | %s" % (lay["urn"], lay["title"], lay["license"] or "n/a", lay["label"]))
+
+
+def _dms_drain():
+    """Paint every DMS result the fetch thread delivered (called on the GUI thread by the panel's queued signal)."""
+    while _DMS_LANDED:
+        obj, uid, res = _DMS_LANDED.pop(0)
+        try:
+            if obj in cmd.get_names("objects"):
+                _dms_paint(obj, uid, res)
+        except Exception as exc:
+            print("[UFV] MaveDB: %s" % exc)
+
+
+@_undo_paused
+def ufv_mavedb(action="list", urn="", obj=None, uid=None):
+    """ufv_mavedb list | load <urn> | clear [, object [, uniprot_id]] — MaveDB deep mutational scanning. `list` shows the
+    score sets of the protein's gene (title, URN, variants, licence; sends the gene symbol to api.mavedb.org). `load
+    urn:mavedb:00000068-b-1` maps the set onto the UniProt sequence by the offset that maximises wild-type agreement
+    (accepted at >= 95%; otherwise it is refused with a message naming the URN) and colours residues by the per-position
+    median score (blue = normal / low, red = abnormal / high; 'uncalibrated: higher = ? (see assay)' when the set has no
+    calibration). The CSV (ufv_csv) then gets a dms_<urn> column. `clear` removes it. With the panel open `load` runs in
+    the background (large sets do not freeze PyMOL)."""
+    action = (action or "list").strip().lower()
+    obj = _resolve_object(obj)
+    uid = _resolve_uid(uid, obj)
+    ann = fetch_annotations(uid)
+    if action == "list":
+        sets = dms_list(ann)
+        if not isinstance(sets, list):
+            print("[UFV] MaveDB: request failed (%s)." % sets.get("error"))
+            return sets
+        if not sets:
+            print("[UFV] %s (%s): no MaveDB score sets." % (ann["uid"], ann.get("gene")))
+        for s in sets:
+            print("  %s  %6s variants  %-22s  %s" % (s["urn"], s["numVariants"], s["license"] or "licence n/a", s["title"]))
+        return sets
+    if action == "clear":
+        dms_clear(ann["uid"])
+        if _CARTOON_LAYER.get(obj) == "dms":
+            _reset_cartoon(obj)
+        print("[UFV] %s: MaveDB layer cleared." % obj)
+        return None
+    if action != "load" or not urn:
+        print("[UFV] usage: ufv_mavedb list | load <urn> | clear   (e.g. ufv_mavedb load urn:mavedb:00000068-b-1)")
+        return None
+    if _DMS_LISTENERS:          # panel open: fetch + map in a background thread, paint on the GUI thread
+        def done(res, _o=obj, _u=ann["uid"]):
+            _DMS_LANDED.append((_o, _u, res))
+            for fn in list(_DMS_LISTENERS):
+                try:
+                    fn()
+                except Exception:
+                    pass
+        dms_load_async(ann, urn, done)
+        print("[UFV] MaveDB: loading %s in the background ..." % urn)
+        return None
+    res = dms_load(ann, urn)
+    _dms_paint(obj, ann["uid"], res)
+    return res
+
+
 def _transplant_chains(obj):
     """viewer-molstar.js _focusNeighbourhood: chains carrying a non-water HETATM that are NOT the main
     (largest) chain = AlphaFill transplant chains (incl. donor binding-site PEPTIDES). AlphaFold-based
@@ -3407,7 +3484,7 @@ if _HAS_PYMOL:
         ("ufv_csv", ufv_csv),
         ("ufv_ligand_identity", ufv_ligand_identity), ("ufv_pockets_all", ufv_pockets_all),
         ("ufv_binding", ufv_binding), ("ufv_pdbekb", ufv_pdbekb), ("ufv_tractability", ufv_tractability),
-        ("ufv_gnomad", ufv_gnomad), ("ufv_confidence", ufv_confidence), ("ufv_pae", ufv_pae),
+        ("ufv_gnomad", ufv_gnomad), ("ufv_mavedb", ufv_mavedb), ("ufv_confidence", ufv_confidence), ("ufv_pae", ufv_pae),
         ("ufv_motif_search", ufv_motif_search), ("ufv_nearby", ufv_nearby),
         ("ufv_save_bfactor", ufv_save_bfactor), ("ufv_select", ufv_select),
         ("ufv_reset_annotations", ufv_reset_annotations), ("ufv_show_annotations", ufv_show_annotations),
@@ -5320,6 +5397,7 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
     class _UFVPanel(QtWidgets.QWidget):
         _layers_changed = QtCore.Signal()      # emitted by the module's layer hook (queued across threads)
         _pae_landed = QtCore.Signal()          # a background PAE fetch finished (queued across threads)
+        _dms_landed = QtCore.Signal()          # a background MaveDB load finished (queued across threads)
 
         def __init__(self):
             super(_UFVPanel, self).__init__()
@@ -5686,6 +5764,10 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
             self._pae_listener = self._pae_landed.emit
             PAE_LISTENERS.append(self._pae_listener)
             self.destroyed.connect(lambda *_a, fn=self._pae_listener: fn in PAE_LISTENERS and PAE_LISTENERS.remove(fn))
+            self._dms_landed.connect(_dms_drain)
+            self._dms_listener = self._dms_landed.emit
+            _DMS_LISTENERS.append(self._dms_listener)
+            self.destroyed.connect(lambda *_a, fn=self._dms_listener: fn in _DMS_LISTENERS and _DMS_LISTENERS.remove(fn))
             self.destroyed.connect(lambda *_a, fn=self._layer_listener:
                                    fn in _LAYER_LISTENERS and _LAYER_LISTENERS.remove(fn))
             self.sync_layers()

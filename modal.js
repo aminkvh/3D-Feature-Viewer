@@ -128,6 +128,12 @@ const UFVModal = (() => {
                                     <div class="ufv-cm-opt" data-value="alphaMissense">AlphaMissense summary</div>
                                     <div class="ufv-cm-opt" data-value="residueBurden">Recurrent phenotype residues</div>
                                     <div class="ufv-cm-opt" data-value="prism">Burial-adjusted constraint clusters</div>
+                                    <div class="ufv-cm-opt ufv-hidden" data-value="dms">MaveDB DMS</div>
+                                    <div class="ufv-cm-sep">Deep mutational scan (MaveDB)</div>
+                                    <div class="ufv-cm-act" id="ufv-dms-find" title="Look up MaveDB score sets for this gene (sends the gene symbol to api.mavedb.org)">Find score sets&hellip;</div>
+                                    <div class="ufv-cm-msg ufv-hidden" id="ufv-dms-msg"></div>
+                                    <div id="ufv-dms-rows"></div>
+                                    <div class="ufv-cm-act ufv-hidden" id="ufv-dms-clear">Remove DMS colouring</div>
                                 </div>
                             </div>
                             <button class="ufv-all-pockets-btn ufv-hidden" id="ufv-all-pockets-btn" title="Compute and display all predicted pockets across the whole protein">All Pockets</button>
@@ -400,6 +406,8 @@ const UFVModal = (() => {
         });
         byId('ufv-cs-btn').addEventListener('click', e => { e.stopPropagation(); byId('ufv-cs').classList.toggle('open'); });
         byId('ufv-cm-btn').addEventListener('click', e => { e.stopPropagation(); byId('ufv-cm').classList.toggle('open'); });
+        byId('ufv-dms-find').addEventListener('click', e => { e.stopPropagation(); dmsFind(); });
+        byId('ufv-dms-clear').addEventListener('click', e => { e.stopPropagation(); dmsClear(); });
         byId('ufv-cm-drop').querySelectorAll('.ufv-cm-opt').forEach(opt => {
             opt.addEventListener('click', () => {
                 byId('ufv-cm').classList.remove('open');
@@ -1126,6 +1134,7 @@ const UFVModal = (() => {
         StructureViewer.showLigands = true;    // new structure starts with all ligands shown
         s.analysis.ptmVariantProximity = null; // structure-dependent → recompute on next click
         { const pp = byId('ufv-pae-panel'); if (pp) { pp._hm?.destroy(); pp.remove(); } }
+        { const dr = byId('ufv-dms-rows'); if (dr) dr.textContent = ''; dmsSetMsg(''); dmsSyncClear(); }
         // Colouring resets to the WINDOW's intended default (Subcellular→topology, Structure→pLDDT,
         // else the configured default) — never the pocket mode. This is what makes re-opening a window
         // restore its focus colouring without a manual reset.
@@ -2008,6 +2017,7 @@ const UFVModal = (() => {
                 distantContactsByChain: s.analysis.distantContactsByChain,
                 alphaMissense: s.analysis.alphaMissense,
                 residueBurden: s.analysis.residueBurden,
+                dmsColours: mode === 'dms' && s.dms ? s.dms.colours : null,
                 pocketByPos: mode === 'prism' ? filteredPocketByPos() : null,
                 topologyByPos: mode === 'topology' ? topologyByPos() : null,
             }, true);
@@ -2845,6 +2855,72 @@ const UFVModal = (() => {
         return track;
     }
 
+    // ---- MaveDB deep mutational scan: picker inside the colour menu. Nothing is requested until "Find score sets". ----
+    function dmsSetMsg(text, bad) {
+        const el = byId('ufv-dms-msg');
+        if (!el) return;
+        el.textContent = text || '';
+        el.classList.toggle('ufv-hidden', !text);
+        el.classList.toggle('ufv-cm-bad', !!bad);
+    }
+    function dmsSyncClear() { byId('ufv-dms-clear')?.classList.toggle('ufv-hidden', !UFVState.state.dms); }
+    async function dmsFind() {
+        const s = UFVState.state;
+        if (!s.gene) { dmsSetMsg('No gene symbol for this entry.', true); return; }
+        dmsSetMsg(`Searching MaveDB for ${s.gene}...`);
+        const sets = await UFVApi.searchMaveScoreSets(s.gene, s.uniprotId);
+        const box = byId('ufv-dms-rows');
+        if (!box) return;
+        box.textContent = '';
+        if (!Array.isArray(sets)) { dmsSetMsg(`MaveDB request failed (${sets.error}); try again later.`, true); return; }
+        if (!sets.length) { dmsSetMsg(`No MaveDB score sets for ${s.gene}.`); return; }
+        dmsSetMsg('');
+        sets.forEach(set => {
+            const row = document.createElement('div');
+            row.className = 'ufv-cm-act ufv-dms-row';
+            const t = document.createElement('div');
+            t.textContent = set.title || set.urn;
+            const m = document.createElement('div');
+            m.className = 'ufv-dms-meta';
+            m.textContent = `${set.urn} \u00b7 ${set.numVariants} variants \u00b7 ${set.license || 'licence n/a'}`;
+            row.append(t, m);
+            row.title = `${set.title || ''}\n${set.urn}\nLicence: ${set.license || 'n/a'}${set.licenseUrl ? ' (' + set.licenseUrl + ')' : ''}`;
+            row.addEventListener('click', e => { e.stopPropagation(); dmsApply(set); });
+            box.appendChild(row);
+        });
+    }
+    async function dmsApply(set) {
+        const s = UFVState.state;
+        dmsSetMsg(`Loading ${set.urn}...`);
+        let cal = set.calibrations;
+        if (!cal) { const info = await UFVApi.getMaveScoreSet(set.urn); cal = info.error ? null : info.calibrations; }   // calibrations are only in the record
+        const rows = await UFVApi.getMaveScores(set.urn);                                                              // async + sliced: no freeze
+        if (!Array.isArray(rows)) { dmsSetMsg(`MaveDB ${set.urn}: the scores could not be fetched (${rows.error}).`, true); return; }
+        const layer = DataProcessor.dmsLayer(set.urn, rows, s.sequence, cal);
+        if (!layer.ok) { dmsSetMsg(layer.message, true); return; }                                                     // refused: nothing coloured
+        s.dms = Object.assign({}, layer, { title: set.title, license: set.license, licenseUrl: set.licenseUrl, numVariants: set.numVariants,
+            colours: DataProcessor.dmsColours(layer.agg, UFVHeatmap.rampRgb) });
+        dmsSetMsg('');
+        dmsSyncClear();
+        byId('ufv-cm').classList.remove('open');
+        setColorMode('dms');
+        deselectDomainsOnColorSwitch();
+        _domainCartoon = false;
+        syncColorProfileButtons();
+        byId('ufv-sens-wrap').classList.add('ufv-hidden');
+        applyMode();
+        if (s.selectedResidue !== null) renderLegend(getColorMode());
+    }
+    function dmsClear() {
+        const s = UFVState.state;
+        s.dms = null;
+        dmsSyncClear();
+        dmsSetMsg('');
+        if (getColorMode() === 'dms') setColorMode(windowDefaultColorMode());
+        byId('ufv-cm').classList.remove('open');
+        applyMode();
+    }
+
     function renderLegend(mode) {
         const legend = byId('ufv-legend');
         legend.textContent = '';
@@ -2877,6 +2953,28 @@ const UFVModal = (() => {
             row.append(swatch, label);
             legend.appendChild(row);
         };
+
+        // MaveDB DMS: ramp, "no score" swatch, and always the URN, title and licence (+ the calibration state).
+        if (mode === 'dms' && UFVState.state.dms) {
+            const d = UFVState.state.dms;
+            const item = document.createElement('span');
+            item.className = 'ufv-legend-item';
+            const bar = document.createElement('span');
+            bar.className = 'ufv-legend-gradient';
+            bar.style.background = `linear-gradient(to right, ${DataProcessor.DMS_RAMP.join(', ')})`;
+            bar.title = d.label;
+            const ends = d.mode === 'calibrated' ? ['normal', 'abnormal'] : ['low score', 'high score'];
+            item.append(`${ends[0]} `, bar, ends[1]);
+            legend.appendChild(item);
+            appendLegendItem('#b9c2cf', 'no score');
+            const brk = document.createElement('span'); brk.className = 'ufv-legend-break'; legend.appendChild(brk);
+            const note = document.createElement('span');
+            note.className = 'ufv-legend-item ufv-legend-note ufv-legend-dms';
+            note.textContent = `MaveDB ${d.urn} \u00b7 ${d.title || ''} \u00b7 licence ${d.license || 'n/a'} \u00b7 ${d.label}`;
+            note.title = `Per-position median of missense scores; offset ${d.offset}, wild-type agreement ${(d.agreement * 100).toFixed(1)}% (n=${d.n}).${d.licenseUrl ? ' Licence: ' + d.licenseUrl : ''}`;
+            legend.appendChild(note);
+            return;
+        }
 
         // Topology legend is built from the entry's actual segments (one swatch per colour).
         if (mode === 'topology') {
@@ -4230,8 +4328,9 @@ const UFVModal = (() => {
         const rows = [];
         [...PV_AA].filter(a => a !== wt).forEach(mt => {
             const am = amByMut[mt], e = eve[mt], es = esm[mt], c = cadd[mt], d = ddg[mt];
-            if (am == null && e == null && es == null && c == null && d == null) return;
-            rows.push({ mt, am, e, ec: evc[mt], es, c, d });
+            const dm = DataProcessor.dmsSubScore(UFVState.state.dms && UFVState.state.dms.agg, pos, mt);   // MaveDB score of this substitution
+            if (am == null && e == null && es == null && c == null && d == null && dm == null) return;
+            rows.push({ mt, am, e, ec: evc[mt], es, c, d, dm });
         });
         rows.sort((a, b) => (b.am ?? -2) - (a.am ?? -2) || (b.e ?? -2) - (a.e ?? -2));
         if (!rows.length) { container.appendChild(row('Predictions', 'no per-substitution scores for this position.')); return; }
@@ -4241,6 +4340,10 @@ const UFVModal = (() => {
         // Only show predictor columns that have data — EVE covers ~3000 genes, so a dash column would
         // just look like a failure. AM is always present (local CSV).
         const cols = [{ h: 'AM', t: 'AlphaMissense (0–1 pathogenicity)', cell: r => boxTd(r.am != null ? r.am.toFixed(2) : '–', r.am != null ? amColor(r.am) : '') }];
+        if (UFVState.state.dms && rows.some(r => r.dm != null)) {
+            const dd = UFVState.state.dms;
+            cols.push({ h: 'DMS', t: `MaveDB ${dd.urn} (${dd.label}); median of the replicate rows of this substitution`, cell: r => boxTd(r.dm != null ? r.dm.toFixed(2) : '\u2013', '') });
+        }
         if (havePv && rows.some(r => r.e != null)) cols.push({ h: 'EVE', t: 'EVE evolutionary model (0–1)', cell: r => boxTd(r.e != null ? r.e.toFixed(2) : '–', r.e != null && String(r.ec || '').toUpperCase() === 'PATHOGENIC' ? '#e53935' : '') });
         if (rows.some(r => r.c != null)) cols.push({ h: 'CADD', t: 'CADD deleteriousness, phred-scaled (>20 ≈ top 1% most deleterious, >30 ≈ top 0.1%). Only for substitutions reachable by a single nucleotide change.', cell: r => boxTd(r.c != null ? r.c.toFixed(1) : '–', r.c == null ? '' : r.c >= 25 ? '#e53935' : r.c >= 20 ? '#fb8c00' : '') });
         if (havePv && rows.some(r => r.es != null)) cols.push({ h: 'ESM1b', t: 'ESM-1b pathogenicity (lower / more negative = more pathogenic)', cell: r => boxTd(r.es != null ? r.es.toFixed(1) : '–', r.es == null ? '' : r.es <= -10 ? '#e53935' : r.es <= -7.5 ? '#fb8c00' : '') });
@@ -5065,6 +5168,7 @@ const UFVModal = (() => {
             } catch (_) { protvarByPos = null; }
             byId('ufv-loading').classList.add('hidden');
         }
+        s.analysis.dms = s.dms ? { urn: s.dms.urn, agg: s.dms.agg } : null;   // adds the dms_<urn> column
         let text = UFVExport.buildResidueMatrix(s.sequence, s.ptms, s.ptmGroups || {}, s.variants, s.amMap, s.analysis, UFVState.selectedStructure(), s.sites, s.mutagenesis, protvarByPos);
         if (_customAnn && _customAnn.accession === s.uniprotId) {
             // Append the user's custom annotations as a final column (rows start with the UniProt position).

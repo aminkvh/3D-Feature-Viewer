@@ -186,6 +186,60 @@ proc ufv_gnomad {{uid ""}} {
     return $r
 }
 
+# ufv_mavedb list | load <urn> | clear ?molid?  - MaveDB deep mutational scanning (same behaviour as the PyMOL command).
+# list: the score sets of the protein's gene (sends the gene symbol to api.mavedb.org) -> {{urn title numVariants license} ..}.
+# load: maps the set onto the UniProt sequence by the offset that maximises wild-type agreement (accepted at >= 95%,
+# otherwise refused with a message naming the URN) and colours the cartoon by the per-position median score
+# (blue = normal / low, red = abnormal / high; "uncalibrated: higher = ? (see assay)" when the set has no calibration).
+# ufv_csv then has a dms_<urn> column. clear: remove it. Returns the backend result dict (ok message urn title license ..).
+proc ufv_mavedb {{action list} {urn ""} {molid ""}} {
+    switch -- [string tolower $action] {
+        list {
+            set uid [expr {[llength [molinfo list]] ? [::ufv::mol_uid [::ufv::resolve $molid]] : [::ufv::need ""]}]
+            set r [::ufv::backend::call mavedb_search [dict create uid $uid]]
+            if {[dict get $r error] ne ""} { ::ufv::status "MaveDB: request failed ([dict get $r error])."; return {} }
+            if {![llength [dict get $r sets]]} { ::ufv::status "$uid: no MaveDB score sets." }
+            foreach s [dict get $r sets] {
+                puts [format "  %s  %6s variants  %-22s  %s" [dict get $s urn] [dict get $s numVariants] [dict get $s license] [dict get $s title]]
+            }
+            return [dict get $r sets]
+        }
+        load {
+            if {$urn eq ""} { error "usage: ufv_mavedb load <urn>   (e.g. ufv_mavedb load urn:mavedb:00000068-b-1)" }
+            set mol [::ufv::resolve $molid]
+            set uid [::ufv::mol_uid $mol]
+            set r [::ufv::backend::call mavedb_scores [dict create uid $uid urn $urn]]
+            if {![dict get $r ok]} { ::ufv::status [dict get $r message]; return $r }
+            ::ufv::cartoon::categorical $mol dms [dict get $r groups] "" [list ::ufv::dms_rebuild $mol $uid]
+            ::ufv::status [format "mol %s: coloured by MaveDB DMS (per-position median of missense scores; offset %d, wild-type agreement %.1f%%)." \
+                $mol [dict get $r offset] [expr {100.0 * [dict get $r agreement]}]]
+            puts "\[UFV\]   [dict get $r urn] | [dict get $r title] | licence [dict get $r license] | [dict get $r label]"
+            return $r
+        }
+        clear {
+            set mol [::ufv::resolve $molid]
+            set uid [::ufv::mol_uid $mol]
+            ::ufv::backend::call mavedb_clear [dict create uid $uid]
+            if {[::ufv::cartoon::mode $mol] eq "dms"} { ::ufv::cartoon::plain $mol }
+            if {[::ufv::layers::exists $mol cart:dms]} { ::ufv::layers::delete $mol cart:dms; ::ufv::st::remove $mol {modes dms} }
+            ::ufv::status "mol $mol: MaveDB layer cleared."
+            return {}
+        }
+        default { error "usage: ufv_mavedb list | load <urn> | clear ?molid?" }
+    }
+}
+# after renumbering: rebuild the data, keep the mode shown only if it is the current one
+proc ::ufv::dms_rebuild {mol uid} {
+    if {$mol ni [molinfo list]} return
+    set cur [::ufv::cartoon::mode $mol]
+    set r [::ufv::backend::call mavedb_groups [dict create uid $uid]]
+    if {![dict get $r ok]} return
+    ::ufv::cartoon::categorical $mol dms [dict get $r groups] "" [list ::ufv::dms_rebuild $mol $uid]
+    if {$cur ne "dms"} {
+        if {$cur eq "none"} { ::ufv::cartoon::plain $mol } elseif {![::ufv::cartoon::reshow $mol $cur]} { ::ufv::cartoon::plain $mol }
+    }
+}
+
 # ufv_structures ?uid?  - list the structures of an accession (AlphaFold, isoforms, PDB entries with their chains
 # merged, 3D-Beacons computed models incl. SWISS-MODEL / ModelArchive / AlphaFill). Returns the list of dicts.
 proc ufv_structures {{uid ""}} {
@@ -1818,7 +1872,7 @@ set ::ufv::layer_alias [dict create ptms ptm ptm ptm variants var variant var va
     mutagenesis mutag mutag mutag ligands lig ligand lig lig lig focus focus pocket pocket dom dom \
     domains cart:domains topology cart:topology alphamissense cart:alphamissense am cart:alphamissense \
     burden cart:burden plddt cart:plddt hotspots cart:hotspots hubs cart:hubs contacthubs cart:hubs \
-    pockets cart:pockets chimera cart:chimera allpockets cart:allpockets bfactor cart:bfactor \
+    pockets cart:pockets chimera cart:chimera allpockets cart:allpockets bfactor cart:bfactor dms cart:dms \
     partner feat:partner partners feat:partner prt feat:partner binding feat:kb kb feat:kb pdbekb feat:kb]
 
 proc ::ufv::layer_name {name} {

@@ -1313,7 +1313,104 @@ const UFVApi = (() => {
         return p;
     }
 
+    // ---- MaveDB deep mutational scanning (score sets of one gene; on demand, cached per session) ----------------
+    // Sent to api.mavedb.org: the gene symbol (search) or a score-set URN. Results are {error} objects, never thrown.
+    const MAVE_URL = 'https://api.mavedb.org/api/v1';
+    const MAVE_URN = /^urn:mavedb:\d{8}-[A-Za-z0-9]+-\d+$/;
+    const _maveHooks = {
+        search: new Map(), sets: new Map(), scores: new Map(),
+        reset() { this.search.clear(); this.sets.clear(); this.scores.clear(); },
+    };
+    const _maveLicense = l => (l && (l.longName || l.shortName)) || '';
+    // Cache a promise per key; failures ({error: network|not_found...}) are dropped so a later call retries.
+    function _maveCached(map, key, make) {
+        if (map.has(key)) return map.get(key);
+        const p = make().then(r => { if (r && r.error) map.delete(key); return r; });
+        map.set(key, p);
+        return p;
+    }
+    async function _maveFetch(url, opts) {
+        let res;
+        try { res = await fetch(url, opts); } catch (_) { return { error: 'network' }; }
+        if (res.status === 404) return { error: 'not_found' };
+        if (!res.ok) return { error: 'network' };
+        return { res };
+    }
+    /** Score sets of `gene` whose target is that gene (mappedHgncName) or that UniProt accession.
+     *  -> [{urn, title, numVariants, license, licenseUrl, calibrations}] | {error} */
+    function searchMaveScoreSets(gene, accession) {
+        const g = String(gene || '').trim(), acc = String(accession || '').trim().toUpperCase();
+        if (!g) return Promise.resolve([]);
+        return _maveCached(_maveHooks.search, g + '|' + acc, async () => {
+            const f = await _maveFetch(`${MAVE_URL}/score-sets/search`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                body: JSON.stringify({ targets: [g] }) });
+            if (f.error) return f;
+            let j;
+            try { j = await f.res.json(); } catch (_) { return { error: 'network' }; }
+            return ((j && j.scoreSets) || [])
+                .filter(s => (s.targetGenes || []).some(t => t.mappedHgncName === g || (acc && t.uniprotIdFromMappedMetadata === acc)))
+                .map(s => ({ urn: s.urn, title: s.title, numVariants: s.numVariants, license: _maveLicense(s.license),
+                    licenseUrl: (s.license && s.license.link) || '', calibrations: s.scoreCalibrations || null }));
+        });
+    }
+    /** One score-set record (calibrations and target genes are only in the record, not in the search hits).
+     *  -> {urn, title, numVariants, license, licenseUrl, calibrations, genes, uniprotIds} | {error} */
+    function getMaveScoreSet(urn) {
+        if (!MAVE_URN.test(String(urn))) return Promise.resolve({ error: 'urn' });
+        return _maveCached(_maveHooks.sets, urn, async () => {
+            const f = await _maveFetch(`${MAVE_URL}/score-sets/${urn}`, { headers: { Accept: 'application/json' } });
+            if (f.error) return f;
+            let s;
+            try { s = await f.res.json(); } catch (_) { return { error: 'network' }; }
+            const tg = (s && s.targetGenes) || [];
+            return { urn: s.urn || urn, title: s.title, numVariants: s.numVariants, license: _maveLicense(s.license),
+                licenseUrl: (s.license && s.license.link) || '', calibrations: s.scoreCalibrations || null,
+                genes: tg.map(t => t.mappedHgncName).filter(Boolean), uniprotIds: tg.map(t => t.uniprotIdFromMappedMetadata).filter(Boolean) };
+        });
+    }
+    function _csvFields(line) {
+        if (line.indexOf('"') < 0) return line.split(',');
+        const out = [];
+        let cur = '', q = false;
+        for (let i = 0; i < line.length; i++) {
+            const c = line[i];
+            if (q) { if (c === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+            else if (c === '"') q = true;
+            else if (c === ',') { out.push(cur); cur = ''; }
+            else cur += c;
+        }
+        out.push(cur);
+        return out;
+    }
+    /** Scores of a set (CSV from the scores endpoint) -> [{hgvsPro, score}] (rows without hgvs_pro dropped; score null
+     *  when NA). Parsed in slices so a very large set does not freeze the page. | {error} */
+    function getMaveScores(urn) {
+        if (!MAVE_URN.test(String(urn))) return Promise.resolve({ error: 'urn' });
+        return _maveCached(_maveHooks.scores, urn, async () => {
+            const f = await _maveFetch(`${MAVE_URL}/score-sets/${urn}/scores`, { headers: { Accept: 'text/csv' } });
+            if (f.error) return f;
+            let text;
+            try { text = await f.res.text(); } catch (_) { return { error: 'network' }; }
+            const lines = text.split(/\r?\n/);
+            const head = _csvFields(lines[0] || '').map(h => h.trim());
+            const hi = head.indexOf('hgvs_pro'), si = head.indexOf('score');
+            if (hi < 0 || si < 0) return { error: 'format' };
+            const rows = [];
+            for (let i = 1; i < lines.length; i++) {
+                if (i % 5000 === 0) await new Promise(r => setTimeout(r, 0));   // yield to the page
+                if (!lines[i]) continue;
+                const c = _csvFields(lines[i]);
+                const h = (c[hi] || '').trim();
+                if (!h || h === 'NA') continue;
+                const v = parseFloat((c[si] || '').trim());
+                rows.push({ hgvsPro: h, score: Number.isFinite(v) ? v : null });
+            }
+            return rows;
+        });
+    }
+
     // getPrimaryStructure: just the canonical AlphaFold model, fetched fast so the viewer can paint
     // immediately while getStructures streams in the experimental/isoform/computed list behind it.
-    return { loadFeatureData, getStructures, getPrimaryStructure: getAlphaFoldStructure, fetchText, loadPartnerClassified, loadPartnerAnnotations, fetchPocketLabelIds, fetchProtVarPocket, fetchAllProtVarPockets, protVarPocketUrl, getPaeMatrix, paeBetween: DataProcessor.paeBetween, getLigandInfo, getLigandFingerprint, pubchemUrl, pubchemCid, pubchemSimilarity2dUrl, pubchemSimilarity3dUrl, pubchemSimilarity2dByKey, pubchemSimilarity3dByKey, getSimilarLigands, chemblCompoundUrl, chemblSearchUrl, getAlphaFillTransplants, fetchProtVar, fetchProtVarAll, fetchOpenTargets, fetchPdbeKbContext, getGnomadCounts, _gnomadHooks };
+    return { loadFeatureData, getStructures, getPrimaryStructure: getAlphaFoldStructure, fetchText, loadPartnerClassified, loadPartnerAnnotations, fetchPocketLabelIds, fetchProtVarPocket, fetchAllProtVarPockets, protVarPocketUrl, getPaeMatrix, paeBetween: DataProcessor.paeBetween, getLigandInfo, getLigandFingerprint, pubchemUrl, pubchemCid, pubchemSimilarity2dUrl, pubchemSimilarity3dUrl, pubchemSimilarity2dByKey, pubchemSimilarity3dByKey, getSimilarLigands, chemblCompoundUrl, chemblSearchUrl, getAlphaFillTransplants, fetchProtVar, fetchProtVarAll, fetchOpenTargets, fetchPdbeKbContext, getGnomadCounts, _gnomadHooks, searchMaveScoreSets, getMaveScoreSet, getMaveScores, _maveHooks };
 })();

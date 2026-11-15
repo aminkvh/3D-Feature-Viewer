@@ -731,6 +731,167 @@ const DataProcessor = {
     GNOMAD_STATUS_TEXT: { transcript_mismatch: 'gnomAD transcript ≠ UniProt canonical', not_found: 'gene not found in gnomAD',
         rate_limited: 'gnomAD rate limit - try again shortly', network: 'gnomAD request failed' },
 
+    // ---- MaveDB deep mutational scanning (api.js searchMaveScoreSets / getMaveScores; mirrored in ufv_core.py) -------
+    // A score set is applied only when its wild-type residues agree with the UniProt sequence at >= DMS_MIN_AGREEMENT
+    // under the best offset (UniProt position = target position + offset); below that the layer is refused.
+    DMS_MIN_AGREEMENT: 0.95,
+    // Diverging ramp over the unit interval: 0 = normal / low score (blue), 1 = abnormal / high score (red).
+    DMS_RAMP: ['#2166ac', '#67a9cf', '#f7f7f7', '#ef8a62', '#b2182b'],
+    DMS_UNCALIBRATED_LABEL: 'uncalibrated: higher = ? (see assay)',
+    DMS_CALIBRATED_LABEL: 'calibrated: blue = normal, red = abnormal',
+    _AA1_TO_3: { A: 'Ala', R: 'Arg', N: 'Asn', D: 'Asp', C: 'Cys', Q: 'Gln', E: 'Glu', G: 'Gly', H: 'His', I: 'Ile',
+                 L: 'Leu', K: 'Lys', M: 'Met', F: 'Phe', P: 'Pro', S: 'Ser', T: 'Thr', W: 'Trp', Y: 'Tyr', V: 'Val' },
+
+    /** 'p.Arg273His' / 'NP_009225.1:p.Cys27Phe' -> {wt:'R', pos:273, mt:'H'} (mt '=' synonymous, '*' Ter); null for
+     *  multi-mutants, indels, '?', non-protein rows and an unknown wild type (e.g. Ter). */
+    parseMaveHgvs(h) {
+        const m = /^(?:[A-Za-z0-9_.]+:)?p\.([A-Z][a-z]{2})(\d+)(=|[A-Z][a-z]{2})$/.exec(String(h == null ? '' : h));
+        if (!m) return null;
+        const wt = this._AA3[m[1]];
+        const mt = m[3] === '=' ? '=' : m[3] === 'Ter' ? '*' : this._AA3[m[3]];
+        if (!wt || !mt) return null;
+        return { wt, pos: parseInt(m[2], 10), mt };
+    },
+
+    /** Offset (UniProt position = target position + offset) maximising the fraction of rows whose wild type equals the
+     *  UniProt residue; ties go to the smallest |offset|. rows = [{hgvsPro, score}] -> {offset, agreement, n}. */
+    maveOffset(rows, sequence) {
+        const seq = String(sequence || ''), L = seq.length;
+        const counts = new Map();                           // 'pos|wt' -> rows
+        let n = 0;
+        (rows || []).forEach(r => {
+            const p = this.parseMaveHgvs(r && r.hgvsPro);
+            if (!p) return;
+            n++;
+            const k = p.pos + '|' + p.wt;
+            counts.set(k, (counts.get(k) || 0) + 1);
+        });
+        if (!n || !L) return { offset: 0, agreement: 0, n };
+        const sites = [...counts.entries()].map(([k, c]) => { const [pos, wt] = k.split('|'); return [parseInt(pos, 10), wt, c]; });
+        let best = 0, bestAgree = -1;
+        for (let step = 0; step <= L; step++) {
+            for (const off of step === 0 ? [0] : [step, -step]) {
+                let agree = 0;
+                for (const [pos, wt, c] of sites) { const i = pos + off; if (i >= 1 && i <= L && seq[i - 1] === wt) agree += c; }
+                if (agree > bestAgree) { bestAgree = agree; best = off; }
+            }
+        }
+        return { offset: best, agreement: bestAgree / n, n };
+    },
+
+    /** The score set's normal / abnormal score ranges from its scoreCalibrations (MaveDB record): one calibration
+     *  (primary, else not superseded, else the first) that has functional classifications; each class's ranges are
+     *  merged to [lo, hi] (null = open end). -> {normal: [lo, hi] | null, abnormal: [lo, hi] | null}. */
+    dmsBands(calibrations) {
+        const none = { normal: null, abnormal: null };
+        const list = (Array.isArray(calibrations) ? calibrations : []).filter(c => c && Array.isArray(c.functionalClassifications) && c.functionalClassifications.length);
+        if (!list.length) return none;
+        const live = list.filter(c => !/superseded/i.test(c.title || ''));
+        const pool = live.length ? live : list;
+        const cal = pool.find(c => c.primary) || pool[0];
+        const merge = cls => {
+            const rs = cal.functionalClassifications.filter(f => f.functionalClassification === cls && Array.isArray(f.range));
+            if (!rs.length) return null;
+            const lo = rs.some(f => f.range[0] === null || f.range[0] === undefined) ? null : Math.min(...rs.map(f => f.range[0]));
+            const hi = rs.some(f => f.range[1] === null || f.range[1] === undefined) ? null : Math.max(...rs.map(f => f.range[1]));
+            return [lo, hi];
+        };
+        return { normal: merge('normal'), abnormal: merge('abnormal') };
+    },
+
+    /** Per-position and per-substitution scores of missense rows at UniProt positions (target position + offset);
+     *  synonymous, nonsense, multi-mutant, non-parsable and non-finite-score rows are skipped.
+     *  -> {byPos: Map(pos -> {median, min, max, n}), bySub: Map('pos:mt1' -> score), bands}. */
+    aggregateDms(rows, offset, calibrations) {
+        const median = a => { const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+        const pos = new Map(), sub = new Map();
+        (rows || []).forEach(r => {
+            const p = this.parseMaveHgvs(r && r.hgvsPro);
+            if (!p || p.mt === '=' || p.mt === '*' || p.mt === p.wt) return;
+            const sc = r.score;
+            if (typeof sc !== 'number' || !Number.isFinite(sc)) return;
+            const u = p.pos + (offset || 0);
+            if (u < 1) return;
+            if (!pos.has(u)) pos.set(u, []);
+            pos.get(u).push(sc);
+            const k = u + ':' + p.mt;
+            if (!sub.has(k)) sub.set(k, []);
+            sub.get(k).push(sc);
+        });
+        const byPos = new Map(), bySub = new Map();
+        pos.forEach((v, u) => byPos.set(u, { median: median(v), min: Math.min(...v), max: Math.max(...v), n: v.length }));
+        sub.forEach((v, k) => bySub.set(k, median(v)));
+        return { byPos, bySub, bands: this.dmsBands(calibrations) };
+    },
+
+    // Calibrated scale: both bands finite on facing sides. d = +1 when abnormal lies above normal. null otherwise.
+    _dmsScale(bands) {
+        const n = bands && bands.normal, a = bands && bands.abnormal;
+        if (!n || !a) return null;
+        let d, nEdge, aEdge;
+        if (n[1] !== null && a[0] !== null && n[1] <= a[0]) { d = 1; nEdge = n[1]; aEdge = a[0]; }
+        else if (a[1] !== null && n[0] !== null && a[1] <= n[0]) { d = -1; nEdge = n[0]; aEdge = a[1]; }
+        else return null;
+        const w = Math.abs(aEdge - nEdge);
+        return { d, mid: (nEdge + aEdge) / 2, w: w > 0 ? w : 1 };
+    },
+    dmsMode(bands) { return this._dmsScale(bands) ? 'calibrated' : 'uncalibrated'; },
+
+    /** Per-position ramp position in [0, 1] (0 = normal / lowest, 1 = abnormal / highest). Calibrated: the normal and
+     *  abnormal band edges sit at 0.25 / 0.75. Uncalibrated: mid-rank quantile of the position medians. -> Map(pos -> unit). */
+    dmsUnits(agg) {
+        const out = new Map();
+        const sc = this._dmsScale(agg.bands);
+        if (sc) {
+            agg.byPos.forEach((e, pos) => out.set(pos, Math.min(1, Math.max(0, 0.5 + sc.d * (e.median - sc.mid) / (2 * sc.w)))));
+            return out;
+        }
+        const vals = [...agg.byPos.values()].map(e => e.median).sort((x, y) => x - y);
+        const rank = new Map();                              // value -> [rows below, rows equal]
+        vals.forEach((v, i) => { const r = rank.get(v); if (r) r[1]++; else rank.set(v, [i, 1]); });
+        agg.byPos.forEach((e, pos) => { const [lt, eq] = rank.get(e.median); out.set(pos, (lt + 0.5 * eq) / vals.length); });
+        return out;
+    },
+
+    /** Per-position '#rrggbb' on DMS_RAMP. rampRgb = UFVHeatmap.rampRgb (the one ramp -> RGB implementation). */
+    dmsColours(agg, rampRgb) {
+        const out = new Map();
+        this.dmsUnits(agg).forEach((u, pos) => out.set(pos, '#' + rampRgb(this.DMS_RAMP, u).map(x => x.toString(16).padStart(2, '0')).join('')));
+        return out;
+    },
+
+    dmsSubScore(agg, pos, mt) { const v = agg && agg.bySub.get(pos + ':' + mt); return v === undefined ? null : v; },
+    dmsCsvColumn(urn) { return 'dms_' + String(urn).replace(/[^A-Za-z0-9_]/g, '_').replace(/_+/g, '_'); },
+    dmsLegendLabel(mode) { return mode === 'calibrated' ? this.DMS_CALIBRATED_LABEL : this.DMS_UNCALIBRATED_LABEL; },
+
+    /** Offset check + aggregation for one score set. Refused (nothing to colour) below DMS_MIN_AGREEMENT:
+     *  {ok:false, error, message (names the URN and the agreement), offset, agreement, n}; else
+     *  {ok:true, urn, offset, agreement, n, agg, mode, label}. */
+    dmsLayer(urn, rows, sequence, calibrations) {
+        const o = this.maveOffset(rows, sequence);
+        if (!o.n) return { ok: false, error: 'no_rows', message: `MaveDB ${urn} not applied: it has no protein-level (hgvs_pro) rows.`, ...o };
+        if (o.agreement < this.DMS_MIN_AGREEMENT) {
+            return { ok: false, error: 'low_agreement', ...o,
+                message: `MaveDB ${urn} not applied: its wild-type residues match the UniProt sequence at only ${(o.agreement * 100).toFixed(1)}% (best offset ${o.offset}; at least ${this.DMS_MIN_AGREEMENT * 100}% needed). Nothing was coloured.` };
+        }
+        const agg = this.aggregateDms(rows, o.offset, calibrations);
+        const mode = this.dmsMode(agg.bands);
+        return { ok: true, urn, ...o, agg, mode, label: this.dmsLegendLabel(mode) };
+    },
+
+    /** Plain-object summary of an aggregation for the JS / core parity check (sorted, JSON-able). */
+    dmsSummary(rows, offset, calibrations, rampRgb) {
+        const agg = this.aggregateDms(rows, offset, calibrations);
+        const cols = this.dmsColours(agg, rampRgb);
+        const num = (a, b) => a - b;
+        return {
+            byPos: [...agg.byPos.keys()].sort(num).map(p => { const e = agg.byPos.get(p); return [p, e.median, e.min, e.max, e.n]; }),
+            bySub: [...agg.bySub.keys()].sort().map(k => [k, agg.bySub.get(k)]),
+            bands: agg.bands, mode: this.dmsMode(agg.bands),
+            colours: [...cols.keys()].sort(num).map(p => [p, cols.get(p)]),
+        };
+    },
+
     // First matching rule wins, ordered by expected structural severity.
     _classifySubstitution(wt, mt) {
         if (mt === '*') return 'Stop gained';

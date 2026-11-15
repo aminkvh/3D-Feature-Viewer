@@ -25,6 +25,7 @@ All network requests are read-only calls to public scientific APIs. The requests
 | [ProtVar](https://www.ebi.ac.uk/ProtVar) | Per-substitution effect predictions (EVE, ESM1b, FoldX, CADD, conservation) | [ebi.ac.uk/data-protection](https://www.ebi.ac.uk/data-protection) |
 | [Open Targets Platform](https://platform.opentargets.org) | Drug tractability and clinical evidence | [platform.opentargets.org/privacy-policy](https://platform.opentargets.org/privacy-policy) |
 | [gnomAD](https://gnomad.broadinstitute.org) (Broad Institute) | Population allele counts (gnomAD v4). Sent: the gene symbol, only when you switch on "gnomAD counts" | [broadinstitute.org/privacy-policy](https://www.broadinstitute.org/privacy-policy) |
+| [MaveDB](https://www.mavedb.org) (api.mavedb.org) | Deep mutational scanning score sets and scores. Sent: the gene symbol (to list score sets) and a score-set URN (to read one set), only when you open "Find score sets" in the colour menu | [mavedb.org](https://www.mavedb.org) |
 | [RCSB PDB](https://www.rcsb.org) | Structure coordinate files and structural motif search | [rcsb.org/pages/privacy-policy](https://www.rcsb.org/pages/privacy-policy) |
 | [PubChem](https://pubchem.ncbi.nlm.nih.gov) | Ligand chemical descriptors and fingerprints | [ncbi.nlm.nih.gov/home/about/policies](https://www.ncbi.nlm.nih.gov/home/about/policies) |
 | [SWISS-MODEL](https://swissmodel.expasy.org) | Comparative homology models | [expasy.org/terms-of-use](https://www.expasy.org/terms-of-use) |
@@ -33,6 +34,7 @@ All network requests are read-only calls to public scientific APIs. The requests
 Data sent beyond accessions and structure identifiers (only when you request it):
 
 - gnomAD (Broad Institute): the gene symbol, on request.
+- MaveDB: the gene symbol, on request.
 
 ---
 

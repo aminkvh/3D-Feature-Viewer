@@ -30,10 +30,17 @@ function loadAnalysis() {
     return UFVAnalysis;
 }
 
+function loadExport() {
+    const DataProcessor = loadDataProcessor(); // export.js references the DataProcessor global
+    let UFVExport;
+    eval(loadGlobal('export.js', 'UFVExport', c => c)); // eslint-disable-line no-eval
+    return UFVExport;
+}
+
 function loadHeatmap() {
     let UFVHeatmap;
     eval(loadGlobal('heatmap.js', 'UFVHeatmap', c => c)); // eslint-disable-line no-eval
     return UFVHeatmap;
 }
 
-module.exports = { loadDataProcessor, loadApi, loadAnalysis, loadHeatmap };
+module.exports = { loadDataProcessor, loadApi, loadAnalysis, loadHeatmap, loadExport };

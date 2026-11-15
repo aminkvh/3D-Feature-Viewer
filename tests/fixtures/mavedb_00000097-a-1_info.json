@@ -1,0 +1,17 @@
+{
+ "urn": "urn:mavedb:00000097-a-1",
+ "title": "BRCA1 SGE Exon 2 Replicate 1",
+ "numVariants": 312,
+ "license": {
+  "shortName": "CC0",
+  "longName": "CC0 (Public domain)",
+  "link": "https://creativecommons.org/publicdomain/zero/1.0/"
+ },
+ "targetGenes": [
+  {
+   "name": "BRCA1 Exon 2",
+   "uniprotIdFromMappedMetadata": "P38398"
+  }
+ ],
+ "scoreCalibrations": []
+}

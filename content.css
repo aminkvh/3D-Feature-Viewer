@@ -926,6 +926,16 @@
     font-weight: 600;
 }
 
+/* MaveDB picker rows inside the colour menu (actions, not colour modes). */
+.ufv-cm-sep { padding: 6px 10px 3px; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--ufv-text-secondary); border-top: 1px solid var(--ufv-border); }
+.ufv-cm-act { padding: 6px 10px; font-size: 11.5px; color: var(--ufv-text-primary); cursor: pointer; white-space: normal; }
+.ufv-cm-act:hover { background: var(--ufv-bg-hover); }
+.ufv-cm-msg { padding: 4px 10px; font-size: 10.5px; color: var(--ufv-text-secondary); white-space: normal; }
+.ufv-cm-msg.ufv-cm-bad { color: #e53935; }
+.ufv-dms-meta { font-size: 10px; color: var(--ufv-text-secondary); }
+.ufv-dms-row { max-width: 360px; }
+.ufv-legend-dms { white-space: normal; max-width: 520px; }
+
 .ufv-inline-toggle {
     display: inline-flex;
     align-items: center;
