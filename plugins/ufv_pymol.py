@@ -3214,7 +3214,41 @@ if _HAS_PYMOL:
 # atom count changes); the numpy work (_traj_calc) is pure and thread-safe, so the panel runs it in a
 # QThread. Shapes: X = (frames, atoms, 3). No per-frame or per-pair PyMOL objects are made: distances go
 # to ONE measurement object (ufv_<obj>_dist, all states), RMSF / occupancy to ONE cartoon alter.
-TRAJ_SETTINGS = {"start": 1, "stop": 0, "stride": 1, "ref": 0, "contact": 4.5, "dthr": 2.0}
+TRAJ_SETTINGS = {"start": 1, "stop": 0, "stride": 1, "ref": 0, "contact": 4.5, "dthr": 2.0, "ions": "exclude"}
+
+
+def _traj_counterions(obj):
+    """Named selection of `obj`'s bulk counterions (COUNTERIONS residue names; ufv_traj_ions) or None."""
+    rows = []
+    try:
+        cmd.iterate("(%s) and not polymer and not solvent" % obj, "rows.append((index, resn))", space={"rows": rows})
+    except Exception:
+        return None
+    ids = [i for i, rn in rows if rn.strip().upper() in COUNTERIONS]
+    if not ids:
+        return None
+    name = "_ufv_cion_" + re.sub(r"\W", "_", obj)
+    cmd.select_list(name, obj, ids, mode="index")
+    cmd.disable(name)
+    return name
+
+
+def _traj_lig_sel(obj):
+    """Ligand selection of the trajectory analyses: _ligand_sel minus bulk counterions (unless
+    ufv_traj_ions include)."""
+    s = _ligand_sel(obj)
+    if TRAJ_SETTINGS.get("ions", "exclude") == "exclude":
+        ci = _traj_counterions(obj)
+        if ci:
+            s = "(%s) and not %s" % (s, ci)
+    return s
+
+
+def _traj_has_lig(obj):
+    try:
+        return cmd.count_atoms(_traj_lig_sel(obj)) > 0
+    except Exception:
+        return False
 _TRAJ_STASH_MAX = 32
 _TRAJ_NSTATES = {}      # obj -> state count the overlay copies were last checked against
 _TRAJ_FORCE = {}        # obj -> state forced by ufv_traj_tiers
@@ -3454,10 +3488,10 @@ def _traj_groups(obj, uid, ann=None, with_lig=True):
         pv = [v for k, v in _ALL_POCKETS.items() if k[0] == acc and v]
         if pv:
             g["ProtVar pocket"] = {int(r) for pk in pv[0]["pockets"][:3] for r in pk.get("resid") or []}
-    if with_lig and _has_ligands(obj):
+    if with_lig and _traj_has_lig(obj):
         try:
             nm = _state_sel(obj, "byres ((%s) and polymer and not hydro and ((%s) within 5 of ((%s) and not hydro)))"
-                            % (obj, obj, _ligand_sel(obj)), "_ufv_tlig")
+                            % (obj, obj, _traj_lig_sel(obj)), "_ufv_tlig")
             near, _p = _near_from_selection(obj, nm)
             g["Ligand pocket"] = set(near)
         except Exception:
@@ -3723,25 +3757,32 @@ def _prep_contacts(p, kind, obj, spec):
     ligands' heavy atoms; partner: interface heavy atoms of every polymer chain; nearby: one residue's
     heavy atoms vs the residues/ligands around it. Candidates come from ONE PyMOL search in the reference
     state within cutoff + pad, pad = 2 x the 95th-percentile Cα displacement (after fitting) + 6 Å
-    (<= 25 Å): a pair that ends up in contact in some frame has moved at most that much relative to the
-    reference (an any-state search costs seconds at 500 frames). _contact_pairs is then exact."""
+    (<= 25 Å), plus the ligands' own largest displacement for ligand / nearby sets (_contact_pad): a pair
+    that ends up in contact in some frame has moved at most that much relative to the reference (an
+    any-state search costs seconds at 500 frames). _contact_pairs then prunes exactly."""
     np = _numpy()
     c = p["cutoff"]
     tr = _not_transplant(obj)
     if "pad" not in p:
-        Y, _T = _fit(p["CA"], p["CAref"])
+        Y, T = _fit(p["CA"], p["CAref"])
         ri = _ref_index(p)
         Yr = Y[ri] if ri is not None else p["CAref"]
-        dmax = float(np.percentile(np.sqrt(((Y - Yr) ** 2).sum(-1)).max(0), 95)) if len(Y) > 1 else 0.0
-        p["pad"] = min(25.0, 2.0 * dmax + 6.0)
+        ML = MLref = None
+        if kind in ("ligand", "nearby") and _traj_has_lig(obj):   # mobile ligands widen the pad (_contact_pad)
+            _rl, XL = _traj_coords(obj, "(%s) and not hydro" % _traj_lig_sel(obj))
+            if _rl:
+                ML = _apply_fit(T, _traj_take(XL, p["frames"], f32=True))
+                MLref = _traj_take(XL, [p["ref"]], f32=True)[0]
+        p["pad"] = _contact_pad(Y, Yr, ML, MLref)
     pad, st = p["pad"], p["ref"]
     if kind == "ligand":
-        if not _has_ligands(obj):
-            raise RuntimeError("%s has no ligands" % obj)
-        lsel = "(%s) and not hydro" % _ligand_sel(obj)
+        if not _traj_has_lig(obj):
+            raise RuntimeError("%s has no ligands%s" % (obj, " (bulk counterions are excluded: ufv_traj_ions include)"
+                                                        if _has_ligands(obj) else ""))
+        lsel = "(%s) and not hydro" % _traj_lig_sel(obj)
         cmd.select("_ufv_tct", "byres ((%s) and polymer%s and not hydro and ((%s) within %g of (%s)))"
                    % (obj, tr, obj, c + pad, lsel), enable=0, state=st)
-        A, B = "_ufv_tct and not hydro", "not polymer and not solvent and not hydro"
+        A, B = "_ufv_tct and not hydro", lsel
     elif kind == "partner":
         chains = [ch for ch in (cmd.get_chains("(%s) and polymer" % obj) or [])]
         if "" in chains and len(chains) > 1:
@@ -3770,8 +3811,10 @@ def _prep_contacts(p, kind, obj, spec):
         p["cutoff"] = c = d
         p["center"] = str(pos)
         cmd.select("_ufv_tcr", "(%s) and (%s)" % (obj, s), enable=0)
-        cmd.select("_ufv_tct", "byres ((%s) and not hydro and not solvent and not _ufv_tcr%s and ((%s) within %g of "
-                   "(_ufv_tcr and not hydro)))" % (obj, tr, obj, d + pad), enable=0, state=st)
+        ci = _traj_counterions(obj) if TRAJ_SETTINGS.get("ions", "exclude") == "exclude" else None
+        cmd.select("_ufv_tct", "byres ((%s) and not hydro and not solvent and not _ufv_tcr%s%s and ((%s) within %g of "
+                   "(_ufv_tcr and not hydro)))" % (obj, tr, (" and not %s" % ci) if ci else "", obj, d + pad),
+                   enable=0, state=st)
         A, B = "_ufv_tcr and not hydro", "_ufv_tct and not hydro"
     rowsA, XA = _traj_coords(obj, A)
     rowsB, XB = (rowsA, XA) if B == A else _traj_coords(obj, B)
@@ -3823,7 +3866,7 @@ def _traj_apply(r, color=True, show=True):
             keys = {(c, rv): float(v) for (c, _ri, rv, _rn, _u), v in zip(r["res"], r["rmsf"])}
             _set_cartoon_layer(obj, "rmsf", grey=False)       # _traj_color_keys colours every polymer atom
             _traj_color_keys(obj, keys, _RAMP_BWR, 0.0, float(np.percentile(r["rmsf"], 98)) or 1.0)
-        elif r["kind"] in ("ligand", "partner") and color:
+        elif r["kind"] in ("ligand", "partner", "nearby") and color:
             _set_cartoon_layer(obj, "%s occupancy" % r["kind"], grey=False)
             _traj_color_keys(obj, r["occupancy"], _RAMP_OCC, 0.0, 1.0)
         elif r["kind"] == "dist" and show:
@@ -3907,6 +3950,21 @@ def ufv_traj_frames(start=None, stop=None, stride=None, ref=None):
     print("[UFV] trajectory window: start %(start)d, stop %(stop)d (0 = last), stride %(stride)d, ref %(ref)d"
           % TRAJ_SETTINGS)
     return dict(TRAJ_SETTINGS)
+
+
+def ufv_traj_ions(mode=None):
+    """ufv_traj_ions [exclude | include] — bulk counterions (Na+, K+, Cl-, ... by residue name: SOD, CLA, POT,
+    NA, CL, K, ...) in the trajectory ligand analyses. Default exclude: in a solvated box they touch every
+    surface residue. Structural metals (Zn, Mg, Ca, Fe, ...) always count as ligands."""
+    if mode not in (None, ""):
+        m = str(mode).strip().lower()
+        if m not in ("exclude", "include"):
+            print("[UFV] usage: ufv_traj_ions exclude | include")
+            return TRAJ_SETTINGS["ions"]
+        TRAJ_SETTINGS["ions"] = m
+    print("[UFV] bulk counterions in trajectory ligand analyses: %s (%s)"
+          % (TRAJ_SETTINGS["ions"], " ".join(sorted(COUNTERIONS))))
+    return TRAJ_SETTINGS["ions"]
 
 
 @_undo_paused
@@ -4050,7 +4108,8 @@ def ufv_traj_csv(prefix=None, obj=None):
 
 
 if _HAS_PYMOL:
-    for _name, _fn in [("ufv_traj", ufv_traj), ("ufv_traj_frames", ufv_traj_frames), ("ufv_traj_rmsf", ufv_traj_rmsf),
+    for _name, _fn in [("ufv_traj", ufv_traj), ("ufv_traj_frames", ufv_traj_frames), ("ufv_traj_ions", ufv_traj_ions),
+                       ("ufv_traj_rmsf", ufv_traj_rmsf),
                        ("ufv_traj_dist", ufv_traj_dist), ("ufv_traj_pockets", ufv_traj_pockets),
                        ("ufv_traj_contacts", ufv_traj_contacts), ("ufv_traj_annot", ufv_traj_annot),
                        ("ufv_traj_nearby", ufv_traj_nearby), ("ufv_traj_tiers", ufv_traj_tiers),

@@ -5319,6 +5319,64 @@ def _max_disp(Y, r, chunk=64):
     return out
 
 
+# Bulk counterions of MD force fields (GROMACS / AMBER / CHARMM / OPLS residue names, upper-cased). Excluded
+# from the trajectory ligand analyses by default (ufv_traj_ions): in a solvated box they touch every surface
+# residue. Structural metals (Zn, Mg, Ca, Fe, ...) are NOT listed: in MD they are usually bound cofactors.
+COUNTERIONS = frozenset(("NA", "NA+", "SOD", "K", "K+", "POT", "CL", "CL-", "CLA", "LI", "LI+", "LIT", "RB",
+                         "RB+", "CS", "CS+", "CES", "BR", "BR-", "IOD", "I-", "F", "F-"))
+PBC_MAX_BOND = 6.0      # Å: consecutive Cα farther apart than this = a molecule split across the periodic box
+
+
+def _pbc_breaks(res, CA, frames, max_bond=PBC_MAX_BOND):
+    """Peptide-bonded Cα pairs (same chain, resv i and i+1) farther apart than `max_bond` in some window
+    frame: the molecule is split across the periodic box (or the model is broken). A real Cα–Cα step is
+    ~3.8 Å; missing residues are not consecutive resv numbers, so ordinary chain gaps are not flagged.
+    res: [(chain, resi, resv, resn, uni)], CA: (F, n, 3) -> None or {pairs, frames, worst: [(label, Å, frame)]}."""
+    np = _numpy()
+    col = {(r[0], r[2]): i for i, r in enumerate(res)}
+    ia, ib, lab = [], [], []
+    for (ch, rv), i in col.items():
+        j = col.get((ch, rv + 1))
+        if j is not None:
+            ia.append(i); ib.append(j); lab.append("%s%s-%s" % (ch + "/" if ch else "", rv, rv + 1))
+    if not ia or CA is None or not len(CA):
+        return None
+    d = np.sqrt(((CA[:, ia] - CA[:, ib]) ** 2).sum(-1))            # (F, P)
+    d = np.where(np.isfinite(d), d, 0.0)
+    bad = d > max_bond
+    if not bad.any():
+        return None
+    worst = np.argsort(-d.max(0))[:3]
+    return {"pairs": int(bad.any(0).sum()), "frames": int(bad.any(1).sum()), "nframes": int(d.shape[0]),
+            "worst": [(lab[k], float(d[:, k].max()), int(frames[int(d[:, k].argmax())])) for k in worst
+                      if bad[:, k].any()]}
+
+
+def _pbc_message(b):
+    ex = ", ".join("%s %.1f Å (frame %d)" % w for w in b["worst"])
+    return ("WARNING: %d bonded Cα pair(s) > %.0f Å apart in %d/%d frames (%s): the molecule is split across "
+            "the periodic box, so RMSD / RMSF / distances / contacts are not meaningful. Make it whole first "
+            "(GROMACS: gmx trjconv -pbc mol -center; VMD: pbc unwrap; MDAnalysis: transformations.unwrap)."
+            % (b["pairs"], PBC_MAX_BOND, b["frames"], b["nframes"], ex))
+
+
+def _contact_pad(Y, Yr, ML=None, MLref=None):
+    """Pad of the contact pre-selection (atoms within cutoff + pad of the other set in the reference frame).
+    A pair can come within the cutoff in some frame only if its reference distance is <= cutoff + the
+    largest displacement (after fitting) of both atoms. Protein side: 2 x the 95th-percentile Cα
+    displacement + 6 Å of side-chain slack, <= 25 Å. Y: fitted Cα window (F, n, 3); Yr: reference Cα.
+    ML / MLref: fitted ligand heavy atoms of the window (F, m, 3) and their reference coordinates (m, 3):
+    the ligand's own largest displacement is added WITHOUT the cap, so a ligand that leaves its site or
+    changes pose keeps every residue it touches later (the protein-only pad missed those)."""
+    np = _numpy()
+    dmax = float(np.percentile(np.sqrt(((Y - Yr) ** 2).sum(-1)).max(0), 95)) if len(Y) > 1 else 0.0
+    pad = min(25.0, 2.0 * dmax + 6.0)
+    if ML is not None and MLref is not None and ML.ndim == 3 and ML.shape[1]:
+        dl = float(_max_disp(np.concatenate([np.asarray(MLref, ML.dtype)[None], ML]), 0).max())
+        pad = max(pad, dl + dmax + 6.0)
+    return pad
+
+
 def _contact_pairs(YA, YB, ra, rb, r, cutoff, chA=None, chB=None, upper=False):
     """Candidate atom pairs (ia, ib) that CAN come within `cutoff` in some frame — exact: with dA / dB the
     largest displacement of each atom from the reference frame (after fitting), a pair whose reference
@@ -5448,6 +5506,10 @@ def _traj_calc(p):
              "ligand": _calc_contacts, "partner": _calc_contacts, "nearby": _calc_contacts}[k](p)
     r.update({"kind": k, "obj": p["obj"], "uid": p["uid"], "frames": p["frames"], "ref": p["ref"],
               "prep_ms": p.get("prep_ms", 0.0), "calc_ms": (time.time() - t) * 1000})
+    b = _pbc_breaks(p.get("res") or [], p.get("CA"), p["frames"])
+    if b:
+        r["pbc"] = b
+        r["summary"] = "%s | %s" % (_pbc_message(b), r.get("summary", ""))
     return r
 
 
@@ -5612,6 +5674,8 @@ def _calc_contacts(p):
     pa, pb = upk // nk, upk % nk
     if kind == "partner":                            # per-residue occupancy (both sides for inter-chain)
         ures, Cr = _reduce_any(np.concatenate([Cp, Cp], axis=1), np.concatenate([pa, pb]))
+    elif kind == "nearby":                           # one row per NEIGHBOUR (B side) of the centre residue
+        ures, Cr = _reduce_any(Cp, pb)
     else:
         ures, Cr = _reduce_any(Cp, pa)
     occ = Cr.mean(0) if F else np.zeros(len(ures))
@@ -5621,6 +5685,9 @@ def _calc_contacts(p):
         info.setdefault((rw[0], rw[2]), (rw[0], rw[1], rw[3], u))
     partners = {}
     for a, b, oc in zip(pa.tolist(), pb.tolist(), occ_pair.tolist()):
+        if kind == "nearby":
+            partners.setdefault(b, []).append((oc, a))
+            continue
         partners.setdefault(a, []).append((oc, b))
         if kind == "partner":
             partners.setdefault(b, []).append((oc, a))
@@ -5658,12 +5725,16 @@ def _calc_contacts(p):
         series.append(("inter-chain residue pairs", Cp.sum(1).astype(float)))
     else:
         series.append(("residues within %.1f Å" % c, Cp.sum(1).astype(float)))
-    head = {"ligand": "ligand", "partner": "other chain", "nearby": "neighbour"}[kind]
+    head = {"ligand": "ligand", "partner": "other chain", "nearby": "centre-residue contact"}[kind]
+    if kind == "nearby":
+        summ = ("%d neighbours of residue %s within %.1f Å (heavy atoms) in at least one frame; %d in > 50%% of "
+                "frames; %d candidate atom pairs" % (len(rows), p.get("center"), c,
+                                                     sum(v > 0.5 for v in res_occ.values()), ncand))
+    else:
+        summ = "%d residues in contact (heavy atoms ≤ %.1f Å); %d candidate atom pairs" % (len(rows), c, ncand)
     return {"series": series, "occupancy": res_occ, "contact_frames": res_frames, "cutoff": c,
             "table": (["UniProt", "res", "aa", "occ", "switch", "top %s" % head, "tags"], rows[:400]),
-            "rowmeta": meta[:400],
-            "summary": "%d residues in contact (heavy atoms ≤ %.1f Å)%s; %d candidate atom pairs"
-                       % (len(rows), c, (" of residue %s" % p.get("center")) if kind == "nearby" else "", ncand)}
+            "rowmeta": meta[:400], "summary": summ}
 
 
 def _calc_annot(p):
@@ -5714,6 +5785,8 @@ def _calc_annot(p):
 
 
 def _traj_print(r):
+    if r.get("pbc"):
+        print("[UFV] " + _pbc_message(r["pbc"]))
     hd, rows = r["table"]
     print("[UFV] %s %s: %d frames (%d-%d), ref %d — %s  [read %.0f ms, compute %.0f ms]"
           % (r["obj"], r["kind"], len(r["frames"]), r["frames"][0], r["frames"][-1], r["ref"], r["summary"],
@@ -7674,15 +7747,18 @@ def _op_traj(a):
 
 @_serve_op("traj_pad")
 def _op_traj_pad(a):
-    """Contact candidate pad (_prep_contacts): 2 x the 95th-percentile Cα displacement after fitting to the
-    reference + 6 Å (<= 25 Å) -> {pad}."""
-    np = _numpy()
+    """Contact candidate pad (_prep_contacts / _contact_pad): 2 x the 95th-percentile Cα displacement after
+    fitting to the reference + 6 Å (<= 25 Å); with lig_dcd (+ lig_ref), plus the ligand's own largest
+    displacement (uncapped) -> {pad}."""
     p = _vmd_traj_base(dict(a, kind="pad"))
-    Y, _T = _fit(p["CA"], p["CAref"])
+    Y, T = _fit(p["CA"], p["CAref"])
     ri = _ref_index(p)
     Yr = Y[ri] if ri is not None else p["CAref"]
-    dmax = float(np.percentile(np.sqrt(((Y - Yr) ** 2).sum(-1)).max(0), 95)) if len(Y) > 1 else 0.0
-    return {"pad": min(25.0, 2.0 * dmax + 6.0)}
+    ML = MLref = None
+    if a.get("lig_dcd"):
+        L, MLref = _vmd_set(a, "lig_dcd", "lig_ref", None, p["frames"], p["ref"], f32=True)
+        ML = _apply_fit(T, L)
+    return {"pad": _contact_pad(Y, Yr, ML, MLref)}
 
 
 @_serve_op("traj_ctx")

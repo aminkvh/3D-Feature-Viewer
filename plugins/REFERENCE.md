@@ -59,6 +59,11 @@ pockets are computed on the current frame and cached per frame (`ufv_traj_tiers 
 For big trajectories the plugin switches PyMOL to `defer_builds_mode 3` once, so recolouring stays
 fast (revert with `set defer_builds_mode, 0`).
 
+**Periodic boundaries:** make molecules whole and centred before loading (`gmx trjconv -pbc mol -center`,
+VMD `pbc unwrap`, MDAnalysis `transformations.unwrap`). Every analysis checks the window for bonded
+Cα pairs more than 6 Å apart. That is a molecule split across the box, and the result then starts
+with a WARNING, because its RMSD, RMSF, distances and contacts are not meaningful.
+
 | Command | What it does |
 |---|---|
 | `ufv_traj_frames 1, 0, 5, 0` | analysis window: start, stop (0 = last), stride, reference (0 = first) |
@@ -66,7 +71,8 @@ fast (revert with `set defer_builds_mode, 0`).
 | `ufv_traj_dist traj, auto` | distance time series: `120~245` (Cα), `120~lig:ATP` (closest atoms), `10+12+15~200` (centroids); `auto` = PTM ↔ nearest pathogenic variant + ligand ↔ lining; pairs changing > 2 Å flagged and drawn in ONE measurement object |
 | `ufv_traj_pockets traj, auto` | pocket size / Rg / buriedness per frame, opening–closing events, lining persistence (constraint-pocket clusters, ProtVar pockets, ligand pockets, or `120+124+156`) |
 | `ufv_traj_contacts traj, ligand` / `partner` | contact occupancy (heavy atoms ≤ 4.5 Å) per residue, cartoon coloured by occupancy |
-| `ufv_traj_annot` / `ufv_traj_nearby traj, 1378` | annotated residues' ligand / partner contact occupancy; Nearby occupancy of one residue |
+| `ufv_traj_annot` / `ufv_traj_nearby traj, 1378` | annotated residues' ligand / partner contact occupancy; Nearby occupancy: one row per neighbouring residue / ligand of the residue (fraction of frames within the Nearby distance), cartoon coloured by occupancy |
+| `ufv_traj_ions exclude` / `include` | bulk counterions (Na⁺, K⁺, Cl⁻ …: NA, SOD, K, POT, CL, CLA, …) in the ligand analyses; default exclude. Structural metals (Zn, Mg, Ca, Fe) always count as ligands |
 | `ufv_traj_csv prefix` / `ufv_save_bfactor out.pdb, traj, rmsf` | per-frame + per-residue CSV; RMSF / `ligocc` / `partnerocc` in the B-factor column |
 
 The panel's *Trajectory* box (shown for multi-state objects) runs the same analyses off the UI

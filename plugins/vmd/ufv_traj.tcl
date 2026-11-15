@@ -51,8 +51,14 @@ namespace eval ::ufv::traj {
     if {![array exists cen]} { array set cen {} }
     if {![array exists labels]} { array set labels {} }
     if {![array exists P]} { array set P {} }
+    if {![info exists cfg(ions)]} { set cfg(ions) exclude }
     variable POLY "(protein or nucleic)"
-    variable LIG "(not (protein or nucleic) and not water)"
+    variable LIG_ALL "(not (protein or nucleic) and not water)"
+    # bulk counterions (= ufv_core.COUNTERIONS; VMD resnames are case-sensitive): excluded from the ligand
+    # analyses by default (ufv_traj_ions). Structural metals (Zn, Mg, Ca, Fe, ...) stay ligands.
+    # Quoted resnames are regular expressions in VMD: + is escaped ("NA+" alone matches nothing).
+    variable IONS {resname NA Na SOD K POT CL Cl CLA LI LIT RB CS CES BR IOD F "NA\+" "Na\+" "K\+" "CL-" "Cl-" "LI\+" "Li\+" "RB\+" "Rb\+" "CS\+" "Cs\+" "BR-" "Br-" "I-" "F-"}
+    variable LIG [expr {$cfg(ions) eq "exclude" ? "($LIG_ALL and not ($IONS))" : $LIG_ALL}]
     variable KINDS {rmsf dist pockets ligand partner annot nearby}
     variable LABELS {
         {RMSD / RMSF} rmsf {}
@@ -352,6 +358,11 @@ proc ::ufv::traj::analyse {mol kind spec opts} {
         ligand - partner - nearby { set r [_contacts $P] }
         annot   { set r [_annot $P] }
     }
+    # native engine: the periodic-box check (the backend adds it to the summary itself, ufv_core._pbc_breaks)
+    if {![string match "WARNING: *" [dict get $r summary]]} {
+        set w [_pbc_check $mol [dict get $ca res] [dict get $ca idx] $fr]
+        if {$w ne ""} { dict set r summary "$w | [dict get $r summary]" }
+    }
     dict set r kind $kind
     dict set r mol $mol
     dict set r frames $fr
@@ -363,6 +374,55 @@ proc ::ufv::traj::analyse {mol kind spec opts} {
     set show [expr {![dict exists $opts show] || [dict get $opts show]}]
     apply $r $color $show
     return $r
+}
+
+# Molecule split across the periodic box: peptide-bonded Calpha pairs (same chain, resid i / i+1) farther apart
+# than 6 A in some window frame (= ufv_core._pbc_breaks; up to 50 evenly spaced frames are checked).
+# -> "" or the warning text (also printed).
+proc ::ufv::traj::_pbc_check {mol res idx frames {maxb 6.0}} {
+    set col [dict create]; set i 0
+    foreach r $res { dict set col "[lindex $r 0] [lindex $r 2]" $i; incr i }
+    set pa {}; set pb {}; set lab {}
+    dict for {k i} $col {
+        lassign $k ch rv
+        set k2 "$ch [expr {$rv + 1}]"
+        if {[dict exists $col $k2]} {
+            lappend pa $i; lappend pb [dict get $col $k2]
+            lappend lab [expr {$ch ne "" ? "$ch/$rv-[expr {$rv + 1}]" : "$rv-[expr {$rv + 1}]"}]
+        }
+    }
+    if {![llength $pa] || ![llength $idx]} { return "" }
+    set F [llength $frames]
+    set step [expr {max(1, $F / 50)}]
+    set worst [dict create]; set nbad 0; set nchk 0
+    # coordinates come back in index order: map each idx to its row in that order
+    set ord [lsort -integer -indices $idx]
+    set pos [lrepeat [llength $idx] 0]; set j 0
+    foreach o $ord { lset pos $o $j; incr j }
+    set sel [atomselect $mol "index [::ufv::map::compress $idx]"]
+    for {set t 0} {$t < $F} {incr t $step} {
+        set f [lindex $frames $t]
+        $sel frame $f
+        set X [$sel get {x y z}]
+        incr nchk
+        set bad 0
+        foreach a $pa b $pb l $lab {
+            set d [veclength [vecsub [lindex $X [lindex $pos $a]] [lindex $X [lindex $pos $b]]]]
+            if {$d > $maxb} {
+                set bad 1
+                if {![dict exists $worst $l] || [lindex [dict get $worst $l] 0] < $d} { dict set worst $l [list $d $f] }
+            }
+        }
+        incr nbad $bad
+    }
+    $sel delete
+    if {!$nbad} { return "" }
+    set wl {}; dict for {l v} $worst { lappend wl [list $l {*}$v] }
+    set ex [join [lmap w [lrange [lsort -real -decreasing -index 1 $wl] 0 2] { format "%s %.1f Å (frame %d)" {*}$w }] ", "]
+    set msg [format "WARNING: %d bonded Cα pair(s) > %.0f Å apart in %d/%d checked frames (%s): the molecule is split across the periodic box, so RMSD / RMSF / distances / contacts are not meaningful. Make it whole first (VMD: pbc unwrap; GROMACS: gmx trjconv -pbc mol -center)." \
+        [dict size $worst] $maxb $nbad $nchk $ex]
+    ::ufv::status $msg
+    return $msg
 }
 
 proc ::ufv::traj::_store {mol kind r} {
@@ -781,9 +841,16 @@ proc ::ufv::traj::_pockets {P} {
 # Contacts: ligand / partner / nearby
 # ---------------------------------------------------------------------------------------------
 # Candidate pad (PyMOL _prep_contacts): 2 x p95 Calpha displacement after fitting + 6 A (<= 25 A).
-proc ::ufv::traj::_pad {P} {
+proc ::ufv::traj::_pad {P {kind ""}} {
     set files {}
     set a [_base_args $P files]
+    # ligand / nearby sets: the ligands' own displacement widens the pad (a ligand that leaves its site)
+    if {$kind in {ligand nearby} && [_has_lig [dict get $P mol]]} {
+        lassign [_write_dcd [dict get $P mol] "$::ufv::traj::LIG and noh" [dict get $P frames] [dict get $P ref]] ld lr
+        lappend files $ld $lr
+        dict set a lig_dcd $ld
+        if {$lr ne ""} { dict set a lig_ref $lr }
+    }
     set code [catch { _backend traj_pad $a } r]
     _cleanup $files
     if {$code} { error $r }
@@ -797,7 +864,7 @@ proc ::ufv::traj::contact_sets {P kind {pad ""}} {
     set c [dict get $P cutoff]
     set st [dict get $P ref]
     set POLY $::ufv::traj::POLY
-    if {$pad eq ""} { set pad [_pad $P] }
+    if {$pad eq ""} { set pad [_pad $P $kind] }
     set S [dict create cutoff $c pad $pad]
     if {$kind eq "ligand"} {
         if {![_has_lig $mol]} { error "mol $mol has no ligands" }
@@ -832,7 +899,8 @@ proc ::ufv::traj::contact_sets {P kind {pad ""}} {
         set c $d
         dict set S cutoff $d
         dict set S center $pos
-        set idx [::ufv::with_sel s $mol "same residue as (noh and not water and not ($s0) and within [expr {$d + $pad}] of (($s0) and noh))" {
+        set noion [expr {$::ufv::traj::cfg(ions) eq "exclude" ? " and not ($::ufv::traj::IONS)" : ""}]
+        set idx [::ufv::with_sel s $mol "same residue as (noh and not water$noion and not ($s0) and within [expr {$d + $pad}] of (($s0) and noh))" {
             $s frame $st; $s update; $s get index
         }]
         set selA "($s0) and noh"
@@ -1022,6 +1090,7 @@ proc ::ufv::traj::_contacts_native {P S tags kind} {
     foreach k $upk {
         set a [expr {$k / $nk}]; set b [expr {$k % $nk}]
         set oc [expr {double([dict get $cnt $k]) / $F}]
+        if {$kind eq "nearby"} { dict lappend partners $b [list $oc $a]; continue }   ;# rows = neighbours
         dict lappend partners $a [list $oc $b]
         if {$kind eq "partner"} { dict lappend partners $b [list $oc $a] }
     }
@@ -1031,7 +1100,7 @@ proc ::ufv::traj::_contacts_native {P S tags kind} {
     foreach keys $perframe {
         set rs [dict create]
         foreach k $keys {
-            dict set rs [expr {$k / $nk}] 1
+            dict set rs [expr {$kind eq "nearby" ? $k % $nk : $k / $nk}] 1
             if {$kind eq "partner"} { dict set rs [expr {$k % $nk}] 1 }
         }
         foreach r [dict keys $rs] { dict lappend touched $r $t }
@@ -1076,9 +1145,15 @@ proc ::ufv::traj::_contacts_native {P S tags kind} {
         set s {}; foreach keys $perframe { lappend s [expr {double([llength $keys])}] }
         lappend series [list [expr {$kind eq "partner" ? "inter-chain residue pairs" : [format "residues within %.1f \u00c5" $cut]}] $s]
     }
-    set head [dict get {ligand ligand partner {other chain} nearby neighbour} $kind]
-    set sum [format "%d residues in contact (heavy atoms \u2264 %.1f \u00c5)%s; %d atom contacts (measure contacts)" \
-        [llength $rows] $cut [expr {$kind eq "nearby" ? " of residue [dict get $S center]" : ""}] $natc]
+    set head [dict get {ligand ligand partner {other chain} nearby {centre-residue contact}} $kind]
+    if {$kind eq "nearby"} {
+        set n50 0; dict for {k o} $occd { if {$o > 0.5} { incr n50 } }
+        set sum [format "%d neighbours of residue %s within %.1f \u00c5 (heavy atoms) in at least one frame; %d in > 50%% of frames; %d atom contacts (measure contacts)" \
+            [llength $rows] [dict get $S center] $cut $n50 $natc]
+    } else {
+        set sum [format "%d residues in contact (heavy atoms \u2264 %.1f \u00c5); %d atom contacts (measure contacts)" \
+            [llength $rows] $cut $natc]
+    }
     set RF($mol,$kind) [list [list $fr [dict get $P ref] [dict get $P cutoff]] $rframes]
     set occl {}; dict for {k o} $occd { lappend occl [list {*}$k $o] }
     return [dict create series $series occupancy $occl cutoff $cut header [list UniProt res aa occ switch "top $head" tags] \
@@ -1113,7 +1188,7 @@ proc ::ufv::traj::_annot_backend {P} {
             continue
         }
         if {[catch {
-            if {$pad eq ""} { set pad [_pad $P] }
+            set pad [_pad $P $k]
             set Q [dict replace $P kind $k]
             set sub [::ufv::json::obj [_contact_args $Q [contact_sets $Q $k $pad] files]]
         } err]} {
@@ -1138,7 +1213,7 @@ proc ::ufv::traj::_annot_native {P} {
             dict set sub $k [lindex $RF($mol,$k) 1]; continue
         }
         if {[catch {
-            if {$pad eq ""} { set pad [_pad $P] }
+            set pad [_pad $P $k]
             set Q [dict replace $P kind $k]
             set S [contact_sets $Q $k $pad]
             set r [_contacts_native $Q $S $tags $k]
@@ -1222,7 +1297,7 @@ proc ::ufv::traj::apply {r {color 1} {show 1}} {
         if {$hi <= 0} { set hi 1.0 }
         ::ufv::cartoon::continuous $mol traj_rmsf User 0.0 $hi BWR    ;# BWR borrowed only while shown
         ::ufv::status "mol $mol: cartoon coloured by RMSF (blue rigid -> red mobile, 0-[format %.2f $hi] \u00c5)."
-    } elseif {$kind in {ligand partner} && $color} {
+    } elseif {$kind in {ligand partner nearby} && $color} {
         set kv [dict create]
         foreach o [dict get $r occupancy] { dict set kv "[lindex $o 0] [lindex $o 1]" [lindex $o 2] }
         write_user $mol $kv
@@ -1528,6 +1603,17 @@ proc ufv_traj_frames {{start ""} {stop ""} {stride ""} {ref ""}} {
     set ::ufv::traj::cfg(start) [expr {max(0, $::ufv::traj::cfg(start))}]
     ::ufv::status "trajectory window: start $::ufv::traj::cfg(start), stop $::ufv::traj::cfg(stop), stride $::ufv::traj::cfg(stride), ref $::ufv::traj::cfg(ref)"
     return [array get ::ufv::traj::cfg]
+}
+# ufv_traj_ions ?exclude|include?: bulk counterions (Na+, K+, Cl-, ...) in the trajectory ligand analyses
+proc ufv_traj_ions {{mode ""}} {
+    if {$mode ne ""} {
+        if {$mode ni {exclude include}} { error "ufv_traj_ions exclude | include" }
+        set ::ufv::traj::cfg(ions) $mode
+        set ::ufv::traj::LIG [expr {$mode eq "exclude" ? "($::ufv::traj::LIG_ALL and not ($::ufv::traj::IONS))" : $::ufv::traj::LIG_ALL}]
+        array unset ::ufv::traj::ctx
+    }
+    ::ufv::status "bulk counterions in trajectory ligand analyses: $::ufv::traj::cfg(ions)"
+    return $::ufv::traj::cfg(ions)
 }
 proc ufv_traj_engine {{engine ""}} {
     if {$engine eq ""} { return $::ufv::traj::cfg(engine) }

@@ -2,10 +2,14 @@
    Validation of the two published algorithms (SI S1 and S3).
 
    S1 — Pathogenic-variant enrichment hotspots
-     Ground truth: ClinVar "reviewed by expert panel" or "multiple submitters,
-     no conflicts" (3-4 ★) pathogenic variants = high-confidence true positives.
-     Negative proxy: positions with only "no assertion criteria" benign variants
-     = low-confidence benign.  Tests whether spatial clustering selects for
+     Ground truth: ClinVar "practice guideline", "reviewed by expert panel" or
+     "criteria provided, multiple submitters, no conflicts" pathogenic variants
+     (official ClinVar >=2 stars) = high-confidence true positives; the stricter
+     >=3-star tier (expert panel / practice guideline) is reported as well.
+     Low evidence = "no assertion criteria provided" (official 0 stars).
+     Star scale: https://www.ncbi.nlm.nih.gov/clinvar/docs/review_status/
+     (before 2026-11-14 this script used a shifted scale, expert panel = 4 and
+     multiple submitters = 3; its "3-4 star" set is the official >=2-star set).  Tests whether spatial clustering selects for
      higher-evidence positions among those with any pathogenic annotation.
      Also measures if expert-panel positions are enriched at hotspot residues
      versus non-hotspot pathogenic positions (partially non-circular because
@@ -53,14 +57,17 @@ function mockViewer(caAtoms) {
 // AlphaFold-like structure stub for computeHotspots (resi == uniPos for AlphaFold)
 const AF_STRUCTURE = { source: 'AlphaFold', chainIds: null, chainId: null, mappedRanges: [] };
 
-// ClinVar review-star rating
+// ClinVar review-star rating, official scale (ncbi.nlm.nih.gov/clinvar/docs/review_status):
+// practice guideline 4; expert panel 3; multiple submitters, no conflicts 2; single submitter or
+// conflicting 1; no assertion criteria / no classification 0.
 function reviewStars(statusStr) {
     if (!statusStr) return 0;
     const s = statusStr.toLowerCase();
-    if (s.includes('reviewed by expert panel') || s.includes('practice guideline')) return 4;
-    if (s.includes('multiple submitters') && !s.includes('conflict')) return 3;
-    if (s.includes('criteria provided')) return 2;
-    return 1;
+    if (s.includes('practice guideline')) return 4;
+    if (s.includes('reviewed by expert panel')) return 3;
+    if (s.includes('multiple submitters') && !s.includes('conflict')) return 2;
+    if (s.includes('criteria provided')) return 1;
+    return 0;
 }
 
 // Maximum star rating across all ClinVar significance entries for a variant
@@ -108,20 +115,25 @@ async function validateS1(id, label) {
     const inHot = all.filter(p => p.inHotspot);
     const notHot = all.filter(p => !p.inHotspot);
     const pct = (n, d) => d ? (n / d * 100).toFixed(1) + '%' : 'n/a';
-    const fracHighStar = arr => arr.filter(p => p.stars >= 3).length / (arr.length || 1);
+    const frac = (arr, k) => arr.filter(p => p.stars >= k).length / (arr.length || 1);
+    // one-sided hypergeometric P(X >= x): x high-star positions among the n hotspot positions, drawn
+    // without replacement from N pathogenic positions of which K are high-star (small-sample safe)
+    const lf = (() => { const c = [0]; return m => { for (let i = c.length; i <= m; i++) c[i] = c[i - 1] + Math.log(i); return c[m]; }; })();
+    const lC = (a, b) => (b < 0 || b > a) ? -Infinity : lf(a) - lf(b) - lf(a - b);
+    const hyperP = (x, n, K, N) => { let p = 0; for (let i = x; i <= Math.min(n, K); i++) p += Math.exp(lC(K, i) + lC(N - K, n - i) - lC(N, n)); return Math.min(1, p); };
 
     console.log(`  Pathogenic positions in model: ${all.length} | in hotspot: ${inHot.length} | not in hotspot: ${notHot.length}`);
     console.log(`  Hotspot tiers: ${[...new Set([...hotPos.values()])].join(', ')}`);
-    console.log(`  3★+ pathogenic at HOTSPOT positions: ${pct(inHot.filter(p=>p.stars>=3).length, inHot.length)}`);
-    console.log(`  3★+ pathogenic at NON-HOTSPOT positions: ${pct(notHot.filter(p=>p.stars>=3).length, notHot.length)}`);
-    console.log(`  3★+ pathogenic across ALL positions: ${pct(all.filter(p=>p.stars>=3).length, all.length)}`);
-    const enr = fracHighStar(inHot) / (fracHighStar(all) || 1e-9);
-    console.log(`  Enrichment of 3★+ at hotspot vs overall: ${enr.toFixed(2)}×`);
+    for (const [k, what] of [[2, '≥2★ (multiple submitters / expert panel / guideline)'], [3, '≥3★ (expert panel / guideline)']]) {
+        const n = arr => arr.filter(p => p.stars >= k).length;
+        console.log(`  ${what}: HOTSPOT ${pct(n(inHot), inHot.length)} (${n(inHot)}) | NON-HOTSPOT ${pct(n(notHot), notHot.length)} | ALL ${pct(n(all), all.length)} (${n(all)})`);
+        console.log(`    Enrichment of ${k === 2 ? '≥2★' : '≥3★'} at hotspot vs overall: ${(frac(inHot, k) / (frac(all, k) || 1e-9)).toFixed(2)}×   (max possible ${(1 / (frac(all, k) || 1e-9)).toFixed(2)}×; one-sided hypergeometric p = ${hyperP(n(inHot), inHot.length, n(all), all.length).toPrecision(2)})`);
+    }
 
-    // Also check star-0 positions (no assertion criteria) — should be LESS represented in hotspots
-    const star0Hot = inHot.filter(p => p.stars <= 1).length / (inHot.length || 1);
-    const star0All = all.filter(p => p.stars <= 1).length / (all.length || 1);
-    console.log(`  Low-evidence (≤1★) fraction in hotspots: ${(star0Hot*100).toFixed(1)}%  vs overall: ${(star0All*100).toFixed(1)}%  → hotspots ${star0Hot < star0All ? 'deplete' : 'do NOT deplete'} low-evidence variants`);
+    // Also check 0★ positions (no assertion criteria) — should be LESS represented in hotspots
+    const star0Hot = inHot.filter(p => p.stars === 0).length / (inHot.length || 1);
+    const star0All = all.filter(p => p.stars === 0).length / (all.length || 1);
+    console.log(`  Low-evidence (0★) fraction in hotspots: ${(star0Hot*100).toFixed(1)}%  vs overall: ${(star0All*100).toFixed(1)}%  → hotspots ${star0Hot < star0All ? 'deplete' : 'do NOT deplete'} low-evidence variants`);
 }
 
 // ================================================================

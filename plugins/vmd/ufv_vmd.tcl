@@ -39,7 +39,7 @@ namespace eval ::ufv {
         ufv_plddt ufv_pocket_q ufv_pockets ufv_pockets_all ufv_prox ufv_ptms ufv_python ufv_report
         ufv_reset_annotations ufv_resetview ufv_residue ufv_save_bfactor ufv_select ufv_show ufv_show_annotations ufv_show_pocket ufv_sites ufv_structures
         ufv_topology ufv_tractability ufv_traj ufv_traj_annot ufv_traj_bfactor ufv_traj_cancel
-        ufv_traj_contacts ufv_traj_csv ufv_traj_dist ufv_traj_engine ufv_traj_frames ufv_traj_gui
+        ufv_traj_contacts ufv_traj_csv ufv_traj_dist ufv_traj_engine ufv_traj_frames ufv_traj_gui ufv_traj_ions
         ufv_traj_nearby ufv_traj_pockets ufv_traj_rmsf ufv_traj_show ufv_traj_tiers ufv_unload_annotations ufv_use ufv_variants}
 }
 

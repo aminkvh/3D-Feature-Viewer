@@ -38,3 +38,8 @@ docs/
 manuscript-update.md
 build-firefox.ps1
 METHODS.md
+
+# Local session handoff note
+.claude/HANDOFF.md
+# Benchmark input snapshots: the data are archived on Zenodo; only manifests are versioned
+validation/snapshots/*/*.gz
