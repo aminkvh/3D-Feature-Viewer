@@ -46,6 +46,12 @@ PubChem / DrugBank / 2D-3D similarity / ChEMBL links, the pocket's mean pLDDT or
 functional sites, residue character and the closest-contact clash band (AlphaFill: donor identity
 and clash score). The CSV's `nearby_ligands` column lists ligands within 5 Å of each residue.
 
+## Install options
+
+- pip from a local checkout: `pip install ./plugins` (extra `[numpy]`); gives `ufv_core` plus `ufv3d --version`, `ufv3d annotate <UniProt> --csv out.csv` (the structure-independent residue CSV, same as VMD `ufv_csv`: no hotspot / hub / pocket / proximity / ligand-contact columns, which need coordinates; line 1 is the provenance header) and `ufv3d serve` (the VMD backend loop). Future: `pip install ufv3d` from PyPI.
+- PyMOL: Plugin Manager, Install from URL, with the `pymol-plugin-v<version>.zip` GitHub release asset.
+- VMD: installer unchanged.
+
 ## Residue numbering
 
 Loaded residue numbers rarely equal UniProt positions. Pick one (panel → *Numbering*, or

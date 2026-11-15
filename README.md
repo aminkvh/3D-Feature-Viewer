@@ -32,6 +32,12 @@
 
 Download `pymol-plugin-v<version>.zip` or `vmd-plugin-v<version>.zip` from the [Releases page](../../releases) and follow [plugins/README.md](plugins/README.md).
 
+### Install options (Python core, PyMOL, VMD)
+
+- **pip, from a local checkout:** `pip install ./plugins` (optional extra: `pip install "./plugins[numpy]"`). This installs `ufv_core` and the `ufv3d` command: `ufv3d --version`, `ufv3d annotate P04637 --csv out.csv`, `ufv3d serve`. A PyPI release (`pip install ufv3d`) is planned, not published yet.
+- **PyMOL:** in the Plugin Manager choose **Install New Plugin > Install from PyMOL Wiki / URL** and paste the `pymol-plugin-v<version>.zip` asset URL of the [GitHub release](../../releases).
+- **VMD:** unchanged, use the installer from `vmd-plugin-v<version>.zip` (see [plugins/README.md](plugins/README.md)).
+
 <details>
 <summary>Install manually from GitHub (latest build)</summary>
 

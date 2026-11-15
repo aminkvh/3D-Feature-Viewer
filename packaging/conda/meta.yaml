@@ -1,0 +1,44 @@
+# Draft conda-forge recipe for ufv3d. Not submitted; see packaging/README.md.
+# The version comes from the sdist on PyPI, which reads ufv_core.TOOL_VERSION.
+{% set name = "ufv3d" %}
+{% set version = "2.3.0" %}
+
+package:
+  name: {{ name|lower }}
+  version: {{ version }}
+
+source:
+  url: https://pypi.io/packages/source/{{ name[0] }}/{{ name }}/{{ name }}-{{ version }}.tar.gz
+  sha256: REPLACE_WITH_SDIST_SHA256   # sha256sum plugins/dist/ufv3d-<version>.tar.gz
+
+build:
+  noarch: python
+  number: 0
+  script: {{ PYTHON }} -m pip install . -vv --no-deps --no-build-isolation
+  entry_points:
+    - ufv3d = ufv3d_cli:main
+
+requirements:
+  host:
+    - python >=3.8
+    - pip
+    - setuptools >=77
+  run:
+    - python >=3.8
+
+test:
+  imports:
+    - ufv_core
+    - ufv3d_cli
+  commands:
+    - ufv3d --version
+
+about:
+  home: https://github.com/aminkvh/3D-Feature-Viewer
+  summary: 3D Feature Viewer core - UniProt annotations for structures (shared by the browser extension, PyMOL and VMD plugins)
+  license: MIT
+  license_file: LICENSE
+
+extra:
+  recipe-maintainers:
+    - REPLACE_WITH_GITHUB_USER

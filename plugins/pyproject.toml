@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ufv3d"
+# Version 2.3.0 is read from ufv_core.TOOL_VERSION (single definition, parity-checked against data.js).
+dynamic = ["version"]
+description = "3D Feature Viewer core: UniProt annotations, variants and structure analysis shared by the browser extension, PyMOL and VMD plugins"
+readme = "README.md"
+requires-python = ">=3.8"
+license = "MIT"
+dependencies = []
+
+[project.optional-dependencies]
+numpy = ["numpy"]
+
+[project.scripts]
+ufv3d = "ufv3d_cli:main"
+
+[tool.setuptools]
+py-modules = ["ufv_core", "ufv3d_cli"]
+
+[tool.setuptools.dynamic]
+version = { attr = "ufv_core.TOOL_VERSION" }

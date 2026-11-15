@@ -43,3 +43,6 @@ METHODS.md
 .claude/HANDOFF.md
 # Benchmark input snapshots: the data are archived on Zenodo; only manifests are versioned
 validation/snapshots/*/*.gz
+
+# Python packaging output
+*.egg-info/
