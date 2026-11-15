@@ -33,7 +33,16 @@ const UFVShare = (() => {
         af: { nognomad: 'absent', 'ultra-rare': 'ultrarare', ultra: 'ultrarare' },
         sub: { nonsense: 'stop', gly: 'gpc', pro: 'gpc', cys: 'gpc', hydro: 'hydrophobicity', indel: 'complex', other: 'complex' },
     };
-    const FACET_NAMES = { af: 'af', freq: 'af', frequency: 'af', sub: 'sub', subst: 'sub', substitution: 'sub', cv: 'cv', stars: 'cv', plddt: 'plddt' };
+    // cons: / src: = the Consequence / Provenance checkbox sets (tokens in the order of CONSEQUENCE_CATEGORIES / PROVENANCE_CATEGORIES);
+    // dis: = disease names or ids; dms: = the MaveDB score facet (DataProcessor.parseDmsFacet; tokens in DataProcessor.DMS_FACET_BANDS).
+    const CONS_TOKENS = Object.freeze(['pathogenic', 'deleterious', 'benign', 'uncertain']);
+    const SRC_TOKENS = Object.freeze(['uniprot', 'clinvar', 'cancer', 'population', 'other']);
+    const SRC_ALIAS = { reviewed: ['uniprot'], uniprot: ['uniprot'], clinvar: ['clinvar'], clingen: ['clinvar'], cancer: ['cancer'], cosmic: ['cancer'],
+        tcga: ['cancer'], somatic: ['cancer'], population: ['population'], gnomad: ['population'], other: ['other'],
+        large: ['cancer', 'population', 'other'], 'large-scale': ['cancer', 'population', 'other'], largescale: ['cancer', 'population', 'other'],
+        large_scale: ['cancer', 'population', 'other'] };
+    const FACET_NAMES = { af: 'af', freq: 'af', frequency: 'af', sub: 'sub', subst: 'sub', substitution: 'sub', cv: 'cv', stars: 'cv', plddt: 'plddt',
+        cons: 'cons', consequence: 'cons', src: 'src', source: 'src', prov: 'src', provenance: 'src', dis: 'dis', disease: 'dis', dms: 'dms' };
 
     const RE_ACC = /^(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})$/;
     const RE_ISOFORM = /^([A-Z0-9]{6,10})-[0-9]{1,3}$/;
@@ -195,12 +204,23 @@ const UFVShare = (() => {
         return { ok: false, message: 'this link is for ' + state.acc };
     }
 
-    // ---- the search query <-> the extension's variant facet sets (af / sub / cv checkboxes, plddt facet) ----------
+    // ---- the search query <-> the extension's variant facet sets (af / sub / cv / cons / src / dis, plddt and dms facets) ---------
     function splitTerms(q) {
         const out = [];
         const re = /(?:[^\s"]|"[^"]*")+/g;
         let m;
         while ((m = re.exec(q || ''))) out.push(m[0]);
+        return out;
+    }
+    // 'a|"b|c"|d' -> ['a', '"b|c"', 'd'] ('|' splits only outside double quotes)
+    function splitAlts(v) {
+        const out = [];
+        let cur = '', inq = false;
+        for (const ch of String(v)) {
+            if (ch === '"') inq = !inq;
+            if (ch === '|' && !inq) { out.push(cur); cur = ''; } else cur += ch;
+        }
+        out.push(cur);
         return out;
     }
     function resolveToken(facet, v) {
@@ -210,16 +230,30 @@ const UFVShare = (() => {
     }
     function cvTokens(v) {
         v = String(v || '').trim().toLowerCase();
-        if (['none', 'no', 'notinclinvar'].includes(v)) return ['none'];
+        if (['none', 'no', 'notinclinvar'].includes(v)) return ['none'];       // 'none' = Not in ClinVar
         if (/^[0-4]\+$/.test(v)) return CV_TOKENS.filter(t => /^\d$/.test(t) && +t >= +v[0]);
-        return CV_TOKENS.includes(v) ? [v] : [];
+        return CV_TOKENS.includes(v) ? [v] : [];                                // 'nil' (what an empty selection is written as) = nothing
     }
-    /** query -> {af, sub, cv: Set of DataProcessor category keys | null, plddt: {op, n} | null, ignored: [terms]}.
-     *  Terms of other facets (cons:, src:, dis:, free text) are listed in `ignored`: the browser has no such filter here. */
+    function consTokens(v) {
+        v = String(v || '').trim().toLowerCase();
+        if (!v || v === 'none') return [];
+        if (v === 'vus') return ['uncertain'];
+        const t = CONS_TOKENS.find(x => x.startsWith(v));
+        return t ? [t] : [];
+    }
+    function srcTokens(v) {
+        v = String(v || '').trim().toLowerCase();
+        if (!v || v === 'none') return [];
+        return SRC_ALIAS[v] || SRC_TOKENS.filter(t => t.startsWith(v)).slice(0, 1);
+    }
+    /** query -> {af, sub, cv, cons, src: Set of DataProcessor category keys | null, dis: [lower-case names / ids] | null,
+     *  plddt: {op, n} | null, dms: {band} | {op, n} | null, ignored: [terms]}. Free text and facets with no browser filter
+     *  (cat:, pos:, a second dis: / dms: term, unparsable plddt: / dms:) are listed in `ignored`. */
     function queryToFacets(query, DP) {
-        const cats = { af: Object.keys(DP.AF_CATEGORIES), sub: Object.keys(DP.SUBST_CATEGORIES), cv: Object.keys(DP.CLINVAR_CATEGORIES) };
-        const toks = { af: AF_TOKENS, sub: SUB_TOKENS, cv: CV_TOKENS };
-        const res = { af: null, sub: null, cv: null, plddt: null, ignored: [] };
+        const cats = { af: Object.keys(DP.AF_CATEGORIES), sub: Object.keys(DP.SUBST_CATEGORIES), cv: Object.keys(DP.CLINVAR_CATEGORIES),
+            cons: Object.keys(DP.CONSEQUENCE_CATEGORIES), src: Object.keys(DP.PROVENANCE_CATEGORIES) };
+        const toks = { af: AF_TOKENS, sub: SUB_TOKENS, cv: CV_TOKENS, cons: CONS_TOKENS, src: SRC_TOKENS };
+        const res = { af: null, sub: null, cv: null, cons: null, src: null, dis: null, plddt: null, dms: null, ignored: [] };
         for (const term of splitTerms(query)) {
             const i = term.indexOf(':');
             const facet = i > 0 ? FACET_NAMES[term.slice(0, i).toLowerCase()] : undefined;
@@ -229,35 +263,58 @@ const UFVShare = (() => {
                 if (p) res.plddt = p; else res.ignored.push(term);
                 continue;
             }
+            if (facet === 'dms') {
+                const p = DP.parseDmsFacet(term);
+                if (p && !res.dms) res.dms = p; else res.ignored.push(term);
+                continue;
+            }
+            if (facet === 'dis') {
+                if (res.dis) { res.ignored.push(term); continue; }      // several dis: terms (AND) cannot be one checkbox set
+                res.dis = splitAlts(term.slice(i + 1)).map(v => v.replace(/"/g, '').trim().toLowerCase()).filter(v => v && v !== 'none');
+                continue;
+            }
             const want = new Set();
-            for (const v of term.slice(i + 1).toLowerCase().split('|')) {
-                if (facet === 'cv') cvTokens(v).forEach(t => want.add(t));
-                else { const t = resolveToken(facet, v); if (t) want.add(t); }
+            for (const v of splitAlts(term.slice(i + 1))) {
+                const lv = v.toLowerCase();
+                if (facet === 'cv') cvTokens(lv).forEach(t => want.add(t));
+                else if (facet === 'cons') consTokens(lv).forEach(t => want.add(t));
+                else if (facet === 'src') srcTokens(lv).forEach(t => want.add(t));
+                else { const t = resolveToken(facet, lv); if (t) want.add(t); }
             }
             const keys = new Set(cats[facet].filter((_, k) => want.has(toks[facet][k])));
             res[facet] = res[facet] ? new Set([...res[facet]].filter(k => keys.has(k))) : keys;   // several terms = AND
         }
         return res;
     }
-    /** {af, sub, cv: Set | null, plddt} -> canonical query text (a full set = no filter = no term). Inverse of queryToFacets. */
+    const quoteVal = s => { s = String(s).replace(/"/g, ''); return /[\s|:]/.test(s) ? '"' + s + '"' : s; };
+    const fmtNum = n => String(Number(Number(n).toFixed(6)));
+    /** {af, sub, cv, cons, src: Set | null, dis: Set | array of names | null, plddt, dms} -> canonical query text (a full set = no filter
+     *  = no term; an EMPTY set = nothing shown: 'cons:none', 'cv:nil' - for cv 'none' means Not in ClinVar). Inverse of queryToFacets.
+     *  Disease names must be printable ASCII (the caller checks: see captureShareState). */
     function facetsToQuery(f, DP) {
-        const cats = { af: Object.keys(DP.AF_CATEGORIES), sub: Object.keys(DP.SUBST_CATEGORIES), cv: Object.keys(DP.CLINVAR_CATEGORIES) };
-        const toks = { af: AF_TOKENS, sub: SUB_TOKENS, cv: CV_TOKENS };
+        const cats = { af: Object.keys(DP.AF_CATEGORIES), sub: Object.keys(DP.SUBST_CATEGORIES), cv: Object.keys(DP.CLINVAR_CATEGORIES),
+            cons: Object.keys(DP.CONSEQUENCE_CATEGORIES), src: Object.keys(DP.PROVENANCE_CATEGORIES) };
+        const toks = { af: AF_TOKENS, sub: SUB_TOKENS, cv: CV_TOKENS, cons: CONS_TOKENS, src: SRC_TOKENS };
         const parts = [];
-        for (const facet of ['af', 'sub', 'cv']) {
+        for (const facet of ['af', 'sub', 'cv', 'cons', 'src']) {
             const set = f[facet];
             if (!set || cats[facet].every(k => set.has(k))) continue;
             const t = toks[facet].filter((_, k) => set.has(cats[facet][k]));
-            if (!t.length) { parts.push(facet + ':none'); continue; }
+            if (!t.length) { parts.push(facet + (facet === 'cv' ? ':nil' : ':none')); continue; }
             const digits = t.filter(x => /^\d$/.test(x)).map(Number);
             const top = digits.length ? Math.min(...digits) : -1;
             const isPlus = facet === 'cv' && !t.includes('none') && digits.length === 5 - top && top >= 0 && digits.every(n => n >= top);
             parts.push(facet + ':' + (isPlus ? top + '+' : t.join('|')));
         }
+        if (f.dis) {
+            const names = [...f.dis].map(x => String(x)).sort();
+            parts.push('dis:' + (names.length ? names.map(quoteVal).join('|') : 'none'));
+        }
         if (f.plddt) parts.push('plddt:' + f.plddt.op + f.plddt.n);
+        if (f.dms) parts.push('dms:' + (f.dms.band ? f.dms.band : f.dms.op + fmtNum(f.dms.n)));
         return parts.join(' ');
     }
 
     return { VERSION, MAX_PAYLOAD, LAYERS, SOURCES, COLOURS, AF_TOKENS, SUB_TOKENS, CV_TOKENS, NEARBY_RANGE, POCKETQ_RANGE,
-        UnsupportedStateVersion, validate, encode, decode, url, fromHash, checkPage, queryToFacets, facetsToQuery };
+        UnsupportedStateVersion, validate, encode, decode, url, fromHash, checkPage, queryToFacets, facetsToQuery, CONS_TOKENS, SRC_TOKENS };
 })();

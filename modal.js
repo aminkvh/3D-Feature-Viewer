@@ -138,13 +138,14 @@ const UFVModal = (() => {
                                     <div class="ufv-cm-msg ufv-hidden" id="ufv-dms-msg"></div>
                                     <div id="ufv-dms-rows"></div>
                                     <div class="ufv-cm-act ufv-hidden" id="ufv-dms-clear">Remove DMS colouring</div>
+                                    <div class="ufv-cm-act ufv-hidden" id="ufv-dms-facet-row" title="Show only the variants whose residue's MaveDB score matches: dms:abnormal | dms:normal | dms:intermediate (calibrated score sets), or dms:&lt;N, dms:&gt;=N"><input type="text" id="ufv-dms-facet" class="ufv-fade-facet" style="width:130px" placeholder="dms:abnormal" spellcheck="false" autocomplete="off"></div>
                                 </div>
                             </div>
                             <button class="ufv-all-pockets-btn ufv-hidden" id="ufv-all-pockets-btn" title="Compute and display all predicted pockets across the whole protein">All Pockets</button>
                         </div>
                         <div class="ufv-fade-row ufv-fade-off" id="ufv-fade-wrap" title="AlphaFold models only: annotation markers on residues with pLDDT below 70 are drawn faded (smaller, greyed). Type plddt:&lt;70 or plddt:&gt;=70 to show only the variants whose residue matches.">
                             <label class="ufv-toggle-switch"><input type="checkbox" id="ufv-fade-chk" checked><span class="ufv-toggle-slider"></span></label>
-                            <span class="ufv-fade-lbl">Fade low-confidence (pLDDT &lt; 70)</span>
+                            <span class="ufv-fade-lbl" id="ufv-fade-lbl">Fade low-confidence (pLDDT &lt; 70)</span>
                             <input type="text" id="ufv-plddt-facet" class="ufv-fade-facet" placeholder="plddt:&lt;70" spellcheck="false" autocomplete="off">
                         </div>
                         <div class="ufv-sens-slider ufv-hidden" id="ufv-sens-wrap">
@@ -413,6 +414,7 @@ const UFVModal = (() => {
             // the ufv-focus sticks and re-ran setCartoon, causing the green flash + camera twitch.
             if (StructureViewer.currentStructure) StructureViewer.setOtherSpheresVisible(_showOtherSpheres);
         });
+        syncFadeLabel();
         byId('ufv-fade-chk').addEventListener('change', e => {
             StructureViewer.confidence.enabled = e.target.checked;
             if (StructureViewer.currentStructure) applyMode();
@@ -426,6 +428,14 @@ const UFVModal = (() => {
         byId('ufv-cm-btn').addEventListener('click', e => { e.stopPropagation(); byId('ufv-cm').classList.toggle('open'); });
         byId('ufv-dms-find').addEventListener('click', e => { e.stopPropagation(); dmsFind(); });
         byId('ufv-dms-clear').addEventListener('click', e => { e.stopPropagation(); dmsClear(); });
+        byId('ufv-dms-facet-row').addEventListener('click', e => e.stopPropagation());
+        byId('ufv-dms-facet').addEventListener('input', e => {
+            const s = UFVState.state;
+            s.dmsFacet = DataProcessor.parseDmsFacet(e.target.value);
+            e.target.classList.toggle('ufv-fade-bad', !!e.target.value.trim() && !s.dmsFacet);
+            dmsSetMsg(DataProcessor.dmsFacetNote(s.dmsFacet, s.dms && s.dms.agg), false);          // says why nothing matches
+            if (StructureViewer.currentStructure) applyMode();
+        });
         byId('ufv-cm-drop').querySelectorAll('.ufv-cm-opt').forEach(opt => {
             opt.addEventListener('click', () => {
                 byId('ufv-cm').classList.remove('open');
@@ -2061,6 +2071,10 @@ const UFVModal = (() => {
         if (s.plddtFacet && _pl0) {     // plddt:<N / plddt:>=N facet: rows without pLDDT (experimental structures) never match
             filteredVariants = filteredVariants.filter(v => DataProcessor.plddtFacetMatch(s.plddtFacet, _pl0.get(v.position)));
         }
+        if (s.dmsFacet) {               // dms: facet: the position's MaveDB score; with no layer applied nothing matches
+            const agg = s.dms && s.dms.agg;
+            filteredVariants = filteredVariants.filter(v => DataProcessor.dmsFacetMatch(s.dmsFacet, agg, v.position, v.position));
+        }
         // Cartoon colouring. The Family & Domains window colours by domain ranges; every other
         // window uses the chosen colour mode. defer=true skips the intermediate render.
         if (cm === 'domains' || _domainCartoon) {
@@ -2230,7 +2244,9 @@ const UFVModal = (() => {
         _paeWaiters = [];
         const v = await p;
         if (_paeState.p === p) {
-            _paeState.val = v;
+            // a null caused by a network failure is not remembered (the next call retries once the short negative cache expires)
+            if (!v && UFVApi.paeFailedRecently && UFVApi.paeFailedRecently(id)) _paeState = { key: null, val: undefined, p: null };
+            else _paeState.val = v;
             const w = _paeWaiters.splice(0);
             if (v) w.forEach(f => { try { f(v); } catch (_) {} });
         }
@@ -2286,9 +2302,18 @@ const UFVModal = (() => {
     }
     // "Data sources": a fixed-size table of every source this protein's data came from (UFVApi.provenance), the same
     // entries the export header and `ufv_provenance` (PyMOL / VMD) use. Version "-" = the source does not publish one.
+    // The Data sources, PAE and AlphaMissense panels are mutually exclusive: opening one closes the others (they share the
+    // viewer's corners, and a hidden panel would otherwise be covered by the one opened later).
+    function closeSidePanels(except) {
+        const pp = byId('ufv-pae-panel'), ap = byId('ufv-am-panel'), vp = byId('ufv-prov-panel');
+        if (pp && except !== 'pae') { pp._hm?.destroy(); pp.remove(); StructureViewer.selectResidues?.([]); }
+        if (ap && except !== 'am') { ap._hm?.destroy(); ap.remove(); UFVState.state.amHighlight = null; }
+        if (vp && except !== 'prov') vp.remove();
+    }
     function toggleProvPanel() {
         const old = byId('ufv-prov-panel');
         if (old) { old.remove(); return; }
+        closeSidePanels('prov');
         const wrap = overlayEl.querySelector('.ufv-viewer-wrap');
         if (!wrap) return;
         const esc = t => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -2310,6 +2335,7 @@ const UFVModal = (() => {
         if (old) { old._hm?.destroy(); old.remove(); StructureViewer.selectResidues?.([]); return; }
         const wrap = overlayEl.querySelector('.ufv-viewer-wrap');
         if (!wrap) return;
+        closeSidePanels('pae');
         const panel = document.createElement('div');
         panel.id = 'ufv-pae-panel'; panel.className = 'ufv-pae-panel';
         panel.innerHTML = '<div class="ufv-pae-hdr"><span>Predicted aligned error (Å)</span><button type="button" class="ufv-pae-close" title="Close">&#10005;</button></div>'
@@ -2356,6 +2382,7 @@ const UFVModal = (() => {
         const wrap = overlayEl.querySelector('.ufv-viewer-wrap');
         const s = UFVState.state;
         if (!wrap || !s.amMap?.size || !s.sequence) return;
+        closeSidePanels('am');
         const DP = DataProcessor;
         const seq = s.sequence, L = seq.length, cols = Math.min(L, DP.AM_MAX_COLS);
         const { matrix } = DP.amMatrix(s.amMap, seq);
@@ -3020,7 +3047,10 @@ const UFVModal = (() => {
         el.classList.toggle('ufv-hidden', !text);
         el.classList.toggle('ufv-cm-bad', !!bad);
     }
-    function dmsSyncClear() { byId('ufv-dms-clear')?.classList.toggle('ufv-hidden', !UFVState.state.dms); }
+    function dmsSyncClear() {
+        byId('ufv-dms-clear')?.classList.toggle('ufv-hidden', !UFVState.state.dms);
+        byId('ufv-dms-facet-row')?.classList.toggle('ufv-hidden', !UFVState.state.dms);
+    }
     async function dmsFind() {
         const s = UFVState.state;
         if (!s.gene) { dmsSetMsg('No gene symbol for this entry.', true); return; }
@@ -3076,6 +3106,8 @@ const UFVModal = (() => {
     function dmsClear() {
         const s = UFVState.state;
         s.dms = null;
+        s.dmsFacet = null;
+        { const fi = byId('ufv-dms-facet'); if (fi) { fi.value = ''; fi.classList.remove('ufv-fade-bad'); } }
         dmsSyncClear();
         dmsSetMsg('');
         if (getColorMode() === 'dms') setColorMode(windowDefaultColorMode());
@@ -3276,9 +3308,18 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
     // One-letter → three-letter amino acid code (all caps) for the residue title.
     const AA1TO3 = { A:'ALA',C:'CYS',D:'ASP',E:'GLU',F:'PHE',G:'GLY',H:'HIS',I:'ILE',K:'LYS',L:'LEU',M:'MET',N:'ASN',P:'PRO',Q:'GLN',R:'ARG',S:'SER',T:'THR',V:'VAL',W:'TRP',Y:'TYR' };
 
+    // The fade row names the threshold actually in use (a shared link can set another one than 70).
+    function syncFadeLabel() {
+        const t = StructureViewer.confidence.thr;
+        const lbl = byId('ufv-fade-lbl'), wrap = byId('ufv-fade-wrap');
+        if (lbl) lbl.textContent = `Fade low-confidence (pLDDT < ${t})`;
+        if (wrap) wrap.title = `AlphaFold models only: annotation markers on residues with pLDDT below ${t} are drawn faded (smaller, greyed). Type plddt:<70 or plddt:>=70 to show only the variants whose residue matches.`;
+    }
+
     // Session-persistent toggle for sphere visibility in focus mode.
     let _showOtherSpheres = true;
-    let _gnomadOn = false;          // persistent: "gnomAD counts" switch (fetches on first use, then shows counts)
+    let _gnomadOn = false;          // "gnomAD counts" switch (fetches on first use, then shows counts); per protein (_gnomadOnFor)
+    let _gnomadOnFor = null;
     let _showVarEvidence = false;   // persistent: show Review/dbSNP/gnomAD/Genomic in the variant blocks
     let _colorProfile = 'consequence'; // radio-button color prioritization
     let _domainCartoon = false; // C on Family & Domains → colour the backbone by domain in any window
@@ -3431,6 +3472,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
             varBody.className = 'ufv-am-body';
             // gnomAD v4 allele counts: on demand (one gene query, session-cached, >= 6 s apart). The switch row is
             // an evidence row; counts appear in every variant block of the panel once merged.
+            if (_gnomadOnFor !== s.uniprotId) { _gnomadOn = false; _gnomadOnFor = s.uniprotId; }    // the switch belongs to one protein
             const gBlocks = [];
             const gStatusText = () => {
                 if (s.gnomadStatus === 'ok') return '';
@@ -3460,9 +3502,12 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
                 gRow.querySelector('.ufv-detail-val').append(lbl, st);
                 chk.addEventListener('change', async () => {
                     _gnomadOn = chk.checked;
+                    _gnomadOnFor = s.uniprotId;
                     if (_gnomadOn && s.gnomadStatus === null) {
                         st.textContent = 'loading…';
+                        const askedFor = s.uniprotId;
                         const res = await UFVApi.getGnomadCounts(s.gene);
+                        if (s.uniprotId !== askedFor) return;      // navigated away during the fetch: the answer belongs to the previous protein
                         const oldBins = new Map(s.variants.map(v => [v, v.afBin]));
                         const out = DataProcessor.mergeGnomad(s.variants, res, s.sequence);
                         UFVApi.provenance.noteGnomadMerge(s.uniprotId, out.status, res && res.version);     // recorded only after a successful merge
@@ -3526,7 +3571,12 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
                     const out = document.createElement('div'); out.className = 'ufv-clinvar-out';
                     det.addEventListener('click', async () => {
                         det.disabled = true; out.textContent = 'asking NCBI ClinVar\u2026';
-                        const sum = await UFVApi.getClinvarSummary(rcvs[0], s.uniprotId);
+                        // like core clinvar_position: the first RCV that NCBI knows serves the variation; 'not_found' falls through to the next
+                        let sum = { error: 'not_found' };
+                        for (const rid of rcvs) {
+                            sum = await UFVApi.getClinvarSummary(rid, s.uniprotId);
+                            if (!sum.error || sum.error !== 'not_found') break;
+                        }
                         out.textContent = sum.error ? `ClinVar details unavailable (${{ network: 'request failed', not_found: 'not found at NCBI', rate_limited: 'NCBI rate limit - try again shortly' }[sum.error] || sum.error})`
                             : DataProcessor.clinvarDetailText(sum, v.clinvarStars);
                         det.disabled = false;
@@ -5395,7 +5445,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         // line 1: tool version + the sources whose data is IN this file (version, retrieval date); the AlphaFold DB version is resolved first
         const af = isAlphaFoldBased(UFVState.selectedStructure());
         if (af) { try { await UFVApi.ensureAlphaFoldVersion(s.uniprotId); } catch (_) {} }
-        const used = DataProcessor.provenanceUsed(!!(s.amMap && s.amMap.size), s.variants.some(v => v.gnomadCounts), !!s.dms, af);
+        const used = DataProcessor.provenanceUsed(!!(s.amMap && s.amMap.size), DataProcessor.hasGnomadCounts(s.variants), !!s.dms, af);
         text = UFVExport.withHeader(UFVApi.provenanceHeader(s.uniprotId, used), text);
         UFVExport.downloadText(`${s.uniprotId}_residue_annotations${withProtVar ? '_protvar' : ''}.csv`, text, 'text/csv');
     }
@@ -5579,7 +5629,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
     const SHARE_PROFILE_OF = { disease: 'disease', consequence: 'consequence', provenance: 'provenance', afBin: 'frequency', cvBin: 'clinvar', substClass: 'substitution' };
     const SHARE_PROFILE_TO = { disease: 'disease', consequence: 'consequence', provenance: 'provenance', frequency: 'afBin', clinvar: 'cvBin', substitution: 'substClass' };
     const SHARE_LAYER_OF_MODE = { ptm: 'ptm', variant: 'var', sites: 'site', domains: 'dom' };
-    const SHARE_FACETS = [['af', 'afBin'], ['sub', 'substClass'], ['cv', 'cvBin']];
+    const SHARE_FACETS = [['af', 'afBin'], ['sub', 'substClass'], ['cv', 'cvBin'], ['cons', 'consequence'], ['src', 'provenance']];
     const shareClamp = (x, lo, hi) => Math.min(hi, Math.max(lo, Number(x)));
 
     function shareToast(text) {
@@ -5613,12 +5663,27 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
             sets[facet] = act && present.some(k => !act.has(k)) ? new Set([...act].filter(k => ax.cats[k])) : null;
         });
         sets.plddt = s.plddtFacet || null;
+        sets.dms = s.dmsFacet && s.dms ? s.dmsFacet : null;
+        // Disease filter: the ticked subset of the offered diseases (all ticked = no filter)
+        const offered = diseaseNamesToShow().names, ad = s.activeDiseases;
+        if (ad && offered.some(n => !ad.has(n))) {
+            const chosen = offered.filter(n => ad.has(n));
+            if (chosen.every(n => /^[\x20-\x7e]*$/.test(n))) sets.dis = new Set(chosen);
+            else notes.push('the disease filter is not in the link (a disease name has non-ASCII characters)');
+        }
+        let query = UFVShare.facetsToQuery(sets, DataProcessor);
+        if (query.length > 200 && sets.dis) {                       // the schema caps the query at 200 characters
+            delete sets.dis;
+            query = UFVShare.facetsToQuery(sets, DataProcessor);
+            notes.push('the disease filter is too long for a link and is left out');
+        }
+        if (_hiddenVariantKeys.size || _forcedVariantKeys.size) notes.push('variants individually hidden or shown in the disease list are not in the link');
         const isAF = isPlddtModel(st);
         const layer = SHARE_LAYER_OF_MODE[s.currentMode];
         return { notes, state: {
             v: 1, acc: s.uniprotId, isoform, structure, color,
             layers: layer ? [layer] : [],
-            query: UFVShare.facetsToQuery(sets, DataProcessor),
+            query,
             focus: s.selectedResidue || null,
             nearby: shareClamp(StructureViewer.nearbyDistance || 5, UFVShare.NEARBY_RANGE[0], UFVShare.NEARBY_RANGE[1]),
             pocketQ: shareClamp(sensThreshold, UFVShare.POCKETQ_RANGE[0], UFVShare.POCKETQ_RANGE[1]),
@@ -5707,11 +5772,12 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         if (chk) chk.checked = fade;
         StructureViewer.confidence.enabled = fade;
         if (fade) StructureViewer.confidence.thr = st.confidenceFade;
+        syncFadeLabel();
         StructureViewer.nearbyDistance = st.nearby;
         sensThreshold = st.pocketQ;
         const sl = byId('ufv-sens-slider'); if (sl) sl.value = String(Math.round(st.pocketQ * 100));
         const sq = byId('ufv-sens-q'); if (sq) sq.textContent = st.pocketQ.toFixed(2);
-        // filters: the query's af: / sub: / cv: / plddt: terms drive the checkbox facets
+        // filters: the query's af: sub: cv: cons: src: dis: plddt: dms: terms drive the checkbox / facet filters
         const f = UFVShare.queryToFacets(st.query, DataProcessor);
         if (f.ignored.length) notes.push('filter terms not available in the browser: ' + f.ignored.join(' '));
         SHARE_FACETS.forEach(([facet, dim]) => { if (f[facet]) s[VARIANT_AXES[dim].set] = f[facet]; });
@@ -5719,8 +5785,29 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         if (f.plddt && fi && !fi.disabled) { fi.value = 'plddt:' + f.plddt.op + f.plddt.n; s.plddtFacet = f.plddt; }
         else if (f.plddt) notes.push('plddt: filter needs an AlphaFold model');
         if (s.currentMode === 'variant') buildVariantFilters();
+        if (f.dis) {                                              // disease names / ids -> the offered diseases (after the list was rebuilt)
+            const { names } = diseaseNamesToShow();
+            const idsOf = new Map();
+            s.variants.forEach(v => (v.diseasePairs || []).forEach(({ id, label }) => { if (id) { if (!idsOf.has(label)) idsOf.set(label, new Set()); idsOf.get(label).add(String(id).toLowerCase()); } }));
+            const hit = n => f.dis.includes(n.toLowerCase()) || [...(idsOf.get(n) || [])].some(i => f.dis.includes(i));
+            s.activeDiseases = new Set(names.filter(hit));
+            const unknown = f.dis.filter(d => !names.some(n => n.toLowerCase() === d || (idsOf.get(n) || new Set()).has(d)));
+            if (unknown.length) notes.push('disease filter values not found: ' + unknown.join(', '));
+            syncVariantFilterChecks();
+        }
         // MaveDB layer (loads the scores; refused with a message when the sequence does not match), then the colouring
         if (st.mavedb) await dmsApply({ urn: st.mavedb });
+        if (st.mavedb && !s.dms && st.color !== 'dms') notes.push(`MaveDB ${st.mavedb} could not be applied`);
+        if (f.dms) {                                              // the dms: facet works on the applied layer
+            const dfi = byId('ufv-dms-facet');
+            if (!s.dms) notes.push('dms: filter needs a MaveDB score set');
+            else {
+                s.dmsFacet = f.dms;
+                if (dfi) dfi.value = 'dms:' + (f.dms.band ? f.dms.band : f.dms.op + f.dms.n);
+                const why = DataProcessor.dmsFacetNote(f.dms, s.dms.agg);
+                if (why) notes.push(why);
+            }
+        }
         if (st.color === 'dms') {
             if (!st.mavedb) notes.push('DMS colouring needs a MaveDB score set');
             else if (!s.dms) notes.push(`MaveDB ${st.mavedb} could not be applied`);

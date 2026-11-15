@@ -34,6 +34,7 @@ const UFVState = (() => {
         gene: '',            // UniProt genes[0].geneName.value (gnomAD query key)
         gnomadStatus: null,  // null until requested, then ok | transcript_mismatch | not_found | rate_limited | network
         dms: null,           // applied MaveDB layer (modal.js dmsApply): {urn, title, license, offset, agreement, agg, mode, label, colours}
+        dmsFacet: null,      // dms: search facet (DataProcessor.parseDmsFacet): variants whose residue's MaveDB score matches
         structures: [],
         selectedStructureIndex: 0,
         activeConsequences: new Set(),
@@ -76,6 +77,7 @@ const UFVState = (() => {
         state.gene = '';
         state.gnomadStatus = null;
         state.dms = null;
+        state.dmsFacet = null;
         state.structures = [];
         state.selectedStructureIndex = 0;
         state.activeConsequences = new Set();

@@ -655,7 +655,7 @@ const DataProcessor = {
     // GET /ProtVar/api/prediction/interaction/<acc>/<position> lists the predicted complexes whose interface contains that position
     // ({a, aresidues, b, bresidues, pdockq, pdbModel}: no gene, no position-free form); the model is
     // /ProtVar/api/prediction/interaction/<a>/<b>/model (the `pdbModel` field omits /prediction and 404s). Chain A is accession `a`, chain B
-    // accession `b`, residues carry UniProt numbering and B-factors are pLDDT (verified against UniProt sequences and AlphaFold DB).
+    // accession `b`, residues carry UniProt numbering and the B-factors read as pLDDT (AlphaFold-Multimer output; checked empirically, 0-100 values).
     PROTVAR_PDOCKQ_MIN: 0.23,           // pDockQ below this is a low-confidence model (the published acceptable-model threshold)
     PROTVAR_QUERY_POSITIONS: 5,         // positions asked per protein: evenly spaced over its pathogenic-variant positions (first and last included)
     PROTVAR_MIN_GAP_MS: 300,            // ProtVar is asked at most one request per this long per client
@@ -806,6 +806,9 @@ const DataProcessor = {
         });
         return { merged, agreement, status: 'ok' };
     },
+
+    /** Were gnomAD v4 counts merged into any variant? (mergeGnomad writes v.gnomad; the plugins' merge_gnomad writes v['gnomadCounts'] - has_gnomad_counts.) */
+    hasGnomadCounts(variants) { return (variants || []).some(v => v && v.gnomad && typeof v.gnomad === 'object'); },
 
     /** After mergeGnomad rewrote v.afBin: a variant that moved from a ticked bin into a new bin stays visible
      *  (the new bin is ticked); variants whose old bin was unticked stay hidden. `oldBins` = Map(variant -> old afBin). */
@@ -1274,6 +1277,47 @@ const DataProcessor = {
         const out = new Map();
         this.dmsUnits(agg).forEach((u, pos) => out.set(pos, '#' + rampRgb(this.DMS_RAMP, u).map(x => x.toString(16).padStart(2, '0')).join('')));
         return out;
+    },
+
+    // ---- dms: search facet (mirrored in ufv_core.py parse_dms_facet / dms_facet_match; tokens in DMS_FACET_BANDS) ---------------
+    // dms:abnormal | dms:normal | dms:intermediate  the position's median score lies in the score set's abnormal / normal band, else
+    //                                               in between (CALIBRATED sets only; abnormal wins an edge shared with normal)
+    // dms:<N | <=N | >N | >=N                       the position's median score compared with N (any score set; N may be negative)
+    // A row spanning several residues matches when any of its scored residues matches. With no MaveDB layer applied it matches nothing.
+    DMS_FACET_BANDS: ['abnormal', 'normal', 'intermediate'],
+    parseDmsFacet(text) {
+        const body = String(text || '').trim().replace(/^dms:\s*/i, '');
+        const b = body.toLowerCase();
+        if (this.DMS_FACET_BANDS.includes(b)) return { band: b };
+        const m = /^(<=|>=|<|>)\s*(-?\d+(?:\.\d+)?)$/.exec(body);
+        return m ? { op: m[1], n: parseFloat(m[2]) } : null;
+    },
+    /** 'abnormal' | 'normal' | 'intermediate' for a position median under the score set's bands (needs both bands). */
+    dmsBandOf(median, bands) {
+        const inr = r => r && (r[0] === null || r[0] === undefined || median >= r[0]) && (r[1] === null || r[1] === undefined || median <= r[1]);
+        return inr(bands.abnormal) ? 'abnormal' : inr(bands.normal) ? 'normal' : 'intermediate';
+    },
+    /** Does the score at UniProt positions pos..end (aggregation `agg`, null = no layer) satisfy the facet? */
+    dmsFacetMatch(facet, agg, pos, end) {
+        if (!facet || !agg || !agg.byPos || !Number.isInteger(pos)) return false;
+        if (facet.band && !this._dmsScale(agg.bands)) return false;
+        const last = Math.min(Number.isInteger(end) ? end : pos, pos + 2000);
+        for (let p = pos; p <= last; p++) {
+            const e = agg.byPos.get(p);
+            if (!e) continue;
+            const m = e.median;
+            const hit = facet.band ? this.dmsBandOf(m, agg.bands) === facet.band
+                : facet.op === '<' ? m < facet.n : facet.op === '<=' ? m <= facet.n : facet.op === '>' ? m > facet.n : m >= facet.n;
+            if (hit) return true;
+        }
+        return false;
+    },
+    /** Why a dms: facet cannot match anything ('' when it can). */
+    dmsFacetNote(facet, agg) {
+        if (!facet) return '';
+        if (!agg) return 'dms: needs an applied MaveDB score set';
+        if (facet.band && !this._dmsScale(agg.bands)) return 'dms:' + facet.band + ' needs a calibrated score set (this one is uncalibrated; use dms:<N or dms:>N)';
+        return '';
     },
 
     dmsSubScore(agg, pos, mt) { const v = agg && agg.bySub.get(pos + ':' + mt); return v === undefined ? null : v; },

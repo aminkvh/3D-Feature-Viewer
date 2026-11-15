@@ -106,7 +106,9 @@ const f = S.queryToFacets('cv:2+ af:rare|ultrarare sub:stop plddt:<70 cons:patho
 assert.deepStrictEqual(Array.from(f.cv).sort(), [4, 3, 2].map(t => Object.keys(DP.CLINVAR_CATEGORIES)[4 - t]).sort());
 assert.deepStrictEqual(f.plddt, { op: '<', n: 70 });
 assert.strictEqual(f.af.size, 2);
-assert.deepStrictEqual(f.ignored, ['cons:pathogenic']);
+assert.deepStrictEqual(f.ignored, []);                       // cons: / src: / dis: / dms: are facets of the browser too (Important #2 / #3)
+assert.deepStrictEqual(Array.from(f.cons), ['Likely pathogenic or pathogenic']);
+assert.deepStrictEqual(S.queryToFacets('foo cat:ptm', DP).ignored, ['foo', 'cat:ptm']);
 assert.strictEqual(S.facetsToQuery({ cv: new Set(f.cv), af: new Set(f.af), sub: new Set(f.sub), plddt: f.plddt }, DP), 'af:ultrarare|rare sub:stop cv:2+ plddt:<70');
 assert.strictEqual(S.facetsToQuery({ cv: new Set(Object.keys(DP.CLINVAR_CATEGORIES)), af: null, sub: null, plddt: null }, DP), '');
 console.log('share.test.js OK');

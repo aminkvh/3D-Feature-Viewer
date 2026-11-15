@@ -940,19 +940,38 @@ const UFVApi = (() => {
         return null;
     }
 
-    const _paeCache = new Map(); // id → Promise<{n, data}|null>
+    // id → Promise<{n, data}|null>. A definitive miss (HTTP 404 / unparsable file) is cached; a NETWORK failure is not: it is
+    // remembered for PAE_FAIL_TTL_MS only (paeFailedRecently), so one hiccup does not disable PAE for the session.
+    const _paeCache = new Map();
+    const _paeFail = new Map();      // id -> time of the last network failure
+    const PAE_FAIL_TTL_MS = 60000;
+    const _paeHooks = { now: () => Date.now() };      // injectable clock (tests)
+    const _paeNow = () => _paeHooks.now();
+    function paeFailedRecently(id) {
+        const t = _paeFail.get(String(id).toUpperCase());
+        return t !== undefined && _paeNow() - t < PAE_FAIL_TTL_MS;
+    }
     function getPaeMatrix(id, version) {
         const key = id.toUpperCase();
         if (_paeCache.has(key)) return _paeCache.get(key);
+        if (paeFailedRecently(key)) return Promise.resolve(null);
         const p = (async () => {
             const versions = [version, 4, 3].filter((v, i, a) => v && a.indexOf(v) === i);
             for (const ver of versions) {
-                const parsed = parsePae(await fetchOptionalJson(PAE_URL(id, ver)));
-                if (parsed) { provenance.record(_baseAcc(id), 'AlphaFold DB', null, PAE_URL(id, ver)); return parsed; }
+                let j;
+                try { j = await fetchJson(PAE_URL(id, ver)); }
+                catch (e) {
+                    if (/failed: (404|410)$/.test(String(e && e.message))) continue;     // definitive: no file at this version
+                    _paeFail.set(key, _paeNow());                                        // network / server trouble: not cached
+                    return null;
+                }
+                const parsed = parsePae(j);
+                if (parsed) { _paeFail.delete(key); provenance.record(_baseAcc(id), 'AlphaFold DB', null, PAE_URL(id, ver)); return parsed; }
             }
             return null;
         })();
         _paeCache.set(key, p);
+        p.then(v => { if (v === null && paeFailedRecently(key)) _paeCache.delete(key); });
         return p;
     }
 
@@ -1630,7 +1649,7 @@ const UFVApi = (() => {
             if (r.rows.length) used.push(pos);
             rows.push(...r.rows);
         }
-        return err && !rows.length ? err : { rows, positions, used };
+        return err && !rows.length ? err : err ? { rows, positions, used, partial: true } : { rows, positions, used };   // partial: some positions failed
     }
     /** The predicted complexes of `acc` that have a residue at `pos` in their interface -> {rows: [{a, aresidues, b, bresidues, pdockq,
      *  pdbModel}], positions} | {error: accession | position | network | format}. Without `pos` the positions are derived from the
@@ -1681,8 +1700,8 @@ const UFVApi = (() => {
                 const genes = partners.length ? await _protvarGenes(partners) : {};
                 const complexes = DataProcessor.protvarComplexes(a, r.rows, genes, opts.sequenceLength);
                 if (complexes.length) provenance.record(a, 'ProtVar', null, PROTVAR_INTERACTION(a, r.used[0] || positions[0]));
-                return { complexes };
-            })().then(r => { if (r.error) h.complexes.delete(key); return r; }));
+                return r.partial ? { complexes, partial: true } : { complexes };
+            })().then(r => { if (r.error || r.partial) h.complexes.delete(key); return r; }));   // an incomplete listing is not cached
         }
         return h.complexes.get(key);
     }
@@ -1709,5 +1728,5 @@ const UFVApi = (() => {
 
     // getPrimaryStructure: just the canonical AlphaFold model, fetched fast so the viewer can paint
     // immediately while getStructures streams in the experimental/isoform/computed list behind it.
-    return { loadFeatureData, getStructures, getPrimaryStructure: getAlphaFoldStructure, fetchText, loadPartnerClassified, loadPartnerAnnotations, fetchPocketLabelIds, fetchProtVarPocket, fetchAllProtVarPockets, protVarPocketUrl, getPaeMatrix, paeBetween: DataProcessor.paeBetween, getLigandInfo, getLigandFingerprint, pubchemUrl, pubchemCid, pubchemSimilarity2dUrl, pubchemSimilarity3dUrl, pubchemSimilarity2dByKey, pubchemSimilarity3dByKey, getSimilarLigands, chemblCompoundUrl, chemblSearchUrl, getAlphaFillTransplants, fetchProtVar, fetchProtVarAll, fetchOpenTargets, fetchPdbeKbContext, getGnomadCounts, _gnomadHooks, getClinvarSummary, _clinvarHooks, getProtvarInteractions, getProtvarComplexes, getProtvarComplexModel, _protvarHooks, searchMaveScoreSets, getMaveScoreSet, getMaveScores, _maveHooks, provenance, provenanceHeader: (uid, used) => provenance.header(uid, used), ensureAlphaFoldVersion };
+    return { loadFeatureData, getStructures, getPrimaryStructure: getAlphaFoldStructure, fetchText, loadPartnerClassified, loadPartnerAnnotations, fetchPocketLabelIds, fetchProtVarPocket, fetchAllProtVarPockets, protVarPocketUrl, getPaeMatrix, paeFailedRecently, _paeHooks, paeBetween: DataProcessor.paeBetween, getLigandInfo, getLigandFingerprint, pubchemUrl, pubchemCid, pubchemSimilarity2dUrl, pubchemSimilarity3dUrl, pubchemSimilarity2dByKey, pubchemSimilarity3dByKey, getSimilarLigands, chemblCompoundUrl, chemblSearchUrl, getAlphaFillTransplants, fetchProtVar, fetchProtVarAll, fetchOpenTargets, fetchPdbeKbContext, getGnomadCounts, _gnomadHooks, getClinvarSummary, _clinvarHooks, getProtvarInteractions, getProtvarComplexes, getProtvarComplexModel, _protvarHooks, searchMaveScoreSets, getMaveScoreSet, getMaveScores, _maveHooks, provenance, provenanceHeader: (uid, used) => provenance.header(uid, used), ensureAlphaFoldVersion };
 })();

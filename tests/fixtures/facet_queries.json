@@ -1,0 +1,18 @@
+[
+ "cv:nil",
+ "cons:none",
+ "src:none",
+ "af:none",
+ "sub:none",
+ "dis:none",
+ "cv:none",
+ "cv:2+",
+ "cons:pathogenic",
+ "cons:pathogenic|deleterious",
+ "src:clinvar|population",
+ "dis:\"Colorectal cancer\"|\"Li-Fraumeni syndrome\"",
+ "dms:abnormal",
+ "dms:>=-1.5",
+ "cons:benign src:uniprot plddt:<70 dms:<0.5",
+ ""
+]

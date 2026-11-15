@@ -69,6 +69,9 @@ PARITY = [
     ("ANN_AF_TOKENS", "ANN_AF_TOKENS"),         # share.js facet tokens (the query <-> checkbox conversion)
     ("ANN_SUB_TOKENS", "ANN_SUB_TOKENS"),
     ("ANN_CV_TOKENS", "ANN_CV_TOKENS"),
+    ("ANN_CONS_TOKENS", "ANN_CONS_TOKENS"),     # cons: / src: facets (extension checkbox sets <-> tokens) and the dms: facet bands
+    ("ANN_SRC_TOKENS", "ANN_SRC_TOKENS"),
+    ("DMS_FACET_BANDS", "DMS_FACET_BANDS"),
 ]
 # (classifier key in dump_js.js output, function in ufv_core.py)
 CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"),
@@ -76,13 +79,13 @@ CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"
                ("isLowConfidence", "is_low_confidence"), ("paeBetween", "pae_between"), ("paeUnit", "pae_unit"),
                ("paeDomains", "pae_domains"), ("paeDomainLegend", "pae_domain_legend"), ("paeDomainColour", "pae_domain_colour"),
                ("amUnit", "am_unit"), ("amClass", "am_class"), ("amClassKey", "am_class_key"), ("amBandColor", "am_band_color"), ("amMatrixSha", "am_matrix_checksum"), ("amOverlay", "am_overlay"), ("amCell", "am_cell"),
-               ("rampRgb", "ramp_rgb"), ("maveOffset", "mave_offset"), ("dmsSummary", "dms_summary"),
+               ("rampRgb", "ramp_rgb"), ("maveOffset", "mave_offset"), ("dmsSummary", "dms_summary"), ("dmsFacet", "dms_facet_probe"),
                ("provenanceHeader", "provenance_header_text"), ("provenanceUsed", "provenance_used"),
                ("clinvarIds", "clinvar_ids"), ("clinvarSummary", "clinvar_parse_summary"), ("clinvarDetailText", "clinvar_detail_text"),
                ("protvarComplexes", "protvar_complex_rows"), ("protvarPositions", "protvar_query_positions"), ("protvarGenes", "protvar_parse_genes"),
                ("protvarResidue", "protvar_residue_accession"),
                ("stateUrl", "state_url_or_error")]
-MULTI_ARG = {"isLowConfidence", "paeBetween", "paeDomains", "paeDomainLegend", "rampRgb", "maveOffset", "dmsSummary", "provenanceHeader", "provenanceUsed", "amMatrixSha", "amOverlay", "amCell", "clinvarSummary", "clinvarDetailText", "protvarComplexes", "protvarResidue", "protvarPositions"}      # classifiers called with the input list spread as arguments
+MULTI_ARG = {"isLowConfidence", "paeBetween", "paeDomains", "paeDomainLegend", "rampRgb", "maveOffset", "dmsSummary", "dmsFacet", "provenanceHeader", "provenanceUsed", "amMatrixSha", "amOverlay", "amCell", "clinvarSummary", "clinvarDetailText", "protvarComplexes", "protvarResidue", "protvarPositions"}      # classifiers called with the input list spread as arguments
 # (key in ::ufv::gui::FACTOK, name in ufv_core.py)
 TOKEN_LISTS = [("af", "ANN_AF_TOKENS"), ("sub", "ANN_SUB_TOKENS"), ("cv", "ANN_CV_TOKENS")]
 

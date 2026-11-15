@@ -204,6 +204,23 @@ const live = url => {
     reply = () => ok({ not: 'an array' });
     assert.strictEqual((await Api.getProtvarInteractions('P04637', 175)).error, 'format');
 
+    // a PARTIAL listing (one position answered, a later one failed) is returned but never cached as the complete listing
+    Api.provenance.reset(); Api._protvarHooks.reset(); calls = [];
+    reply = url => (/\/interaction\/P04637\/300$/.test(url) ? (() => { throw new TypeError('offline'); })() : live(url));
+    const pv = [V(175, 'Pathogenic'), V(300, 'Pathogenic')];
+    const part = await Api.getProtvarComplexes('P04637', { variants: pv, sequenceLength: 393 });
+    assert.strictEqual(part.partial, true);
+    assert.strictEqual(part.complexes.length, rows.length, 'the rows that did arrive are listed');
+    clock += DP.PROTVAR_FAIL_TTL_MS + 1;
+    reply = live;
+    const nPart = calls.length;
+    const full = await Api.getProtvarComplexes('P04637', { variants: pv, sequenceLength: 393 });
+    assert.ok(!full.partial && !full.error);
+    assert.ok(calls.length > nPart, 'the partial answer was not cached: ProtVar was asked again');
+    const nFull = calls.length;
+    await Api.getProtvarComplexes('P04637', { variants: pv, sequenceLength: 393 });
+    assert.strictEqual(calls.length, nFull, 'the complete listing is cached');
+
     // the model: one request to the documented path (NOT the pdbModel field, which omits /prediction), chain check
     Api._protvarHooks.reset(); calls = [];
     reply = live;

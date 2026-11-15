@@ -2793,7 +2793,7 @@ input.ufv-lig-eye[type="checkbox"]:checked::after {
 .ufv-prov-panel {
     position: absolute;
     left: 10px;
-    bottom: 10px;
+    top: 10px;                  /* top-left: the colour legend (with the DMS licence line) sits at the bottom and must stay visible */
     z-index: 16;
     width: 380px;
     height: 260px;

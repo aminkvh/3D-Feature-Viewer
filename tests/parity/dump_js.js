@@ -34,6 +34,18 @@ const PD_FEATS = [{ position: 1, endPosition: 4, type: 'Domain', description: 'A
     { position: 20, endPosition: 30, type: 'Domain', description: 'Far (domain)' }, { position: 3, endPosition: 9, type: 'Region', description: 'Disordered' },
     { position: 5, endPosition: 5, type: 'Domain', description: 'Domain' }, { position: 9, endPosition: 12, type: 'Domain', description: 'Alpha (domain)' }];
 const RAMP_INPUTS = [0, 0.05, 0.25, 0.5, 0.731, 0.999, 1, 1.5, -0.2].map(t => [DP.PAE_RAMP, t]).concat([[['#000000', '#ffffff'], 0.5], [['#102030'], 0.7]]);
+// dms: facet: [text, [[pos, median]] | null (no layer), bands, pos, end] - parse + match (data.js parseDmsFacet / dmsFacetMatch)
+const DMSF_BY = [[10, -2.0], [11, -0.5], [12, 0.2], [13, 5.0]];
+const DMSF_LOW = { normal: [-0.3, null], abnormal: [null, -1.2] };        // abnormal below normal
+const DMSF_HIGH = { normal: [null, 1.0], abnormal: [2.0, null] };         // abnormal above normal
+const DMSF_NONE = { normal: null, abnormal: null };
+const DMS_FACET_INPUTS = [].concat(...['dms:abnormal', 'dms:normal', 'dms:intermediate', 'DMS:Abnormal', 'abnormal', 'dms:<0', 'dms:<=-0.5', 'dms:>0.2', 'dms:>=0.2', '>=-1', 'dms:foo', 'dms:', '<x']
+    .map(t => [[t, DMSF_BY, DMSF_LOW, 10, 13], [t, DMSF_BY, DMSF_HIGH, 12, 12], [t, DMSF_BY, DMSF_NONE, 11, 11], [t, null, DMSF_LOW, 10, 10], [t, DMSF_BY, DMSF_LOW, 20, 30], [t, DMSF_BY, DMSF_HIGH, 13, 13]]));
+const dmsFacetProbe = (t, by, bands, pos, end) => {
+    const f = DP.parseDmsFacet(t);
+    const agg = by ? { byPos: new Map(by.map(([p, m]) => [p, { median: m }])), bands } : null;
+    return [f ? (f.band ? ['band', f.band] : [f.op, f.n]) : null, DP.dmsFacetMatch(f, agg, pos, end)];
+};
 const AF_INPUTS = [null, 0, 5e-5, 1e-4, 5e-3, 0.01, 0.2];
 const CV_INPUTS = [['reviewed by expert panel'], ['practice guideline'], ['criteria provided, conflicting classifications'],
     ['criteria provided, conflicting interpretations'], ['criteria provided, single submitter'],
@@ -147,6 +159,7 @@ console.log(JSON.stringify({
         paeDomains: PAE_DOMAIN_INPUTS.map(x => [x, Array.from(DP.paeDomains(x[0], { cutoff: x[1] ?? undefined, minSize: x[2] ?? undefined }))]),
         paeDomainLegend: PD_LABELS.map(l => [[l, PD_FEATS], DP.paeDomainLegend(l, PD_FEATS)]),
         paeDomainColour: [1, 2, 12, 13, 25].map(x => [x, DP.paeDomainColour(x)]),
+        dmsFacet: DMS_FACET_INPUTS.map(x => [x, dmsFacetProbe(...x)]),
         amUnit: AM_UNIT_INPUTS.map(x => [x, DP.amUnit(x)]),
         amClass: AM_UNIT_INPUTS.map(x => [x, DP.amClass(x)]),
         amClassKey: AM_UNIT_INPUTS.map(x => [x, DP.amClassKey(x)]),
@@ -168,7 +181,7 @@ console.log(JSON.stringify({
         protvarResidue: PV_RES_INPUTS.map(x => [x, (r => (r ? [r.acc, r.pos] : null))(DP.protvarResidueAccession(...x))]),
         stateUrl: STATE_INPUTS.map(x => [x, stateUrl(x)]) },
     STATE_LAYERS: SH.LAYERS, STATE_SOURCES: SH.SOURCES, STATE_COLOURS: SH.COLOURS, STATE_MAX_PAYLOAD: SH.MAX_PAYLOAD,
-    STATE_NEARBY_RANGE: SH.NEARBY_RANGE, STATE_POCKETQ_RANGE: SH.POCKETQ_RANGE, ANN_AF_TOKENS: SH.AF_TOKENS, ANN_SUB_TOKENS: SH.SUB_TOKENS, ANN_CV_TOKENS: SH.CV_TOKENS,
+    STATE_NEARBY_RANGE: SH.NEARBY_RANGE, STATE_POCKETQ_RANGE: SH.POCKETQ_RANGE, ANN_AF_TOKENS: SH.AF_TOKENS, ANN_SUB_TOKENS: SH.SUB_TOKENS, ANN_CV_TOKENS: SH.CV_TOKENS, ANN_CONS_TOKENS: SH.CONS_TOKENS, ANN_SRC_TOKENS: SH.SRC_TOKENS, DMS_FACET_BANDS: DP.DMS_FACET_BANDS,
     PLDDT_FADE_DEFAULT: DP.PLDDT_FADE_DEFAULT, PAE_UNCERTAIN_DEFAULT: DP.PAE_UNCERTAIN_DEFAULT, PAE_RAMP: DP.PAE_RAMP, PAE_RAMP_MAX: DP.PAE_RAMP_MAX,
     PAE_DOMAIN_CUTOFF: DP.PAE_DOMAIN_CUTOFF, PAE_DOMAIN_MIN_SIZE: DP.PAE_DOMAIN_MIN_SIZE, PAE_DOMAIN_WINDOW_THRESHOLD: DP.PAE_DOMAIN_WINDOW_THRESHOLD,
     PAE_DOMAIN_WINDOW: DP.PAE_DOMAIN_WINDOW, PAE_DOMAIN_NOTE: DP.PAE_DOMAIN_NOTE, PAE_DOMAIN_PALETTE: DP.PAE_DOMAIN_PALETTE,

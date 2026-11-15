@@ -56,4 +56,35 @@ const rgb = (x, y) => Array.from(px.slice((y * 4 + x) * 4, (y * 4 + x) * 4 + 3))
 assert.deepStrictEqual(rgb(0, 0), [0, 0, 0]);
 assert.deepStrictEqual(rgb(3, 0), [128, 128, 128]);
 assert.deepStrictEqual(rgb(3, 3), [255, 0, 0]);
-console.log('pae.test.js OK');
+
+// a NETWORK failure while fetching the PAE is not cached (one hiccup must not disable PAE for the session); a definitive 404 is
+(async () => {
+    const good = [{ predicted_aligned_error: [[0, 4], [5, 0]], max_predicted_aligned_error: 31.75 }];
+    let calls = 0, reply, t = 1000;
+    global.fetch = async () => { calls++; return reply(); };
+    Api._paeHooks.now = () => t;
+    const ok = body => ({ ok: true, status: 200, json: async () => body });
+    reply = () => ({ ok: false, status: 503 });
+    assert.strictEqual(await Api.getPaeMatrix('P11111', 6), null);
+    assert.strictEqual(calls, 1, 'a server error stops at the first version (no fallback to older files)');
+    assert.strictEqual(Api.paeFailedRecently('P11111'), true);
+    assert.strictEqual(await Api.getPaeMatrix('P11111', 6), null);
+    assert.strictEqual(calls, 1, 'inside the 60 s window nothing is asked');
+    t += 61000;
+    reply = () => ok(good);
+    const m = await Api.getPaeMatrix('P11111', 6);
+    assert.deepStrictEqual([m.n, m.data[1], m.data[2]], [2, 4, 5], 'after the window the retry works and is not stuck on the old null');
+    assert.strictEqual(Api.paeFailedRecently('P11111'), false);
+    calls = 0;
+    assert.strictEqual(await Api.getPaeMatrix('P11111', 6), m);
+    assert.strictEqual(calls, 0, 'a success is cached');
+    // 404 on every version: definitive, cached as "no PAE file"
+    reply = () => ({ ok: false, status: 404 });
+    calls = 0;
+    assert.strictEqual(await Api.getPaeMatrix('P22222', 6), null);
+    assert.strictEqual(calls, 3, 'versions 6, 4 and 3 were tried');
+    assert.strictEqual(Api.paeFailedRecently('P22222'), false);
+    await Api.getPaeMatrix('P22222', 6);
+    assert.strictEqual(calls, 3, 'a definitive miss is cached');
+    console.log('pae.test.js OK');
+})().catch(e => { console.error(e); process.exit(1); });
