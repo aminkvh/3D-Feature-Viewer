@@ -22,6 +22,9 @@ const EXPECTED = '# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | AlphaFo
         '# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | MaveDB urn:mavedb:00000068-b-1 | retrieved 2026-01-02');
     assert.strictEqual(DP.provenanceHeader('P04637', [E('RCSB', null, '2026-05-05')]), '# 3D Feature Viewer 2.3.0 | P04637 | retrieved 2026-05-05');
     assert.strictEqual(DP.provenanceHeader('P04637', []), '# 3D Feature Viewer 2.3.0 | P04637');
+    // always exactly one line: CR/LF/tab in a network-supplied version collapse to one space (core: test_header_is_one_line)
+    assert.strictEqual(DP.provenanceHeader('P04637', [E('UniProt', '2026_04\r\nposition,x', '2026-01-01'), E('MaveDB', 'a\tb', '2026-01-01')]),
+        '# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 position,x | MaveDB a b | retrieved 2026-01-01');
 
     // `used`: only the sources whose data is in the export, whatever else was fetched
     assert.strictEqual(DP.provenanceHeader('P04637', HAND, ['UniProt', 'AlphaFold DB']), '# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | AlphaFold DB v6 | retrieved 2026-11-14');

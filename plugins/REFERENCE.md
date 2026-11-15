@@ -119,7 +119,7 @@ occupancy 0.5 s.
 
 ## CSV provenance line
 
-Exported CSVs start with one `# 3D Feature Viewer ...` provenance line (version, protein, data-source versions, retrieval date) before the column header. Read them with `pandas.read_csv(path, comment='#')` or R `read.csv(path, comment.char='#')`.
+Exported CSVs start with one `# 3D Feature Viewer ...` provenance line (version, protein, data-source versions, retrieval date) before the column header. The provenance line is always exactly one line, so skip it by count: `pandas.read_csv(path, skiprows=1)` or R `read.csv(path, skip=1)`. Avoid `comment='#'` / `comment.char='#'`: they also cut a row at any `#` inside a text cell.
 
 ## Cache
 

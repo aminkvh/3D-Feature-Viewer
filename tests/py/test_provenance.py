@@ -1,5 +1,7 @@
 """Data provenance, core side (mirror of tests/js/provenance.test.js): registry (one entry per source, latest retrieved),
 header line, fetch-site recording, header on the CSV writers. JS-vs-core header identity: tests/parity (provenanceHeader)."""
+import csv
+import io
 import json
 import os
 import unittest
@@ -214,6 +216,25 @@ class CsvHeader(unittest.TestCase):
         line1 = core._residue_csv_text(ann).splitlines()[0]
         core._PROVENANCE.clear()
         self.assertEqual(line1, "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | retrieved 2026-11-14")
+
+    def test_header_is_one_line(self):
+        # data.js does the same (tests/js/provenance.test.js): CR/LF/tab in a version string collapse to one space
+        e = [{"source": "UniProt", "version": "2026_04\r\nposition,x", "retrieved": "2026-01-01"},
+             {"source": "MaveDB", "version": "a\tb", "retrieved": "2026-01-01"}]
+        self.assertEqual(core.provenance_header_text("P04637", e),
+                         "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 position,x | MaveDB a b | retrieved 2026-01-01")
+
+    def test_skiprows_1_reads_the_table(self):
+        # the documented reader recipe: skip exactly one line, then the CSV parses as a normal table
+        core._PROVENANCE.clear()
+        core._PROV_HOOKS["today"] = lambda: "2026-11-14"
+        core.provenance_record("P04637", "UniProt", "2026_04", "u")
+        ann = {"uid": "P04637", "sequence": "MEEPQ", "ptms": [], "variants": [], "sites": [], "mutagenesis": [], "burden": set(),
+               "amMap": {}, "gene": "TP53"}
+        text = core._residue_csv_text(ann)
+        core._PROVENANCE.clear()
+        rows = list(csv.DictReader(io.StringIO(text.split("\n", 1)[1])))
+        self.assertEqual([r["position"] for r in rows], ["1", "2", "3", "4", "5"])
 
     def test_readers_skip_comment_line(self):
         text = "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | retrieved 2026-11-14\nposition,label\n3,Foo\n"

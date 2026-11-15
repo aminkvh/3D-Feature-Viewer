@@ -1331,7 +1331,9 @@ const DataProcessor = {
         for (const s of this.PROVENANCE_SOURCES) { const e = by.get(s); if (e && e.version != null && e.version !== '') parts.push(s + ' ' + e.version); }
         const dates = (entries || []).map(e => e.retrieved).filter(Boolean).sort();
         if (dates.length) parts.push('retrieved ' + dates[dates.length - 1]);
-        return parts.join(' | ');
+        // Exactly one line: control characters (a CR/LF in a network-supplied version string) become one space, so CSV readers can
+        // always skip the first line (pandas skiprows=1). Core provenance_header_text does the same.
+        return parts.join(' | ').replace(/[\x00-\x1f\x7f]+/g, ' ');
     },
     /** Sources whose data is present in a CSV export (argument of provenanceHeader): UniProt always; AlphaMissense with AM values;
      *  AlphaFold DB when the exported structure is an AlphaFold-based model; gnomAD with merged counts; MaveDB with a dms_ column. */

@@ -1108,7 +1108,9 @@ def provenance_header_text(uid, entries, used=None):
     dates = sorted(e["retrieved"] for e in (entries or []) if e.get("retrieved"))
     if dates:
         parts.append("retrieved " + dates[-1])
-    return " | ".join(parts)
+    # Exactly one line: control characters (a CR/LF in a network-supplied version string) become one space, so CSV readers can
+    # always skip the first line (pandas skiprows=1). data.js provenanceHeader does the same.
+    return re.sub(r"[\x00-\x1f\x7f]+", " ", " | ".join(parts))
 
 
 def provenance_header(uid, used=None):
