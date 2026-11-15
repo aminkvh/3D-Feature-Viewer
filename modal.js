@@ -595,6 +595,24 @@ const UFVModal = (() => {
         } catch (err) {
             if (!shown) showError(err.message || 'Unable to load structures.');
         }
+        loadProtvarComplexes(requestedId); // intentionally not awaited
+    }
+
+    // ProtVar predicted complexes join the structure list behind the other structures (the selected one stays selected).
+    let _protvarListedFor = null;
+    async function loadProtvarComplexes(requestedId) {
+        const s = UFVState.state;
+        let res;
+        try { res = await UFVApi.getProtvarComplexes(requestedId, { variants: s.variants, sequenceLength: s.sequence.length }); } catch (_) { res = null; }
+        if (UFVState.state.uniprotId !== requestedId) return;
+        _protvarListedFor = requestedId;
+        const cx = (res && res.complexes) || [];
+        if (!cx.length || !s.structures.length) return;
+        const cur = UFVState.selectedStructure();
+        s.structures = s.structures.filter(x => x.source !== 'ProtVar-complex').concat(cx);
+        const keep = s.structures.indexOf(cur);
+        s.selectedStructureIndex = keep >= 0 ? keep : 0;
+        renderStructureSelector();
     }
 
     /**
@@ -1046,7 +1064,11 @@ const UFVModal = (() => {
         return m.split(' ').map(w => w[0]?.toUpperCase() || '').join('') || 'Exp';
     }
 
+    // Models whose B-factor column is pLDDT: the confidence fade, the pLDDT colouring and facet apply (never experimental structures).
+    const isPlddtModel = (st) => !!st && (st.source === 'AlphaFold' || st.source === 'ProtVar-complex');
+
     function stLabel(st) {
+        if (st?.source === 'ProtVar-complex') return st.label;   // 'WDR5 (P61964) \u00b7 pDockQ 0.67 \u00b7 predicted'
         if (st?.source === 'AlphaFold' && st.isoform) return `AlphaFold ${st.isoform}`;
         if (!st || st.source === 'AlphaFold') return 'AlphaFold';
         if (st.source === 'Computed') {
@@ -1074,11 +1096,24 @@ const UFVModal = (() => {
         // Structures discovered in the background join the Overlay menu (only while none is overlaid,
         // so an active overlay's menu row and colour are never rebuilt under it).
         if (!_overlayOn.size && StructureViewer.currentStructure?.url === UFVState.selectedStructure()?.url) updateOverlayToggle();
+        let _pvGroup = null;   // ProtVar complexes come last: one group header, and a "low confidence" subgroup header (listed, not hidden)
         UFVState.state.structures.forEach((st, i) => {
+            if (st.source === 'ProtVar-complex') {
+                const g = st.lowConfidence ? 'low' : 'main';
+                if (_pvGroup !== g && (g === 'low' || _pvGroup === null)) {
+                    const hdr = document.createElement('div');
+                    hdr.className = 'ufv-cs-group' + (g === 'low' ? ' ufv-cs-subgroup' : '');
+                    hdr.textContent = g === 'low' ? DataProcessor.PROTVAR_LOW_GROUP : DataProcessor.PROTVAR_GROUP;
+                    hdr.title = g === 'low' ? `pDockQ < ${DataProcessor.PROTVAR_PDOCKQ_MIN}: low-confidence predicted complexes` : 'AlphaFold-Multimer complexes predicted by ProtVar; pDockQ estimates the interface quality';
+                    drop.appendChild(hdr);
+                }
+                _pvGroup = g;
+            }
             const opt = document.createElement('div');
             opt.className = 'ufv-cs-opt' + (i === idx ? ' selected' : '');
             opt.textContent = stLabel(st);
             if (st.chimeric) opt.title = chimericTip(st);
+            if (st.source === 'ProtVar-complex') opt.title = `${st.mappingStatus} Chain ${st.ourChain} = ${st.chains[st.ourChain]}, chain ${st.partnerChain} = ${st.chains[st.partnerChain]}.`;
             opt.addEventListener('click', async () => {
                 byId('ufv-cs').classList.remove('open');
                 UFVState.state.selectedStructureIndex = i;
@@ -1172,7 +1207,7 @@ const UFVModal = (() => {
         if (btn && st) btn.textContent = stLabel(st);
         document.querySelectorAll('#ufv-cs-drop .ufv-cs-opt').forEach((el, i) => el.classList.toggle('selected', i === idx));
         // Show only relevant color modes for the current structure type
-        const isAlphaFold = st?.source === 'AlphaFold';
+        const isAlphaFold = isPlddtModel(st);   // (pLDDT models: AlphaFold and ProtVar complexes)
         const cmDrop = byId('ufv-cm-drop');
         if (cmDrop) {
             cmDrop.querySelector('[data-value="bfactor"]').style.display = isAlphaFold ? 'none' : '';
@@ -5578,7 +5613,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
             sets[facet] = act && present.some(k => !act.has(k)) ? new Set([...act].filter(k => ax.cats[k])) : null;
         });
         sets.plddt = s.plddtFacet || null;
-        const isAF = !!st && st.source === 'AlphaFold';
+        const isAF = isPlddtModel(st);
         const layer = SHARE_LAYER_OF_MODE[s.currentMode];
         return { notes, state: {
             v: 1, acc: s.uniprotId, isoform, structure, color,
@@ -5651,9 +5686,10 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         if (!ready) { shareToast('The shared view could not be restored: the structure did not load.'); return; }
         // structure
         const want = st.structure, cur = UFVState.selectedStructure();
-        const isWanted = x => x.source === want.source && (want.source === 'PDB' ? String(x.pdbId).toUpperCase() === want.id : String(x.id) === want.id);
+        const isWanted = x => x.source === want.source && (want.source === 'PDB' ? String(x.pdbId).toUpperCase() === want.id : String(x.id).toUpperCase() === want.id.toUpperCase());
         if (!cur || !isWanted(cur)) {
-            await shareWaitFor(() => s.structures.some(isWanted), 60000);
+            // (the complexes are listed after the other structures: wait for that listing, not for a fixed time, when the state names one)
+            await shareWaitFor(() => s.structures.some(isWanted) || (want.source === 'ProtVar-complex' && _protvarListedFor === s.uniprotId), 60000);
             const i = s.structures.findIndex(isWanted);
             if (i >= 0) {
                 s.selectedStructureIndex = i;
@@ -5661,7 +5697,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
                 await loadSelectedStructure();
                 await shareWaitFor(idle, 60000);
             } else {
-                notes.push(want.source === 'ProtVar-complex' ? 'ProtVar complexes are not supported yet' : `structure ${want.id} is not available`);
+                notes.push(`structure ${want.id} is not available`);
             }
             if (_openSeq !== mySeq) return;
         }

@@ -1,0 +1,178 @@
+[
+ {
+  "a": "P04637",
+  "aresidues": [
+   119,
+   120,
+   121,
+   122,
+   134,
+   135
+  ],
+  "b": "P12273",
+  "bresidues": [
+   40,
+   41,
+   42,
+   43,
+   46,
+   47
+  ],
+  "pdockq": 0.486041,
+  "pdbModel": "/ProtVar/api/interaction/P04637/P12273/model"
+ },
+ {
+  "a": "P04637",
+  "aresidues": [
+   118,
+   119,
+   120,
+   121,
+   122,
+   123
+  ],
+  "b": "P13693",
+  "bresidues": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6
+  ],
+  "pdockq": 0.337279,
+  "pdbModel": "/ProtVar/api/interaction/P04637/P13693/model"
+ },
+ {
+  "a": "P01112",
+  "aresidues": [
+   3,
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "b": "P04637",
+  "bresidues": [
+   118,
+   119,
+   120,
+   121,
+   122,
+   132
+  ],
+  "pdockq": 0.464393,
+  "pdbModel": "/ProtVar/api/interaction/P01112/P04637/model"
+ },
+ {
+  "a": "P04637",
+  "aresidues": [
+   137,
+   175,
+   176,
+   177,
+   178,
+   179
+  ],
+  "b": "P18283",
+  "bresidues": [
+   38,
+   39,
+   66,
+   67,
+   68,
+   69
+  ],
+  "pdockq": 0.27139,
+  "pdbModel": "/ProtVar/api/interaction/P04637/P18283/model"
+ },
+ {
+  "a": "O75832",
+  "aresidues": [
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "b": "P04637",
+  "bresidues": [
+   93,
+   119,
+   120,
+   121,
+   163,
+   165
+  ],
+  "pdockq": 0.641777,
+  "pdbModel": "/ProtVar/api/interaction/O75832/P04637/model"
+ },
+ {
+  "a": "P04637",
+  "aresidues": [
+   92,
+   120,
+   121,
+   122,
+   123,
+   134
+  ],
+  "b": "P61964",
+  "bresidues": [
+   45,
+   46,
+   47,
+   48,
+   49,
+   64
+  ],
+  "pdockq": 0.673787,
+  "pdbModel": "/ProtVar/api/interaction/P04637/P61964/model"
+ },
+ {
+  "a": "P04637",
+  "aresidues": [
+   93,
+   135,
+   136,
+   137,
+   138,
+   163
+  ],
+  "b": "Q9UBE0",
+  "bresidues": [
+   13,
+   14,
+   15,
+   16,
+   17,
+   18
+  ],
+  "pdockq": 0.279676,
+  "pdbModel": "/ProtVar/api/interaction/P04637/Q9UBE0/model"
+ },
+ {
+  "a": "P04637",
+  "aresidues": [
+   120,
+   135,
+   136,
+   137,
+   138,
+   174
+  ],
+  "b": "Q92843",
+  "bresidues": [
+   89,
+   90,
+   91,
+   92,
+   93,
+   95
+  ],
+  "pdockq": 0.250354,
+  "pdbModel": "/ProtVar/api/interaction/P04637/Q92843/model"
+ }
+]

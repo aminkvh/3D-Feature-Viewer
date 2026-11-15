@@ -47,7 +47,7 @@ const GNOMAD_TEXT_INPUTS = [
     { ac: 0, an: 152000, af: 0, hom: 0, exomeAc: 0, genomeAc: 0 }, { ac: 18, an: 1613942, af: 18 / 1613942, hom: 1, exomeAc: 15, genomeAc: 3 },
     { ac: 500000, an: 1000000, af: 0.5, hom: 120000, exomeAc: 400000, genomeAc: 100000 }];
 const CONF_INPUTS = [];
-for (const plddt of [null, 54, 69.9, 70, 85]) for (const src of ['AlphaFold', 'alphafold', 'predicted', 'PDB', 'custom']) CONF_INPUTS.push([plddt, src]);
+for (const plddt of [null, 54, 69.9, 70, 85]) for (const src of ['AlphaFold', 'alphafold', 'predicted', 'ProtVar-complex', 'PDB', 'custom']) CONF_INPUTS.push([plddt, src]);
 // MaveDB: fixed inputs from the 200-row fixture slices (TP53 00000068-b-1 / BRCA1 exon 2 00000097-a-1)
 const fxRead = f => fs.readFileSync(path.join(__dirname, '..', 'fixtures', f), 'utf8');
 const maveRows = f => fxRead(f).split('\n').slice(1).filter(Boolean).map(l => l.split(',')).filter(c => c[3] !== 'NA')
@@ -114,6 +114,23 @@ const CV_TEXT_INPUTS = [[DP.clinvarSummary(CV_SUM, 'RCV000013173'), 3], [DP.clin
     [DP.clinvarSummary(CV_SUM, 'RCV000013173'), 0], [DP.clinvarSummary(CV_OLD, 'RCV000000007'), 1], [DP.clinvarSummary(CV_OLD, 'RCV000000007'), 4], [DP.clinvarSummary(CV_NONE, 'RCV000000009'), 1],
     [DP.clinvarSummary(CV_NONE, 'RCV000000009'), null]];
 const USED_INPUTS = [0, 1].flatMap(a => [0, 1].flatMap(g => [0, 1].flatMap(d => [0, 1].map(f => [!!a, !!g, !!d, !!f]))));
+// ProtVar predicted complexes: the recorded live rows (trimmed), a synthetic set (low-confidence subgroup, duplicates, junk), empty / bad input
+const PV_ROWS = JSON.parse(fxRead('protvar_interaction_P04637_175_trim.json'));
+const PV_GENES = DP.protvarParseGenes(fxRead('protvar_genes_P04637_partners.tsv'));
+const PV_SYNTH = PV_ROWS.concat([{ a: 'P04637', b: 'Q00001', pdockq: 0.2299 }, { a: 'Q00002', b: 'P04637', pdockq: 0.23 }, { a: 'P04637', b: 'Q00003', pdockq: 0.1 },
+    { a: 'P04637', b: 'P61964', pdockq: 0.9 }, { a: 'P61964', b: 'P04637', pdockq: 0.2 }, { a: 'P04637', b: 'Q00004', pdockq: 'x' }, { a: 'P04637', b: 'bad acc', pdockq: 0.5 },
+    { a: 'Q1', b: 'Q2', pdockq: 0.5 }, null, {}, { a: 'P04637', b: 'P04637', pdockq: 0.125 }, { a: 'p04637', b: 'q00005', pdockq: 0.675 }]);
+const PV_COMPLEX_INPUTS = [['P04637', PV_ROWS, PV_GENES], ['P04637', PV_SYNTH, PV_GENES], ['P04637', PV_SYNTH, {}], ['P04637', [], PV_GENES], ['P04637', null, PV_GENES], ['P04637', PV_ROWS, null], ['Q92843', PV_ROWS, PV_GENES]];
+const pvRows = (uid, rows, genes) => DP.protvarComplexes(uid, rows, genes).map(c => [c.key, c.label, c.pdockq, c.lowConfidence, c.partner.acc, c.partner.gene, c.chains.A, c.chains.B, c.ourChain, c.partnerChain, c.url]);
+const PV_VARS = n => Array.from({ length: n }, (_, i) => ({ position: i + 1, consequence: 'Pathogenic' }));
+const PV_POS_INPUTS = [[], [{ position: 30, consequence: 'Pathogenic' }, { position: 6, consequence: 'Likely pathogenic' }, { position: 6, consequence: 'Pathogenic' }, { position: 9, consequence: 'Benign' }],
+    PV_VARS(100), PV_VARS(5), PV_VARS(6), PV_VARS(7), PV_VARS(37), [{ position: 5, consequence: 'Benign' }, { position: 2, consequence: 'Uncertain significance' }, { position: 0, consequence: 'Pathogenic' }],
+    [{ position: 1, consequence: 'Predicted deleterious' }, { position: 1.5, consequence: 'Pathogenic' }, null], null];
+const PV_POS_MAX = [[[{ position: 6, consequence: 'Pathogenic' }, { position: 1022, consequence: 'Pathogenic' }, { position: 393, consequence: 'Pathogenic' }], null, 393],
+    [[{ position: 6, consequence: 'Pathogenic' }, { position: 1022, consequence: 'Pathogenic' }], null, 0], [[{ position: 500, consequence: 'Pathogenic' }], null, 393], [PV_VARS(100), 3, 50]];
+const PV_RES_ENTRY = DP.protvarComplexes('P04637', PV_ROWS, PV_GENES)[0];
+const PV_RES_INPUTS = [[PV_RES_ENTRY, 'B', 10], [PV_RES_ENTRY, 'A', 175], [PV_RES_ENTRY, 'C', 10], [PV_RES_ENTRY, 'B', 0], [PV_RES_ENTRY, 'B', 1.5], [PV_RES_ENTRY, 'B', null], [null, 'A', 1]];
+const PV_GENE_INPUTS = [fxRead('protvar_genes_P04637_partners.tsv'), '', null, 'Entry\tGene Names (primary)\nQ1\tA B\nQ2\t\nQ3\nq4\tGENE4;GENE5\r\n'];
 const colors = cats => Object.fromEntries(Object.entries(cats).map(([k, v]) => [k, v.color]));
 
 console.log(JSON.stringify({
@@ -145,6 +162,10 @@ console.log(JSON.stringify({
         clinvarIds: CV_IDS_INPUTS.map(x => [x, DP.clinvarIds(x)]),
         clinvarSummary: CV_SUMMARY_INPUTS.map(x => [x, DP.clinvarSummary(...x)]),
         clinvarDetailText: CV_TEXT_INPUTS.map(x => [x, DP.clinvarDetailText(...x)]),
+        protvarComplexes: PV_COMPLEX_INPUTS.map(x => [x, pvRows(...x)]),
+        protvarPositions: PV_POS_INPUTS.map(x => [[x, null, null], DP.protvarQueryPositions(x)]).concat(PV_POS_MAX.map(x => [x, DP.protvarQueryPositions(...x)])),
+        protvarGenes: PV_GENE_INPUTS.map(x => [x, DP.protvarParseGenes(x)]),
+        protvarResidue: PV_RES_INPUTS.map(x => [x, (r => (r ? [r.acc, r.pos] : null))(DP.protvarResidueAccession(...x))]),
         stateUrl: STATE_INPUTS.map(x => [x, stateUrl(x)]) },
     STATE_LAYERS: SH.LAYERS, STATE_SOURCES: SH.SOURCES, STATE_COLOURS: SH.COLOURS, STATE_MAX_PAYLOAD: SH.MAX_PAYLOAD,
     STATE_NEARBY_RANGE: SH.NEARBY_RANGE, STATE_POCKETQ_RANGE: SH.POCKETQ_RANGE, ANN_AF_TOKENS: SH.AF_TOKENS, ANN_SUB_TOKENS: SH.SUB_TOKENS, ANN_CV_TOKENS: SH.CV_TOKENS,
@@ -155,5 +176,7 @@ console.log(JSON.stringify({
     AM_BENIGN_MAX: DP.AM_BENIGN_MAX, AM_PATH_MIN: DP.AM_PATH_MIN, AM_HIGH_MIN: DP.AM_HIGH_MIN, AM_BAND_COLORS: DP.AM_BAND_COLORS, AM_ROWS: DP.AM_ROWS, AM_RAMP: DP.AM_RAMP, AM_NAN_COLOR: DP.AM_NAN_COLOR,
     AM_CELL_W: DP.AM_CELL_W, AM_CELL_H: DP.AM_CELL_H, AM_MAX_COLS: DP.AM_MAX_COLS, GNOMAD_MIN_AGREEMENT: DP.GNOMAD_MIN_AGREEMENT, GNOMAD_STATUS_TEXT: DP.GNOMAD_STATUS_TEXT,
     DMS_RAMP: DP.DMS_RAMP, DMS_MIN_AGREEMENT: DP.DMS_MIN_AGREEMENT, DMS_UNCALIBRATED_LABEL: DP.DMS_UNCALIBRATED_LABEL, DMS_CALIBRATED_LABEL: DP.DMS_CALIBRATED_LABEL,
+    PROTVAR_PDOCKQ_MIN: DP.PROTVAR_PDOCKQ_MIN, PROTVAR_QUERY_POSITIONS: DP.PROTVAR_QUERY_POSITIONS, PROTVAR_MIN_GAP_MS: DP.PROTVAR_MIN_GAP_MS, PROTVAR_FAIL_TTL_MS: DP.PROTVAR_FAIL_TTL_MS,
+    PROTVAR_TIMEOUT_MS: DP.PROTVAR_TIMEOUT_MS, PROTVAR_GROUP: DP.PROTVAR_GROUP, PROTVAR_LOW_GROUP: DP.PROTVAR_LOW_GROUP, PROTVAR_BADGE: DP.PROTVAR_BADGE, PROTVAR_PARTNER_END: DP.PROTVAR_PARTNER_END,
     CLINVAR_MIN_GAP_MS: DP.CLINVAR_MIN_GAP_MS, CLINVAR_RETRY_MS: DP.CLINVAR_RETRY_MS, CLINVAR_FAIL_TTL_MS: DP.CLINVAR_FAIL_TTL_MS, CLINVAR_TIMEOUT_MS: DP.CLINVAR_TIMEOUT_MS, CLINVAR_URL: DP.CLINVAR_URL, TOOL_VERSION: DP.TOOL_VERSION, PROVENANCE_SOURCES: DP.PROVENANCE_SOURCES,
 }));

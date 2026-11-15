@@ -150,7 +150,7 @@ proc ufv_confidence {{mode ""} {thr ""} {molid ""}} {
     set n [dict size [dict get $s faded]]
     if {$m eq "on" && ![dict get $s enabled]} {
         ::ufv::status "mol $mol: experimental PDB structure (fetched): confidence fade refused - experimental structures are never faded."
-    } elseif {$m eq "on" && [string tolower [::ufv::conf::source $mol]] ni {alphafold predicted}} {
+    } elseif {$m eq "on" && [string tolower [::ufv::conf::source $mol]] ni {alphafold predicted protvar-complex}} {
         ::ufv::status "mol $mol: user structure - B-factors are read as pLDDT."
     }
     if {![dict get $s enabled]} {
@@ -557,6 +557,12 @@ proc ::ufv::_prepared2 {uid key name cb res aok auth} {
             foreach ch [::ufv::feat::our_chains $m] { dict set segs $ch [dict get $st ranges] }
             ::ufv::map::install $m [dict create mode ranges segments $segs status "isoform ranges"]
         }
+        protvar {
+            # ProtVar predicted complex: identity numbering on the chain of this protein; the other chain is its partner (the backend
+            # describes it from the struct: partner variants, PTMs and contacts work as for a PDB entry's other proteins)
+            ::ufv::map::install $m [dict create mode identity chains [list [dict get $st ourChain]]]
+            ::ufv::status "mol $m: predicted complex of $uid (chain [dict get $st ourChain]) with [dict get $st partnerAcc] (chain [dict get $st partnerChain]), pDockQ [format %.2f [dict get $st pdockq]]."
+        }
         default { ::ufv::map::install $m [::ufv::feat::identity_map $m] }
     }
     ::ufv::_struct_mapped $m $key $cb 1 ""
@@ -761,7 +767,7 @@ proc ::ufv::feat::jstrobj {d} {
 proc ::ufv::feat::struct {mol} {
     set st [::ufv::st::get $mol struct]
     set out [dict create]
-    foreach k {key label source url fmt numbering pdbId isoform provider} {
+    foreach k {key label source url fmt numbering pdbId isoform provider ourChain partnerChain partnerAcc partnerGene} {
         if {[dict exists $st $k]} { dict set out $k [dict get $st $k] }
     }
     return $out
@@ -2165,7 +2171,7 @@ proc ::ufv::feat::nearby_query {mol pos {d ""}} {
     if {$s eq ""} { return "" }
     set keys {}; set near {}; set partners {}
     set mode [::ufv::map::mode $mol]
-    set ours [expr {$mode in {sifts custom manual} ? [::ufv::map::chains $mol] : ""}]
+    set ours [expr {$mode in {sifts custom manual} || ($mode eq "identity" && [llength [::ufv::map::chains $mol]] < [llength [::ufv::map::protein_chains $mol]] && [string tolower [::ufv::conf::source $mol]] eq "protvar-complex") ? [::ufv::map::chains $mol] : ""}]
     ::ufv::with_sel n $mol "same residue as ($::ufv::poly_base[notx $mol] and within $d of ($s))" {
         set seen [dict create]
         foreach {ch ri nm} [join [$n get {chain resid name}]] {
@@ -2745,7 +2751,7 @@ proc ::ufv::share::apply {view} {
         if {[dict get $s source] eq [dict get $want source] && [string equal -nocase [dict get $s key] [dict get $want id]]} { set match $s; break }
     }
     if {$match eq ""} {
-        lappend notes [expr {[dict get $want source] eq "ProtVar-complex" ? "ProtVar complexes are not supported yet" : "structure [dict get $want id] is not available for $acc"}]
+        lappend notes "structure [dict get $want id] is not available for $acc"
         foreach s $::ufv::structs($acc) { if {[dict get $s source] eq "AlphaFold" && [dict get $s isoform] eq ""} { set match $s; break } }
         if {$match eq ""} { error "no AlphaFold model for $acc" }
     }
@@ -2763,7 +2769,7 @@ proc ::ufv::share::apply {view} {
     # pLDDT fade, Nearby, pocket q
     if {![dict get $view fadeOn]} {
         ufv_confidence off "" $mol
-    } elseif {[string tolower [::ufv::conf::source $mol]] in {alphafold predicted}} {
+    } elseif {[string tolower [::ufv::conf::source $mol]] in {alphafold predicted protvar-complex}} {
         ufv_confidence on [dict get $view fadeThr] $mol
     }
     ufv_nearby [dict get $st nearby] $mol

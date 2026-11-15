@@ -2189,7 +2189,7 @@ def ufv_confidence(mode=None, thr=None, obj=None):
     if on and src is None:
         print("[UFV] %s is an experimental PDB structure (fetched): confidence fade refused - experimental structures "
               "are never faded." % obj)
-    elif on and str(_obj_source(obj)).lower() not in ("alphafold", "predicted"):
+    elif on and str(_obj_source(obj)).lower() not in _PREDICTED_SOURCES:
         print("[UFV] %s: user structure - B-factors are read as pLDDT." % obj)
     if src is None:
         print("[UFV] %s: confidence fade off (source %s%s)." % (
@@ -2688,8 +2688,7 @@ def _state_object(st, notes):
     _STATE["structures"], _STATE["structures_uid"] = structs, acc
     match = next((s for s in structs if s["source"] == want["source"] and s["key"].upper() == want["id"].upper()), None)
     if match is None:
-        notes.append("ProtVar complexes are not supported yet" if want["source"] == "ProtVar-complex"
-                     else "structure %s is not available for %s" % (want["id"], acc))
+        notes.append("structure %s is not available for %s" % (want["id"], acc))
         match = next((s for s in structs if s["source"] == "AlphaFold" and not s.get("isoform")), None)
         if match is None:
             raise ValueError("no AlphaFold model for %s" % acc)
@@ -2714,7 +2713,7 @@ def state_apply(st, obj=None):
     fade = st["confidenceFade"]
     if fade is False:
         ufv_confidence("off", None, obj)
-    elif str(_obj_source(obj)).lower() in ("alphafold", "predicted"):
+    elif str(_obj_source(obj)).lower() in _PREDICTED_SOURCES:
         ufv_confidence("on", fade, obj)
     ufv_nearby(st["nearby"], obj)
     _set_pocket_q(st["pocketQ"])
@@ -2948,7 +2947,8 @@ def _near_from_selection(obj, nb_sel):
     except Exception:
         return [], []
     mp = UFV_MAPS.get(obj) or {}
-    ours = set(_mapped_chains(obj)) if mp.get("mode") in ("sifts", "custom", "manual") else None
+    ours = set(_mapped_chains(obj)) if (mp.get("mode") in ("sifts", "custom", "manual")
+                                        or (mp.get("mode") == "identity" and mp.get("partners"))) else None
     near, partner = set(), []
     seen = set()
     for ch, resi in rows:
@@ -7771,6 +7771,12 @@ def _load_from_path(struct, path, uid, segments=None, hints=None, name=None, ori
                           "isoform": struct.get("isoform"), "status": struct.get("mappingStatus")}
         print("[UFV] %s: isoform %s — canonical annotations mapped across %d segment(s)."
               % (name, struct.get("isoform"), len(struct["ranges"])))
+    elif struct.get("numbering") == "protvar":
+        # ProtVar predicted complex: chain of `uid` = identity numbering; the other chain is the partner protein (identity numbering of
+        # ITS accession) - partner variants, PTMs and contacts use the same partner-chain machinery as a PDB entry's other proteins
+        UFV_MAPS[name] = protvar_map(struct, uid)
+        print("[UFV] %s: predicted complex of %s (chain %s) with %s (chain %s), pDockQ %.2f." % (
+            name, uid, struct.get("ourChain"), struct["partner"]["acc"], struct.get("partnerChain"), struct["pdockq"]))
     else:
         _set_identity_map(name)
     _invalidate_obj(name)

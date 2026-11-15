@@ -651,6 +651,102 @@ const DataProcessor = {
         return t;
     },
 
+    // ---- ProtVar predicted complexes (api.js getProtvarComplexes; one entry per partner, loadable as a structure) ---------------
+    // GET /ProtVar/api/prediction/interaction/<acc>/<position> lists the predicted complexes whose interface contains that position
+    // ({a, aresidues, b, bresidues, pdockq, pdbModel}: no gene, no position-free form); the model is
+    // /ProtVar/api/prediction/interaction/<a>/<b>/model (the `pdbModel` field omits /prediction and 404s). Chain A is accession `a`, chain B
+    // accession `b`, residues carry UniProt numbering and B-factors are pLDDT (verified against UniProt sequences and AlphaFold DB).
+    PROTVAR_PDOCKQ_MIN: 0.23,           // pDockQ below this is a low-confidence model (the published acceptable-model threshold)
+    PROTVAR_QUERY_POSITIONS: 5,         // positions asked per protein: evenly spaced over its pathogenic-variant positions (first and last included)
+    PROTVAR_MIN_GAP_MS: 300,            // ProtVar is asked at most one request per this long per client
+    PROTVAR_FAIL_TTL_MS: 60000,         // after a network failure ProtVar is not asked again for this long
+    PROTVAR_TIMEOUT_MS: 20000,
+    PROTVAR_GROUP: 'Predicted complexes (ProtVar)',
+    PROTVAR_LOW_GROUP: 'low confidence',
+    PROTVAR_BADGE: 'predicted',
+    PROTVAR_PARTNER_END: 100000,        // partner chains are numbered by UniProt position: no length is known without fetching the partner
+
+    /** Positions to ask ProtVar about: the distinct pathogenic-variant positions (any variant when none is pathogenic), ascending,
+     *  sampled evenly down to `k` (the first and the last are kept). Positions beyond `maxPos` (the sequence length, when given) are ignored
+     *  (the variation feed also lists variants of other isoforms). [] when there are no variants. */
+    protvarQueryPositions(variants, k, maxPos) {
+        k = k === undefined || k === null ? this.PROTVAR_QUERY_POSITIONS : k;
+        const list = Array.isArray(variants) ? variants.filter(v => v && Number.isInteger(v.position) && v.position > 0 && !(maxPos > 0 && v.position > maxPos)) : [];
+        const uniq = vs => [...new Set(vs.map(v => v.position))].sort((a, b) => a - b);
+        let p = uniq(list.filter(v => /pathogenic|deleterious/i.test(v.consequence || '')));
+        if (!p.length) p = uniq(list);
+        if (p.length <= k) return p;
+        if (k <= 1) return [p[0]];
+        const out = [];
+        for (let i = 0; i < k; i++) out.push(p[Math.floor(i * (p.length - 1) / (k - 1) + 0.5)]);
+        return [...new Set(out)];
+    },
+
+    /** UniProt "accessions" TSV (Entry <tab> Gene Names (primary)) -> { accession: gene }. */
+    protvarParseGenes(tsv) {
+        const out = {};
+        String(tsv || '').split(/\r?\n/).slice(1).forEach(line => {
+            const c = line.split('\t');
+            if (c[0] && c[1] && c[1].trim()) out[c[0].trim().toUpperCase()] = c[1].trim().split(/[\s;]/)[0];
+        });
+        return out;
+    },
+
+    /** 'WDR5 (P61964) \u00b7 pDockQ 0.67 \u00b7 predicted' (+ ' \u00b7 low confidence'). pDockQ is rounded half up to 2 decimals. */
+    protvarLabel(acc, gene, pdockq, low) {
+        return `${gene ? `${gene} (${acc})` : acc} \u00b7 pDockQ ${(Math.floor(pdockq * 100 + 0.5) / 100).toFixed(2)} \u00b7 ${this.PROTVAR_BADGE}${low ? ` \u00b7 ${this.PROTVAR_LOW_GROUP}` : ''}`;
+    },
+
+    /** The ProtVar interaction rows of protein `uid` -> structure entries, sorted: confident models first, the low-confidence subgroup
+     *  (pDockQ < PROTVAR_PDOCKQ_MIN) after them (listed, not hidden), pDockQ descending within each group. Rows of other proteins,
+     *  non-numeric pDockQ and malformed accessions are dropped; a pair listed twice keeps its better model.
+     *  Entry: {key:'protvar:<A>-<B>', source:'ProtVar-complex', partner:{acc, gene}, pdockq, chains:{A:<acc A>, B:<acc B>}, ourChain,
+     *  partnerChain, ...} + the fields the viewer's structure machinery reads (identity numbering on both chains: the partner chain is
+     *  described by `partners` exactly like a PDB partner). `genes`: { accession: gene }. */
+    protvarComplexes(uid, rows, genes, seqLen) {
+        const acc = String(uid || '').toUpperCase().split('-')[0];
+        const RE = /^[A-Z][A-Z0-9]{5,9}$/;
+        const best = new Map();
+        for (const r of (Array.isArray(rows) ? rows : [])) {
+            if (!r || typeof r.a !== 'string' || typeof r.b !== 'string' || typeof r.pdockq !== 'number' || !Number.isFinite(r.pdockq)) continue;
+            const a = r.a.toUpperCase(), b = r.b.toUpperCase();
+            if (!RE.test(a) || !RE.test(b) || (a !== acc && b !== acc)) continue;
+            const pair = [a, b].sort().join('|');
+            const prev = best.get(pair);
+            if (!prev || r.pdockq > prev.pdockq) best.set(pair, { a, b, pdockq: r.pdockq });
+        }
+        const g = genes || {};
+        const out = [...best.values()].map(({ a, b, pdockq }) => {
+            const key = `protvar:${a}-${b}`;
+            const ourChain = a === acc ? 'A' : 'B', partnerChain = ourChain === 'A' ? 'B' : 'A';
+            const partnerAcc = ourChain === 'A' ? b : a;
+            const gene = g[partnerAcc] || null;
+            const lowConfidence = pdockq < this.PROTVAR_PDOCKQ_MIN;
+            const n = seqLen > 0 ? seqLen : 0;
+            return {
+                key, id: key, source: 'ProtVar-complex', label: this.protvarLabel(partnerAcc, gene, pdockq, lowConfidence),
+                partner: { acc: partnerAcc, gene }, pdockq, lowConfidence, chains: { A: a, B: b }, ourChain, partnerChain,
+                pdbId: null, chainId: ourChain, chainIds: [ourChain],
+                url: `https://www.ebi.ac.uk/ProtVar/api/prediction/interaction/${a}/${b}/model`, format: 'pdb',
+                method: 'Predicted complex (ProtVar)', resolution: null, coverage: null,
+                rangeText: n ? `1-${n}` : 'full sequence',
+                mappedRanges: n ? [{ uniprotStart: 1, uniprotEnd: n, pdbStart: 1, pdbEnd: n, chainId: ourChain }] : [],
+                otherChains: true,
+                mappingStatus: 'ProtVar predicted complex (AlphaFold-Multimer): both chains are numbered by UniProt position; B-factors are pLDDT.',
+                version: '',
+                partners: [{ accession: partnerAcc, chainId: partnerChain, uniprotStart: 1, uniprotEnd: this.PROTVAR_PARTNER_END, startAuthor: 1, startSeqres: 1, name: gene || '' }],
+            };
+        });
+        out.sort((x, y) => (x.lowConfidence - y.lowConfidence) || (y.pdockq - x.pdockq) || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
+        return out;
+    },
+
+    /** {acc, pos} the residue `resi` of `chain` stands for in a ProtVar complex (identity numbering on both chains), else null. */
+    protvarResidueAccession(entry, chain, resi) {
+        const acc = entry && entry.chains ? entry.chains[chain] : null;
+        return acc && Number.isInteger(resi) && resi > 0 ? { acc, pos: resi } : null;
+    },
+
     // ---- gnomAD v4 allele counts (merged on demand; see api.js getGnomadCounts) ---------------
     GNOMAD_MIN_AGREEMENT: 0.98,
     _AA3: { Ala: 'A', Arg: 'R', Asn: 'N', Asp: 'D', Cys: 'C', Gln: 'Q', Glu: 'E', Gly: 'G', His: 'H', Ile: 'I',
@@ -1014,10 +1110,10 @@ const DataProcessor = {
     PLDDT_FADE_DEFAULT: 70,
     FADE_BLEND: 0.6, FADE_TARGET: '#d0d0d0', FADE_RADIUS_SCALE: 0.7,
 
-    /** True when a residue of a predicted model has pLDDT < thr. Experimental sources and unknown pLDDT never fade. */
+    /** True when a residue of a predicted model (AlphaFold; ProtVar complex: its B-factors are pLDDT) has pLDDT < thr. Experimental sources and unknown pLDDT never fade. */
     isLowConfidence(plddt, source, thr = 70) {
         const src = String(source || '').toLowerCase();
-        if (src !== 'alphafold' && src !== 'predicted') return false;
+        if (src !== 'alphafold' && src !== 'predicted' && src !== 'protvar-complex') return false;
         return typeof plddt === 'number' && Number.isFinite(plddt) && plddt < thr;
     },
 

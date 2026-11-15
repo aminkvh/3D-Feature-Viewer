@@ -40,5 +40,5 @@ A link or file may come from anyone. The decoder:
 
 - Browser: only on a UniProtKB entry page. A link made for another accession is refused with "this link is for `<acc>`". Applying does not move the camera, except that `focus` focuses the residue (a view action).
 - PyMOL / VMD: `ufv_state load <file | link>` fetches the accession and the structure, then applies fade, Nearby, pocket q, the MaveDB layer, the colouring, the layers with the query, and finally the focus. `ufv_state url` prints the link.
-- `structure.source = ProtVar-complex` is accepted; opening one says "ProtVar complexes are not supported yet" until the complex structures are available.
+- `structure.source = ProtVar-complex` is accepted; its `id` is the complex key `protvar:<accA>-<accB>`. Opening one downloads the predicted complex from ProtVar (identity numbering on both chains). A complex that is no longer listed gives the note "structure <id> is not available".
 - Layers the browser cannot show together (it has one layer window at a time) are noted, and the first by priority `var`, `ptm`, `site`, `dom` is opened.

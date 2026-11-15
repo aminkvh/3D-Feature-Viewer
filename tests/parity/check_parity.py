@@ -49,6 +49,15 @@ PARITY = [
     ("CLINVAR_RETRY_MS", "CLINVAR_RETRY_MS"),
     ("CLINVAR_FAIL_TTL_MS", "CLINVAR_FAIL_TTL_MS"),
     ("CLINVAR_TIMEOUT_MS", "CLINVAR_TIMEOUT_MS"),
+    ("PROTVAR_PDOCKQ_MIN", "PROTVAR_PDOCKQ_MIN"),           # ProtVar predicted complexes: the published pDockQ threshold, request spacing, labels
+    ("PROTVAR_QUERY_POSITIONS", "PROTVAR_QUERY_POSITIONS"),
+    ("PROTVAR_MIN_GAP_MS", "PROTVAR_MIN_GAP_MS"),
+    ("PROTVAR_FAIL_TTL_MS", "PROTVAR_FAIL_TTL_MS"),
+    ("PROTVAR_TIMEOUT_MS", "PROTVAR_TIMEOUT_MS"),
+    ("PROTVAR_GROUP", "PROTVAR_GROUP"),
+    ("PROTVAR_LOW_GROUP", "PROTVAR_LOW_GROUP"),
+    ("PROTVAR_BADGE", "PROTVAR_BADGE"),
+    ("PROTVAR_PARTNER_END", "PROTVAR_PARTNER_END"),
     ("TOOL_VERSION", "TOOL_VERSION"),
     ("PROVENANCE_SOURCES", "PROVENANCE_SOURCES"),
     ("STATE_LAYERS", "STATE_LAYERS"),
@@ -70,8 +79,10 @@ CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"
                ("rampRgb", "ramp_rgb"), ("maveOffset", "mave_offset"), ("dmsSummary", "dms_summary"),
                ("provenanceHeader", "provenance_header_text"), ("provenanceUsed", "provenance_used"),
                ("clinvarIds", "clinvar_ids"), ("clinvarSummary", "clinvar_parse_summary"), ("clinvarDetailText", "clinvar_detail_text"),
+               ("protvarComplexes", "protvar_complex_rows"), ("protvarPositions", "protvar_query_positions"), ("protvarGenes", "protvar_parse_genes"),
+               ("protvarResidue", "protvar_residue_accession"),
                ("stateUrl", "state_url_or_error")]
-MULTI_ARG = {"isLowConfidence", "paeBetween", "paeDomains", "paeDomainLegend", "rampRgb", "maveOffset", "dmsSummary", "provenanceHeader", "provenanceUsed", "amMatrixSha", "amOverlay", "amCell", "clinvarSummary", "clinvarDetailText"}      # classifiers called with the input list spread as arguments
+MULTI_ARG = {"isLowConfidence", "paeBetween", "paeDomains", "paeDomainLegend", "rampRgb", "maveOffset", "dmsSummary", "provenanceHeader", "provenanceUsed", "amMatrixSha", "amOverlay", "amCell", "clinvarSummary", "clinvarDetailText", "protvarComplexes", "protvarResidue", "protvarPositions"}      # classifiers called with the input list spread as arguments
 # (key in ::ufv::gui::FACTOK, name in ufv_core.py)
 TOKEN_LISTS = [("af", "ANN_AF_TOKENS"), ("sub", "ANN_SUB_TOKENS"), ("cv", "ANN_CV_TOKENS")]
 

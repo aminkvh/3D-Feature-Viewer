@@ -1479,6 +1479,328 @@ def clinvar_report(uid, pos):
             "lines": ["ClinVar details, %s position %d:" % (ann.get("uid") or uid, int(pos))] + clinvar_lines(rows, int(pos), stop)}
 
 
+# ---- ProtVar predicted complexes (data.js protvarComplexes; api.js getProtvarComplexes) ---------------------------------------------
+# GET /ProtVar/api/prediction/interaction/<acc>/<position> lists the predicted complexes whose interface contains that position
+# ({a, aresidues, b, bresidues, pdockq, pdbModel}: no gene, and a position is required: 404 without one or outside every interface). A
+# protein is therefore asked at up to PROTVAR_QUERY_POSITIONS of its pathogenic-variant positions (the first one included), one request
+# at a time, >= PROTVAR_MIN_GAP_MS apart; partners are de-duplicated. The model is .../<a>/<b>/model (the `pdbModel` field omits
+# /prediction and 404s): chain A = accession a, chain B = accession b, residues carry UniProt numbering, B-factors are pLDDT.
+# Only the accession and a position are sent. Results are {"error"} dicts, never raised; answers are cached for the session and a
+# network failure is not asked again for PROTVAR_FAIL_TTL_MS.
+PROTVAR_PDOCKQ_MIN = 0.23       # pDockQ below this is a low-confidence model (the published acceptable-model threshold)
+PROTVAR_QUERY_POSITIONS = 5
+PROTVAR_MIN_GAP_MS = 300
+PROTVAR_FAIL_TTL_MS = 60000
+PROTVAR_TIMEOUT_MS = 20000
+PROTVAR_GROUP = "Predicted complexes (ProtVar)"
+PROTVAR_LOW_GROUP = "low confidence"
+PROTVAR_BADGE = "predicted"
+PROTVAR_PARTNER_END = 100000    # partner chains are numbered by UniProt position; the partner's length is not known without fetching it
+PROTVAR_INTERACTION = "https://www.ebi.ac.uk/ProtVar/api/prediction/interaction/{}/{}"
+PROTVAR_COMPLEX_MODEL = "https://www.ebi.ac.uk/ProtVar/api/prediction/interaction/{}/{}/model"
+UNIPROT_GENES = "https://rest.uniprot.org/uniprotkb/accessions?accessions={}&fields=accession,gene_primary&format=tsv"
+_RE_PV_ACC = re.compile(r"^[A-Z][A-Z0-9]{5,9}$")
+
+
+def protvar_query_positions(variants, k=None, max_pos=None):
+    """data.js protvarQueryPositions: the distinct pathogenic-variant positions (any variant when none is pathogenic), ascending,
+    sampled evenly down to `k` (the first and the last are kept). Positions beyond `max_pos` (the sequence length, when given) are
+    ignored (the variation feed also lists variants of other isoforms). [] without variants."""
+    k = PROTVAR_QUERY_POSITIONS if k is None else k
+    lst = [v for v in (variants or []) if isinstance(v, dict) and isinstance(v.get("position"), int)
+           and not isinstance(v.get("position"), bool) and v["position"] > 0 and not (max_pos and max_pos > 0 and v["position"] > max_pos)]
+    p = sorted({v["position"] for v in lst if re.search("pathogenic|deleterious", str(v.get("consequence") or ""), re.I)})
+    if not p:
+        p = sorted({v["position"] for v in lst})
+    if len(p) <= k:
+        return p
+    if k <= 1:
+        return [p[0]]
+    out = [p[int(i * (len(p) - 1) / (k - 1) + 0.5)] for i in range(k)]
+    return sorted(set(out), key=out.index)
+
+
+def protvar_parse_genes(tsv):
+    """data.js protvarParseGenes: UniProt "accessions" TSV (Entry <tab> Gene Names (primary)) -> {accession: gene}."""
+    out = {}
+    for line in str(tsv or "").splitlines()[1:]:
+        c = line.split("\t")
+        if len(c) > 1 and c[0].strip() and c[1].strip():
+            out[c[0].strip().upper()] = re.split(r"[\s;]", c[1].strip())[0]
+    return out
+
+
+def protvar_label(acc, gene, pdockq, low):
+    """data.js protvarLabel: 'WDR5 (P61964) · pDockQ 0.67 · predicted' (+ ' · low confidence'); pDockQ rounded half up to 2 decimals."""
+    return "%s \u00b7 pDockQ %.2f \u00b7 %s%s" % (("%s (%s)" % (gene, acc)) if gene else acc, _math.floor(pdockq * 100 + 0.5) / 100.0,
+                                                 PROTVAR_BADGE, (" \u00b7 " + PROTVAR_LOW_GROUP) if low else "")
+
+
+def _protvar_partner(acc, chain, gene=None):
+    """The partner-chain mapping of a complex, in the shape of a PDB partner (SIFTS): identity numbering, so partner variants, PTMs and
+    contacts work unchanged (api.js loadPartnerAnnotations / core _partner_annotations)."""
+    return {"accession": acc, "chainId": chain, "uniprotStart": 1, "uniprotEnd": PROTVAR_PARTNER_END,
+            "startAuthor": 1, "startSeqres": 1, "name": gene or ""}
+
+
+def protvar_complexes(uid, rows, genes=None, seqlen=0):
+    """data.js protvarComplexes: the ProtVar interaction rows of protein `uid` -> structure entries {key 'protvar:<A>-<B>', source
+    'ProtVar-complex', partner {acc, gene}, pdockq, lowConfidence, chains {A: acc A, B: acc B}, ourChain, partnerChain, partners, ...}:
+    confident models first, then the low-confidence subgroup (pDockQ < PROTVAR_PDOCKQ_MIN; listed, not hidden), pDockQ descending
+    within each. Rows of other proteins, non-numeric pDockQ and malformed accessions are dropped; a pair listed twice keeps its
+    better model. Numbering is identity on both chains; the partner chain is described like a PDB partner (`partners`)."""
+    acc = str(uid or "").upper().split("-")[0]
+    best = {}
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict) or not isinstance(r.get("a"), str) or not isinstance(r.get("b"), str):
+            continue
+        p = r.get("pdockq")
+        if isinstance(p, bool) or not isinstance(p, (int, float)) or p != p or p in (float("inf"), float("-inf")):
+            continue
+        a, b = r["a"].upper(), r["b"].upper()
+        if not _RE_PV_ACC.match(a) or not _RE_PV_ACC.match(b) or acc not in (a, b):
+            continue
+        pair = "|".join(sorted((a, b)))
+        if pair not in best or p > best[pair]["pdockq"]:
+            best[pair] = {"a": a, "b": b, "pdockq": p}
+    g = genes or {}
+    out = []
+    for e in best.values():
+        a, b, p = e["a"], e["b"], e["pdockq"]
+        our = "A" if a == acc else "B"
+        pch = "B" if our == "A" else "A"
+        pacc = b if our == "A" else a
+        gene = g.get(pacc) or None
+        low = p < PROTVAR_PDOCKQ_MIN
+        n = seqlen if seqlen and seqlen > 0 else 0
+        s = {"key": "protvar:%s-%s" % (a, b), "source": "ProtVar-complex", "label": protvar_label(pacc, gene, p, low),
+             "partner": {"acc": pacc, "gene": gene}, "pdockq": p, "lowConfidence": low, "chains": {"A": a, "B": b},
+             "ourChain": our, "partnerChain": pch, "pdbId": None, "chainId": our, "chainIds": [our],
+             "url": PROTVAR_COMPLEX_MODEL.format(a, b), "fmt": "pdb", "numbering": "protvar", "cov": None,
+             "method": "Predicted complex (ProtVar)", "resolution": None,
+             "rangeText": ("1-%d" % n) if n else "full sequence",
+             "mappingStatus": "ProtVar predicted complex (AlphaFold-Multimer): both chains are numbered by UniProt position; "
+                              "B-factors are pLDDT.",
+             "partners": [_protvar_partner(pacc, pch, gene)]}
+        out.append(s)
+    out.sort(key=lambda s: (s["lowConfidence"], -s["pdockq"], s["key"]))
+    return out
+
+
+def protvar_complex_rows(uid, rows, genes=None):
+    """The parity projection of protvar_complexes (data.js dump): [key, label, pdockq, low, partner acc, gene, chain A acc, chain B acc,
+    our chain, partner chain, model url] per entry."""
+    return [[s["key"], s["label"], s["pdockq"], s["lowConfidence"], s["partner"]["acc"], s["partner"]["gene"], s["chains"]["A"],
+             s["chains"]["B"], s["ourChain"], s["partnerChain"], s["url"]] for s in protvar_complexes(uid, rows, genes)]
+
+
+def protvar_residue_accession(entry, chain, resi):
+    """data.js protvarResidueAccession: [accession, UniProt position] of residue `resi` of `chain` in a ProtVar complex (identity numbering
+    on both chains), else None."""
+    acc = ((entry or {}).get("chains") or {}).get(chain) if isinstance(entry, dict) else None
+    return [acc, resi] if acc and isinstance(resi, int) and not isinstance(resi, bool) and resi > 0 else None
+
+
+def protvar_map(struct, uid=None):
+    """The residue map of a loaded ProtVar complex (PyMOL object / VMD virtual object): identity numbering on our chain, the partner chain
+    excluded from our numbering and described by `partners` (partner variants, PTMs and contacts then work as for a PDB partner)."""
+    ex = struct.get("partnerChain")
+    return {"mode": "identity", "chains": {}, "exclude": frozenset([ex] if ex else []), "uid": (uid or "").upper(),
+            "partners": [dict(p) for p in struct.get("partners") or []], "status": struct.get("mappingStatus")}
+
+
+def _http_status(exc):
+    return getattr(exc, "code", None)
+
+
+def _default_protvar_get(url, timeout=None):
+    return _http_get(url, (timeout or PROTVAR_TIMEOUT_MS / 1000.0))
+
+
+_PROTVAR_HOOKS = {"get": _default_protvar_get, "now": time.monotonic, "sleep": time.sleep}
+_PROTVAR = {"inter": {}, "complexes": {}, "genes": {}, "models": {}, "fail": None, "last": None}
+_PROTVAR_LOCK = threading.RLock()
+
+
+def _protvar_reset():
+    with _PROTVAR_LOCK:
+        for k in ("inter", "complexes", "genes", "models"):
+            _PROTVAR[k].clear()
+        _PROTVAR["fail"] = None
+        _PROTVAR["last"] = None
+    _PROTVAR_HOOKS.update(get=_default_protvar_get, now=time.monotonic, sleep=time.sleep)
+
+
+def _protvar_get(url):
+    """One throttled GET -> ("ok", bytes) | ("notfound", None) | ("error", "network"). The caller holds _PROTVAR_LOCK."""
+    h = _PROTVAR_HOOKS
+    t = _PROTVAR["fail"]
+    if t is not None and h["now"]() - t < PROTVAR_FAIL_TTL_MS / 1000.0:
+        return "error", "network"
+    if _PROTVAR["last"] is not None:
+        wait = _PROTVAR["last"] + PROTVAR_MIN_GAP_MS / 1000.0 - h["now"]()
+        if wait > 0:
+            h["sleep"](wait)
+    _PROTVAR["last"] = h["now"]()
+    try:
+        raw = h["get"](url, PROTVAR_TIMEOUT_MS / 1000.0)
+    except Exception as exc:
+        if _http_status(exc) == 404:
+            _PROTVAR["fail"] = None
+            return "notfound", None
+        _PROTVAR["fail"] = h["now"]()
+        return "error", "network"
+    _PROTVAR["fail"] = None
+    return "ok", raw
+
+
+def _protvar_at(acc, pos):
+    """The rows of one position -> {"rows"} | {"error"}; cached (a 404 is the answer "no complex here": cached as empty). Lock held."""
+    key = (acc, pos)
+    hit = _PROTVAR["inter"].get(key)
+    if hit is not None:
+        return hit
+    kind, raw = _protvar_get(PROTVAR_INTERACTION.format(acc, pos))
+    if kind == "error":
+        return {"error": raw}
+    if kind == "notfound":
+        r = {"rows": []}
+    else:
+        try:
+            j = json.loads(raw.decode("utf-8")) if isinstance(raw, (bytes, bytearray)) else raw
+        except Exception:
+            return {"error": "format"}
+        if not isinstance(j, list):
+            return {"error": "format"}
+        r = {"rows": j}
+    _PROTVAR["inter"][key] = r
+    return r
+
+
+def _protvar_rows(acc, positions):
+    rows, used, err = [], [], None
+    for pos in positions:
+        r = _protvar_at(acc, pos)
+        if r.get("error"):
+            err = err or r
+            if r["error"] == "network":
+                break
+            continue
+        if r["rows"]:
+            used.append(pos)
+        rows.extend(r["rows"])
+    return err if err and not rows else {"rows": rows, "positions": list(positions), "used": used}
+
+
+def protvar_interactions(acc, pos=None):
+    """api.js getProtvarInteractions: the predicted complexes of `acc` with a residue at `pos` in their interface ->
+    {rows: [{a, aresidues, b, bresidues, pdockq, pdbModel}], positions} | {error: accession | position | network | format}. Without `pos`
+    the positions are derived from the protein's pathogenic variants (protvar_query_positions) and the rows merged."""
+    a = str(acc or "").upper()
+    if not _RE_PV_ACC.match(a):
+        return {"error": "accession"}
+    with _PROTVAR_LOCK:
+        if pos is None:
+            ann = _CACHE.get(a) or fetch_annotations(a)
+            r = _protvar_rows(a, protvar_query_positions(ann.get("variants")))
+        else:
+            if isinstance(pos, bool) or not isinstance(pos, int) or pos < 1:
+                return {"error": "position"}
+            r = _protvar_rows(a, [pos])
+    return r if r.get("error") else {"rows": r["rows"], "positions": r["positions"]}
+
+
+def _protvar_genes(accs):
+    """{accession: gene} for the partners: ONE UniProt request per 100 accessions (the rows carry no gene); {} on failure."""
+    with _PROTVAR_LOCK:
+        todo = [x for x in accs if x not in _PROTVAR["genes"]]
+        for i in range(0, len(todo), 100):
+            part = todo[i:i + 100]
+            try:
+                g = protvar_parse_genes(_PROTVAR_HOOKS["get"](UNIPROT_GENES.format(",".join(part)), PROTVAR_TIMEOUT_MS / 1000.0)
+                                        .decode("utf-8", "replace"))
+            except Exception:
+                continue                    # labels fall back to the accession
+            for x in part:
+                _PROTVAR["genes"][x] = g.get(x)
+        return {x: _PROTVAR["genes"][x] for x in accs if _PROTVAR["genes"].get(x)}
+
+
+def protvar_list_complexes(acc, variants, seqlen=0):
+    """api.js getProtvarComplexes: the predicted complexes of `acc` as structure entries (protvar_complexes) -> {"complexes"} | {"error"}.
+    `variants`: the protein's variants (where to ask). ProtVar is recorded as a data source (with the accession) only once complexes
+    were fetched."""
+    a = str(acc or "").upper()
+    if not _RE_PV_ACC.match(a):
+        return {"error": "accession"}
+    positions = protvar_query_positions(variants, None, seqlen)
+    if not positions:
+        return {"complexes": []}
+    key = (a, tuple(positions), seqlen or 0)
+    with _PROTVAR_LOCK:
+        hit = _PROTVAR["complexes"].get(key)
+        if hit is not None:
+            return hit
+        r = _protvar_rows(a, positions)
+        if r.get("error"):
+            return r
+        partners = sorted({str(x or "").upper() for row in r["rows"] if isinstance(row, dict) for x in (row.get("a"), row.get("b"))
+                           if str(x or "").upper() != a and _RE_PV_ACC.match(str(x or "").upper())})
+        genes = _protvar_genes(partners) if partners else {}
+        cx = protvar_complexes(a, r["rows"], genes, seqlen)
+        if cx:
+            provenance_record(a, "ProtVar", None, PROTVAR_INTERACTION.format(a, (r["used"] or positions)[0]))
+        out = {"complexes": cx}
+        _PROTVAR["complexes"][key] = out
+        return out
+
+
+def protvar_complex_model(a, b):
+    """api.js getProtvarComplexModel: the model file of the predicted complex of accessions a (chain A) and b (chain B) ->
+    {url, text, chains} | {error: accession | not_found | network | format | too_large}. Cached per session."""
+    x, y = str(a or "").upper(), str(b or "").upper()
+    if not _RE_PV_ACC.match(x) or not _RE_PV_ACC.match(y):
+        return {"error": "accession"}
+    url = PROTVAR_COMPLEX_MODEL.format(x, y)
+    with _PROTVAR_LOCK:
+        hit = _PROTVAR["models"].get((x, y))
+        if hit is not None:
+            return hit
+        kind, raw = _protvar_get(url)
+        if kind == "error":
+            return {"error": raw}
+        if kind == "notfound":
+            return {"error": "not_found"}
+        text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+        if len(text) > 50 * 1024 * 1024:
+            return {"error": "too_large"}
+        if not re.search(r"^ATOM", text, re.M):
+            return {"error": "format"}
+        chains = []
+        for ln in text.split("\n"):
+            if ln.startswith("ATOM") and len(ln) > 21 and ln[21] not in chains:
+                chains.append(ln[21])
+        out = _PROTVAR["models"][(x, y)] = {"url": url, "text": text, "chains": chains}
+        return out
+
+
+def _protvar_structures(uid, seqlen=0):
+    """The complexes of `uid` for list_structures: [] for isoforms / when nothing is found; a failed lookup adds a one-line notice."""
+    if "-" in uid:
+        return []
+    try:
+        ann = _CACHE.get(uid) or fetch_annotations(uid)
+    except Exception:
+        return []
+    r = protvar_list_complexes(uid, ann.get("variants"), seqlen)
+    if r.get("error"):
+        if r["error"] == "network":
+            _LIST_NOTICES[uid] = ("ProtVar (www.ebi.ac.uk) unreachable: predicted complexes are not listed; fetch again later."
+                                  + ((" " + _LIST_NOTICES[uid]) if uid in _LIST_NOTICES else ""))
+        return []
+    return r["complexes"]
+
+
 # ---- MaveDB deep mutational scanning (data.js DMS_* / maveOffset / aggregateDms; api.js searchMaveScoreSets) ----------
 # Score sets of one gene from api.mavedb.org (the gene symbol / a score-set URN is the only thing sent). A set is applied
 # only when its wild-type residues agree with the UniProt sequence at >= DMS_MIN_AGREEMENT under the best offset
@@ -4649,6 +4971,8 @@ def _short_method(m):
 def _structure_label(s):
     """Structure-selector label (modal.js stLabel)."""
     src = s.get("source")
+    if src == "ProtVar-complex":
+        return s.get("label") or protvar_label(s["partner"]["acc"], s["partner"].get("gene"), s["pdockq"], s.get("lowConfidence"))
     if src == "AlphaFold":
         return ("AlphaFold %s" % s["isoform"]) if s.get("isoform") else "AlphaFold"
     if src == "Computed":
@@ -4905,7 +5229,7 @@ def _experimental_structures(uid, seqlen=0):
     return out
 
 
-_STRUCT_RANK = {"AlphaFold": 0, "PDB": 1, "Computed": 2}
+_STRUCT_RANK = {"AlphaFold": 0, "PDB": 1, "Computed": 2, "ProtVar-complex": 3}
 
 
 def _structure_rank(s):
@@ -4947,10 +5271,12 @@ def list_structures(uid, seqlen=0, force=False):
         f_iso = ex.submit(_isoform_structures, uid, seqlen)
         f_pdb = ex.submit(_experimental_structures, uid, seqlen)
         f_bcn = ex.submit(_beacons_models, uid, seqlen)
+        f_pvc = ex.submit(_protvar_structures, uid, seqlen)
         af = f_af.result()
         isoforms = f_iso.result() or []
         pdbs = f_pdb.result() or []
         beacons = f_bcn.result() or []
+        complexes = f_pvc.result() or []
     out = []
     if af:
         out.append({"key": "AF-%s" % uid, "label": "AlphaFold", "source": "AlphaFold", "url": af,
@@ -4961,7 +5287,8 @@ def list_structures(uid, seqlen=0, force=False):
     out.extend(isoforms)
     out.extend(pdbs)
     out.extend(beacons)
-    out.sort(key=lambda s: (_structure_rank(s), -(s.get("cov") or 0)))   # stable, like Array.sort
+    out.extend(complexes)
+    out.sort(key=lambda s: (_structure_rank(s), -(s.get("cov") or 0)))   # stable, like Array.sort (the complexes keep their group order)
     if uid in _LIST_NOTICES:
         print("[UFV] " + _LIST_NOTICES[uid])          # visible in the console (stderr under --serve)
         _STRUCT_CACHE.pop(uid, None)
@@ -7066,6 +7393,10 @@ def _annotation_color_map(ann):
 def _fetch_model_text(struct):
     """Download a listed structure -> (text, ext) or (None, None). PDB entries too large for the legacy
     PDB format (most big cryo-EM assemblies) have no pdbXXXX.ent; fall back to the entry's mmCIF."""
+    if struct.get("source") == "ProtVar-complex":       # throttled, validated (chains), cached for the session
+        ch = struct.get("chains") or {}
+        m = protvar_complex_model(ch.get("A"), ch.get("B"))
+        return (m["text"], "pdb") if m.get("text") else (None, None)
     data = _get_structure_text(struct["url"])
     if data:
         return data, ("cif" if struct.get("fmt") == "mmcif" else "pdb")
@@ -7092,11 +7423,11 @@ _HIDE_POINT_ALIASES = {"ptms": "ptm", "ptm": "ptm", "variants": "var", "variant"
 
 # ---- pLDDT confidence fade (data.js isLowConfidence ...): AlphaFold / predicted models only ----------------
 PLDDT_FADE_DEFAULT = 70
-_PREDICTED_SOURCES = ("alphafold", "predicted")
+_PREDICTED_SOURCES = ("alphafold", "predicted", "protvar-complex")
 
 
 def is_low_confidence(plddt, source, thr=PLDDT_FADE_DEFAULT):
-    """True when a residue of a predicted model (source AlphaFold / predicted, any case) has pLDDT < thr.
+    """True when a residue of a predicted model (source AlphaFold / predicted / ProtVar-complex, any case: their B-factors are pLDDT) has pLDDT < thr.
     Experimental / user sources and unknown (None) pLDDT never fade."""
     if str(source or "").lower() not in _PREDICTED_SOURCES:
         return False
@@ -8307,7 +8638,10 @@ def _vmd_structure(s):
             "pdbId": s.get("pdbId") or "", "chainIds": list(s.get("chainIds") or []),
             "chimeric": bool(s.get("chimeric")), "coverage": s.get("coverage"),
             "ranges": [[r["u_start"], r["u_end"], r["pdb_start"], r["pdb_end"]] for r in rng] if rng else [],
-            "isoform": s.get("isoform") or "", "provider": s.get("provider") or ""}
+            "isoform": s.get("isoform") or "", "provider": s.get("provider") or "",
+            "ourChain": s.get("ourChain") or "", "partnerChain": s.get("partnerChain") or "",
+            "partnerAcc": (s.get("partner") or {}).get("acc") or "", "partnerGene": (s.get("partner") or {}).get("gene") or "",
+            "pdockq": s.get("pdockq"), "lowConfidence": bool(s.get("lowConfidence"))}
 
 
 def _seg_rows(sl):
@@ -8718,6 +9052,10 @@ def _vmd_vobj(a, uid):
         mp = {"mode": "custom", "segments": {ch: [{"u_start": s[0], "u_end": s[1], "pdb_start": s[2], "pdb_end": s[3]}
                                                   for s in sl] for ch, sl in segs.items()}}
     mp["uid"] = uid
+    if st.get("source") == "ProtVar-complex" and st.get("partnerChain") and st.get("partnerAcc"):
+        # predicted complex: the partner chain is not our protein (excluded from our numbering) and is a partner like a PDB one
+        mp["exclude"] = frozenset(set(mp.get("exclude") or ()) | {st["partnerChain"]})
+        mp["partners"] = [_protvar_partner(st["partnerAcc"], st["partnerChain"], st.get("partnerGene"))]
     if pdb:
         mp["pdbId"] = pdb
         try:

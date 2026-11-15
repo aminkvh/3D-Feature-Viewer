@@ -470,9 +470,9 @@ const MolstarViewer = (() => {
       if (!c || !c.enabled || !src) return false;
       return DataProcessor.isLowConfidence(this._plddtAt(chain, resi), src, c.thr);
     },
-    /** pLDDT by UniProt position (AlphaFold models only: the B-factor column is pLDDT there); null otherwise. */
+    /** pLDDT by UniProt position (AlphaFold models and ProtVar complexes only: the B-factor column is pLDDT there; only OUR chain has UniProt positions); null otherwise. */
     plddtByUni() {
-      if (!/^(alphafold|predicted)$/i.test(this.currentStructure?.source || '')) return null;
+      if (!/^(alphafold|predicted|protvar-complex)$/i.test(this.currentStructure?.source || '')) return null;
       const m = new Map();
       this.residueGeometry().forEach(g => { if (g.uniPos != null && typeof g.b === 'number' && !m.has(g.uniPos)) m.set(g.uniPos, g.b); });
       return m;

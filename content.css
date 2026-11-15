@@ -863,6 +863,18 @@ button.ufv-clinvar-details:disabled { cursor: progress; opacity: .6; }
     font-weight: 600;
 }
 
+/* Structure selector: group headers (ProtVar predicted complexes, and their low-confidence subgroup) */
+.ufv-cs-group {
+    padding: 5px 10px 3px;
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ufv-text-secondary, var(--ufv-text-primary));
+    border-top: 1px solid var(--ufv-border);
+    cursor: default;
+}
+.ufv-cs-subgroup { border-top: 0; font-style: italic; text-transform: none; padding-left: 16px; }
+
 /* Color mode custom dropdown */
 .ufv-cm {
     position: relative;

@@ -400,7 +400,7 @@ const UFVApi = (() => {
     async function loadPartnerClassified(structure) {
         const partners = structure?.partners || [];
         if (!partners.length) return [];
-        const cacheKey = `${structure.pdbId}|${(structure.chainIds || [structure.chainId]).join(',')}`;
+        const cacheKey = `${structure.pdbId || structure.id}|${(structure.chainIds || [structure.chainId]).join(',')}`;
         if (_partnerClassifiedCache.has(cacheKey)) return _partnerClassifiedCache.get(cacheKey);
 
         const promise = (async () => {
@@ -470,7 +470,7 @@ const UFVApi = (() => {
     async function loadPartnerAnnotations(structure) {
         const partners = structure?.partners || [];
         if (!partners.length) return [];
-        const cacheKey = `A|${structure.pdbId}|${(structure.chainIds || [structure.chainId]).join(',')}`;
+        const cacheKey = `A|${structure.pdbId || structure.id}|${(structure.chainIds || [structure.chainId]).join(',')}`;
         if (_partnerAnnotCache.has(cacheKey)) return _partnerAnnotCache.get(cacheKey);
         const promise = (async () => {
             const byAcc = new Map();
@@ -1567,7 +1567,147 @@ const UFVApi = (() => {
         return s;
     }
 
+    // ---- ProtVar predicted complexes (data.js protvarComplexes) ------------------------------------------------------
+    // The interaction endpoint needs a residue position (404 without one, and 404 for a position outside every interface), so a protein
+    // is asked at up to DataProcessor.PROTVAR_QUERY_POSITIONS of its pathogenic-variant positions (the first one included), one request
+    // at a time, >= PROTVAR_MIN_GAP_MS apart; the partners are de-duplicated. Only the accession and a position are sent. Results are
+    // {error} objects, never thrown; answers are cached for the session; a network failure is not asked again for PROTVAR_FAIL_TTL_MS.
+    const PROTVAR_INTERACTION = (acc, pos) => `https://www.ebi.ac.uk/ProtVar/api/prediction/interaction/${acc}/${pos}`;
+    const PROTVAR_COMPLEX_MODEL = (a, b) => `https://www.ebi.ac.uk/ProtVar/api/prediction/interaction/${a}/${b}/model`;
+    const UNIPROT_GENES = (accs) => `https://rest.uniprot.org/uniprotkb/accessions?accessions=${accs.join(',')}&fields=accession,gene_primary&format=tsv`;
+    const _RE_PV_ACC = /^[A-Z][A-Z0-9]{5,9}$/;
+    const _protvarHooks = {
+        now: () => Date.now(), sleep: ms => new Promise(r => setTimeout(r, ms)),
+        last: null, failAt: null, chain: Promise.resolve(),
+        inter: new Map(), complexes: new Map(), genes: new Map(), models: new Map(),      // key -> Promise (answers) / gene
+        reset() { this.last = null; this.failAt = null; this.chain = Promise.resolve(); this.inter.clear(); this.complexes.clear(); this.genes.clear(); this.models.clear(); },
+    };
+    function _protvarSlot() {
+        const h = _protvarHooks;
+        const p = h.chain.then(async () => {
+            if (h.last !== null) { const wait = h.last + DataProcessor.PROTVAR_MIN_GAP_MS - h.now(); if (wait > 0) await h.sleep(wait); }
+            h.last = h.now();
+        });
+        h.chain = p.catch(() => {});
+        return p;
+    }
+    // One throttled GET -> {res} | {notFound: true} | {error: 'network'}.
+    async function _protvarGet(url) {
+        const h = _protvarHooks;
+        if (h.failAt !== null && h.now() - h.failAt < DataProcessor.PROTVAR_FAIL_TTL_MS) return { error: 'network' };
+        await _protvarSlot();
+        let res;
+        try {
+            const opts = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(DataProcessor.PROTVAR_TIMEOUT_MS) } : undefined;
+            res = await fetch(url, opts);
+        } catch (_) { h.failAt = h.now(); return { error: 'network' }; }
+        if (res.status === 404) { h.failAt = null; return { notFound: true }; }
+        if (!res.ok) { h.failAt = h.now(); return { error: 'network' }; }
+        h.failAt = null;
+        return { res };
+    }
+    // The rows of one position -> {rows} | {error}; cached per session (a 404 is the answer "no complex here": cached as empty).
+    function _protvarAt(acc, pos) {
+        const h = _protvarHooks, key = `${acc}|${pos}`;
+        if (!h.inter.has(key)) {
+            h.inter.set(key, (async () => {
+                const g = await _protvarGet(PROTVAR_INTERACTION(acc, pos));
+                if (g.error) return g;
+                if (g.notFound) return { rows: [] };
+                let j;
+                try { j = await g.res.json(); } catch (_) { return { error: 'format' }; }
+                return Array.isArray(j) ? { rows: j } : { error: 'format' };
+            })().then(r => { if (r.error) h.inter.delete(key); return r; }));
+        }
+        return h.inter.get(key);
+    }
+    async function _protvarRows(acc, positions) {
+        const rows = [], used = [];
+        let err = null;
+        for (const pos of positions) {
+            const r = await _protvarAt(acc, pos);
+            if (r.error) { err = err || r; if (r.error === 'network') break; continue; }
+            if (r.rows.length) used.push(pos);
+            rows.push(...r.rows);
+        }
+        return err && !rows.length ? err : { rows, positions, used };
+    }
+    /** The predicted complexes of `acc` that have a residue at `pos` in their interface -> {rows: [{a, aresidues, b, bresidues, pdockq,
+     *  pdbModel}], positions} | {error: accession | position | network | format}. Without `pos` the positions are derived from the
+     *  protein's pathogenic variants (see DataProcessor.protvarQueryPositions) and the rows are merged. */
+    async function getProtvarInteractions(acc, pos) {
+        const a = String(acc || '').toUpperCase();
+        if (!_RE_PV_ACC.test(a)) return { error: 'accession' };
+        if (pos === undefined || pos === null) {
+            const variants = DataProcessor.extractVariants(await fetchOptionalJson(VARIATION_URL(a)));
+            const r = await _protvarRows(a, DataProcessor.protvarQueryPositions(variants));
+            return r.error ? r : { rows: r.rows, positions: r.positions };
+        }
+        if (!Number.isInteger(pos) || pos < 1) return { error: 'position' };
+        const r = await _protvarRows(a, [pos]);
+        return r.error ? r : { rows: r.rows, positions: r.positions };
+    }
+    // { accession: gene } for the partners: ONE UniProt request per 100 accessions (the interaction rows carry no gene); {} on failure.
+    async function _protvarGenes(accs) {
+        const h = _protvarHooks;
+        const todo = accs.filter(x => !h.genes.has(x));
+        for (let i = 0; i < todo.length; i += 100) {
+            const part = todo.slice(i, i + 100);
+            try {
+                const res = await fetch(UNIPROT_GENES(part));
+                if (!res.ok) continue;
+                const g = DataProcessor.protvarParseGenes(await res.text());
+                part.forEach(x => h.genes.set(x, g[x] || null));
+            } catch (_) { /* labels fall back to the accession */ }
+        }
+        const out = {};
+        accs.forEach(x => { if (h.genes.get(x)) out[x] = h.genes.get(x); });
+        return out;
+    }
+    /** The predicted complexes of `acc` as structure entries (DataProcessor.protvarComplexes: sorted, the low-confidence subgroup last) ->
+     *  {complexes} | {error}. `opts.variants`: the protein's variants (where to ask); `opts.sequenceLength`: for the chain mapping.
+     *  ProtVar is recorded as a data source (with the accession) only once complexes were fetched. */
+    async function getProtvarComplexes(acc, opts = {}) {
+        const a = String(acc || '').toUpperCase();
+        if (!_RE_PV_ACC.test(a)) return { error: 'accession' };
+        const positions = DataProcessor.protvarQueryPositions(opts.variants, null, opts.sequenceLength);
+        if (!positions.length) return { complexes: [] };
+        const h = _protvarHooks, key = `${a}|${positions.join(',')}|${opts.sequenceLength || 0}`;
+        if (!h.complexes.has(key)) {
+            h.complexes.set(key, (async () => {
+                const r = await _protvarRows(a, positions);
+                if (r.error) return r;
+                const partners = [...new Set(r.rows.map(x => x && [x.a, x.b]).flat().map(x => String(x || '').toUpperCase()).filter(x => x !== a && _RE_PV_ACC.test(x)))];
+                const genes = partners.length ? await _protvarGenes(partners) : {};
+                const complexes = DataProcessor.protvarComplexes(a, r.rows, genes, opts.sequenceLength);
+                if (complexes.length) provenance.record(a, 'ProtVar', null, PROTVAR_INTERACTION(a, r.used[0] || positions[0]));
+                return { complexes };
+            })().then(r => { if (r.error) h.complexes.delete(key); return r; }));
+        }
+        return h.complexes.get(key);
+    }
+    /** The model file of the predicted complex of accessions a (chain A) and b (chain B) -> {url, text, chains} | {error: accession |
+     *  not_found | network | format | too_large}. (The listing's `pdbModel` field omits "/prediction" and 404s: the documented path is used.) */
+    function getProtvarComplexModel(a, b) {
+        const x = String(a || '').toUpperCase(), y = String(b || '').toUpperCase();
+        if (!_RE_PV_ACC.test(x) || !_RE_PV_ACC.test(y)) return Promise.resolve({ error: 'accession' });
+        const h = _protvarHooks, key = `${x}|${y}`, url = PROTVAR_COMPLEX_MODEL(x, y);
+        if (!h.models.has(key)) {
+            h.models.set(key, (async () => {
+                const g = await _protvarGet(url);
+                if (g.error) return g;
+                if (g.notFound) return { error: 'not_found' };
+                const text = await g.res.text();
+                if (text.length > 50 * 1024 * 1024) return { error: 'too_large' };
+                if (!/^ATOM/m.test(text)) return { error: 'format' };
+                const chains = [...new Set(text.split('\n').filter(l => l.startsWith('ATOM')).map(l => l[21]))];
+                return { url, text, chains };
+            })().then(r => { if (r.error) h.models.delete(key); return r; }));
+        }
+        return h.models.get(key);
+    }
+
     // getPrimaryStructure: just the canonical AlphaFold model, fetched fast so the viewer can paint
     // immediately while getStructures streams in the experimental/isoform/computed list behind it.
-    return { loadFeatureData, getStructures, getPrimaryStructure: getAlphaFoldStructure, fetchText, loadPartnerClassified, loadPartnerAnnotations, fetchPocketLabelIds, fetchProtVarPocket, fetchAllProtVarPockets, protVarPocketUrl, getPaeMatrix, paeBetween: DataProcessor.paeBetween, getLigandInfo, getLigandFingerprint, pubchemUrl, pubchemCid, pubchemSimilarity2dUrl, pubchemSimilarity3dUrl, pubchemSimilarity2dByKey, pubchemSimilarity3dByKey, getSimilarLigands, chemblCompoundUrl, chemblSearchUrl, getAlphaFillTransplants, fetchProtVar, fetchProtVarAll, fetchOpenTargets, fetchPdbeKbContext, getGnomadCounts, _gnomadHooks, getClinvarSummary, _clinvarHooks, searchMaveScoreSets, getMaveScoreSet, getMaveScores, _maveHooks, provenance, provenanceHeader: (uid, used) => provenance.header(uid, used), ensureAlphaFoldVersion };
+    return { loadFeatureData, getStructures, getPrimaryStructure: getAlphaFoldStructure, fetchText, loadPartnerClassified, loadPartnerAnnotations, fetchPocketLabelIds, fetchProtVarPocket, fetchAllProtVarPockets, protVarPocketUrl, getPaeMatrix, paeBetween: DataProcessor.paeBetween, getLigandInfo, getLigandFingerprint, pubchemUrl, pubchemCid, pubchemSimilarity2dUrl, pubchemSimilarity3dUrl, pubchemSimilarity2dByKey, pubchemSimilarity3dByKey, getSimilarLigands, chemblCompoundUrl, chemblSearchUrl, getAlphaFillTransplants, fetchProtVar, fetchProtVarAll, fetchOpenTargets, fetchPdbeKbContext, getGnomadCounts, _gnomadHooks, getClinvarSummary, _clinvarHooks, getProtvarInteractions, getProtvarComplexes, getProtvarComplexModel, _protvarHooks, searchMaveScoreSets, getMaveScoreSet, getMaveScores, _maveHooks, provenance, provenanceHeader: (uid, used) => provenance.header(uid, used), ensureAlphaFoldVersion };
 })();
