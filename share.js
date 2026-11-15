@@ -45,7 +45,8 @@ const UFVShare = (() => {
 
     class UnsupportedStateVersion extends Error {
         constructor(v) {
-            super('unsupported state version ' + (typeof v === 'number' ? v : '(missing)') + ' (this build reads version ' + VERSION + ')');
+            const shown = typeof v !== 'number' ? '(missing)' : (Number.isInteger(v) && Math.abs(v) < 1e15 ? String(v) : '(invalid)');
+            super('unsupported state version ' + shown + ' (this build reads version ' + VERSION + ')');
             this.name = 'UnsupportedStateVersion';
         }
     }

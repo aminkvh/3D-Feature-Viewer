@@ -5550,7 +5550,8 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         }
         applyMode();
         // focus last: it is the one view action
-        if (st.focus) onClick({ position: st.focus, variants: s.variants.filter(v => v.position === st.focus) }, 'sequence', null);
+        if (st.focus && s.sequence && st.focus > s.sequence.length) notes.push(`focus ${st.focus} is beyond the sequence (${s.sequence.length} residues)`);
+        else if (st.focus) onClick({ position: st.focus, variants: s.variants.filter(v => v.position === st.focus) }, 'sequence', null);
         const lost = st.layers.filter(l => !Object.values(SHARE_LAYER_OF_MODE).includes(l));
         if (lost.length) notes.push('layers not available in the browser: ' + lost.join(', '));
         if (st.layers.length > 1) notes.push('the browser shows one layer window at a time: ' + st.layers[0] + ' is open');

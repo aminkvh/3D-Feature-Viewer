@@ -2507,7 +2507,10 @@ def state_apply(st, obj=None):
     _SHARE_QUERY[obj] = st["query"]
     for lay in st["layers"]:
         ufv_show_annotations(obj, lay, "all", search=(st["query"] or None) if lay == "var" else None, uid=uid)
-    if st["focus"]:
+    seqlen = len((_CACHE.get(acc) or {}).get("sequence") or "")
+    if st["focus"] and seqlen and st["focus"] > seqlen:
+        notes.append("focus %d is beyond the sequence (%d residues)" % (st["focus"], seqlen))
+    elif st["focus"]:
         ufv_focus(obj, st["focus"], uid)
     print("[UFV] %s: state applied (%s, %s colouring, layers %s%s%s)." % (
         obj, st["structure"]["id"], col, ",".join(st["layers"]) or "none",

@@ -82,6 +82,19 @@ const proto = S.decode(Buffer.from('{"v":1,"acc":"P04637","__proto__":{"polluted
 assert.strictEqual(({}).polluted, undefined);
 assert.ok(!('polluted' in proto));
 
+// number rounding = toFixed (exact binary value, ties up); the Python twin uses Decimal ROUND_HALF_UP
+assert.strictEqual(S.validate({ v: 1, acc: 'P04637', pocketQ: 0.03125 }).pocketQ, 0.0313);
+assert.strictEqual(S.validate({ v: 1, acc: 'P04637', nearby: 3.03125 }).nearby, 3.0313);
+assert.strictEqual(S.validate({ v: 1, acc: 'P04637', confidenceFade: 1.005 }).confidenceFade, 1.005);
+assert.strictEqual(S.validate({ v: 1, acc: 'P04637', confidenceFade: 2.5 }).confidenceFade, 2.5);
+// hostile input: deep nesting, huge v, non-ASCII digits in the URN
+throwsKey(() => S.decode(Buffer.from('['.repeat(6000)).toString('base64url')), 'payload');
+assert.throws(() => S.decode(b64u({ acc: 'P04637' }).replace(/^/, '') && Buffer.from('{"v":' + '9'.repeat(400) + ',"acc":"P04637"}').toString('base64url')),
+    e => e.name === 'UnsupportedStateVersion' && e.message === 'unsupported state version (invalid) (this build reads version 1)');
+assert.throws(() => S.validate({ v: 2.5, acc: 'P04637' }, () => {}), e => e.message === 'unsupported state version (invalid) (this build reads version 1)');
+assert.throws(() => S.validate({ v: 'x', acc: 'P04637' }, () => {}), e => e.message === 'unsupported state version (missing) (this build reads version 1)');
+bad({ v: 1, acc: 'P04637', mavedb: 'urn:mavedb:٠٠٠٠٠٠٠١-a-1' }, 'mavedb');
+
 // allowed name lists (parity tables)
 assert.deepStrictEqual(Array.from(S.LAYERS), ['ptm', 'var', 'site', 'mutag', 'dom', 'lig', 'prt', 'kb']);
 assert.ok(S.COLOURS.includes('clinvar') && S.COLOURS.includes('frequency') && S.COLOURS.includes('dms'));

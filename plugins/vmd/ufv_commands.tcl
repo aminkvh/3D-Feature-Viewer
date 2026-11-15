@@ -2728,7 +2728,10 @@ proc ::ufv::share::apply {view} {
     foreach l [dict get $st layers] {
         if {$l eq "var" && $q ne ""} { ufv_show_annotations $mol $l all set -search $q } else { ufv_show_annotations $mol $l all set }
     }
-    if {[dict get $st focus] ne ""} { ufv_focus [dict get $st focus] $mol }
+    set seqlen [expr {[info exists ::ufv::ann($uid)] && [dict exists $::ufv::ann($uid) sequence] ? [string length [dict get $::ufv::ann($uid) sequence]] : 0}]
+    if {[dict get $st focus] ne "" && $seqlen && [dict get $st focus] > $seqlen} {
+        lappend notes "focus [dict get $st focus] is beyond the sequence ($seqlen residues)"
+    } elseif {[dict get $st focus] ne ""} { ufv_focus [dict get $st focus] $mol }
     ::ufv::status "mol $mol: state applied ([dict get $match key], $col colouring, layers [expr {[llength [dict get $st layers]] ? [join [dict get $st layers] ,] : {none}}]\
         [expr {$q ne {} ? "; query $q" : {}}][expr {[dict get $st focus] ne {} ? "; focus [dict get $st focus]" : {}}])."
     ::ufv::share::_notes $notes

@@ -103,6 +103,34 @@ class StateTests(unittest.TestCase):
         self.assertEqual(core.STATE_SOURCES, ("AlphaFold", "PDB", "ProtVar-complex"))
         self.assertIn("clinvar", core.STATE_COLOURS)
 
+    def test_rounding_ties_like_tofixed(self):
+        self.assertEqual(core.state_validate({"v": 1, "acc": "P04637", "pocketQ": 0.03125})["pocketQ"], 0.0313)
+        self.assertEqual(core.state_validate({"v": 1, "acc": "P04637", "nearby": 3.03125})["nearby"], 3.0313)
+        self.assertEqual(core.state_validate({"v": 1, "acc": "P04637", "confidenceFade": 1.005})["confidenceFade"], 1.005)
+        self.assertEqual(core.state_validate({"v": 1, "acc": "P04637", "confidenceFade": 2.5})["confidenceFade"], 2.5)
+
+    def test_hostile_input_is_valueerror(self):
+        deep = base64.urlsafe_b64encode(b"[" * 6000).decode().rstrip("=")
+        with self.assertRaises(ValueError) as cm:
+            core.state_decode(deep)
+        self.assertIn("payload", str(cm.exception))
+        big = base64.urlsafe_b64encode(('{"v":' + "9" * 400 + ',"acc":"P04637"}').encode()).decode().rstrip("=")
+        with self.assertRaises(core.UnsupportedStateVersion) as cm:
+            core.state_decode(big)
+        self.assertEqual(str(cm.exception), "unsupported state version (invalid) (this build reads version 1)")
+        for v, shown in ((2.5, "(invalid)"), ("x", "(missing)"), (2, "2")):
+            with self.assertRaises(core.UnsupportedStateVersion) as cm:
+                core.state_validate({"v": v, "acc": "P04637"})
+            self.assertEqual(str(cm.exception), "unsupported state version %s (this build reads version 1)" % shown)
+        p = os.path.join(tempfile.mkdtemp(), "deep.json")
+        with open(p, "w") as fh:
+            fh.write("[" * 6000)
+        with self.assertRaises(ValueError):
+            core.state_load_file(p)
+        with self.assertRaises(ValueError) as cm:
+            core.state_validate({"v": 1, "acc": "P04637", "mavedb": "urn:mavedb:" + "٠" * 7 + "١-a-1"})
+        self.assertIn("mavedb", str(cm.exception))
+
     def test_file_roundtrip(self):
         p = os.path.join(tempfile.mkdtemp(), "s.json")
         core.state_save_file(p, FX)

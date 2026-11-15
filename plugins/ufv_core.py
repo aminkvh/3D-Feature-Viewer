@@ -9833,20 +9833,26 @@ STATE_VARIANT_PROFILES = ("consequence", "disease", "provenance", "frequency", "
 STATE_CARTOON = {"plddt": "plddt", "bfactor": "bfactor", "topology": "topology", "hotspots": "hotspots",
                  "distantContacts": "contacthubs", "alphaMissense": "alphamissense", "residueBurden": "burden",
                  "prism": "pockets", "dms": "dms"}
-_RE_STATE_ACC = re.compile(r"(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})")
-_RE_STATE_ISOFORM = re.compile(r"([A-Z0-9]{6,10})-[0-9]{1,3}")
-_RE_STATE_URN = re.compile(r"urn:mavedb:\d{8}-[A-Za-z0-9]{1,16}-\d{1,6}")
-_RE_STATE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
-_RE_STATE_CHAIN = re.compile(r"[A-Za-z0-9]{1,4}")
-_RE_STATE_QUERY = re.compile(r"[\x20-\x7e]*")
-_RE_STATE_B64U = re.compile(r"[A-Za-z0-9_-]*")
+_A = re.ASCII          # ASCII-only classes, like JavaScript (\d would match other scripts' digits)
+_RE_STATE_ACC = re.compile(r"(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})", _A)
+_RE_STATE_ISOFORM = re.compile(r"([A-Z0-9]{6,10})-[0-9]{1,3}", _A)
+_RE_STATE_URN = re.compile(r"urn:mavedb:[0-9]{8}-[A-Za-z0-9]{1,16}-[0-9]{1,6}", _A)
+_RE_STATE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,64}", _A)
+_RE_STATE_CHAIN = re.compile(r"[A-Za-z0-9]{1,4}", _A)
+_RE_STATE_QUERY = re.compile(r"[\x20-\x7e]*", _A)
+_RE_STATE_B64U = re.compile(r"[A-Za-z0-9_-]*", _A)
 
 
 class UnsupportedStateVersion(ValueError):
     def __init__(self, v=None):
-        num = isinstance(v, (int, float)) and not isinstance(v, bool)
-        ValueError.__init__(self, "unsupported state version %s (this build reads version %d)"
-                            % (("%g" % v) if num else "(missing)", STATE_VERSION))
+        # same text as share.js: a non-number is "(missing)", a number that is not a plain integer below 1e15 is "(invalid)"
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            shown = "(missing)"
+        elif v == v and abs(v) < 1e15 and v == int(v):
+            shown = str(int(v))
+        else:
+            shown = "(invalid)"
+        ValueError.__init__(self, "unsupported state version %s (this build reads version %d)" % (shown, STATE_VERSION))
 
 
 def _state_fail(key, why):
@@ -9856,7 +9862,8 @@ def _state_fail(key, why):
 def _state_num(v, key, lo, hi):
     if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")) or v < lo or v > hi:
         _state_fail(key, "must be a number %g..%g" % (lo, hi))
-    r = round(float(v), 4)
+    from decimal import Decimal, ROUND_HALF_UP        # = JavaScript toFixed(4): exact binary value, ties up
+    r = float(Decimal(float(v)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
     return int(r) if r == int(r) else r
 
 
@@ -9985,7 +9992,7 @@ def state_decode(payload, note=None):
         raise ValueError("invalid state payload: not base64url")
     try:
         obj = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)).decode("utf-8"), parse_constant=_state_no_const)
-    except ValueError:
+    except (ValueError, RecursionError, TypeError, OverflowError):
         raise ValueError("invalid state payload: not valid UTF-8 JSON")
     if not isinstance(obj, dict):
         _state_fail("state", "must be an object")
@@ -10030,7 +10037,7 @@ def state_load_file(path):
     with open(path, encoding="utf-8") as fh:
         try:
             obj = json.loads(fh.read(), parse_constant=_state_no_const)
-        except ValueError:
+        except (ValueError, RecursionError, TypeError, OverflowError):
             raise ValueError("invalid state: %s is not valid JSON" % os.path.basename(path))
     return state_validate(obj)
 
