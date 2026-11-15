@@ -45,7 +45,7 @@ Annotate a structure / trajectory YOU already loaded
     ufv_domains traj         # colour the cartoon by domain / region / repeat
     ufv_topology traj        # colour by membrane topology
     ufv_alphamissense traj   # colour by mean AlphaMissense pathogenicity
-    ufv_variants traj, , all, clinvar, AD1;CAA, disease   # filters + colour profile (consequence|disease|provenance|frequency|substitution)
+    ufv_variants traj, , all, clinvar, AD1;CAA, disease   # filters + colour profile (consequence|disease|provenance|frequency|clinvar|substitution)
     ufv_diseases             # disease summary (palette colours, counts)
     ufv_hotspots / ufv_contacthubs / ufv_pockets traj      # extension-exact analyses (mulberry32, all-source
     ufv_pocket_q 0.2         #   Brandes, PAE-gated pockets); pocket sensitivity recolours from cache
@@ -1203,7 +1203,7 @@ def ufv_ptms(obj=None, uid=None):
     _ann_set(obj, uid, "ptm", [r["id"] for r in ann_rows(ann, "ptm")])     # = check every PTM row
     _ann_apply(obj, uid, ("ptm",))
     print("[UFV] %s: PTM layer on (%d categories)." % (obj, len({p["color"] for p in ann["ptms"]})))
-VARIANT_COLOR_PROFILES = ("consequence", "disease", "provenance", "frequency", "substitution")
+VARIANT_COLOR_PROFILES = ("consequence", "disease", "provenance", "frequency", "clinvar", "substitution")
 
 
 @_undo_paused
@@ -1213,8 +1213,8 @@ def ufv_variants(obj=None, uid=None, only="pathogenic", provenance=None, disease
     may list several (space separated): pathogenic | benign | uncertain | deleterious | all (default
     pathogenic). `provenance`: any of reviewed / clinvar / cancer / population / other / large (default
     all). `disease`: disease labels separated by ';' (default all; 'none' hides all). `color` =
-    consequence | disease | provenance | frequency | substitution (the extension's colour profiles;
-    disease = first active disease's palette colour; frequency = gnomAD allele-frequency bin)."""
+    consequence | disease | provenance | frequency | clinvar | substitution (the extension's colour profiles;
+    disease = first active disease's palette colour; frequency = gnomAD allele-frequency bin; clinvar = ClinVar review stars)."""
     obj = _resolve_object(obj)
     uid = _resolve_uid(uid, obj)
     ann = fetch_annotations(uid)
@@ -5790,6 +5790,7 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                 self.ann_search.setText(ann_query_set(self.ann_search.text(), "reviewed", on)); self._apply_search()
             a.triggered.connect(rev)
             for key, title, toks, cats in (("af", "Allele frequency (gnomAD)", ANN_AF_TOKENS, AF_COLORS),
+                                           ("cv", "ClinVar review (stars)", ANN_CV_TOKENS, CV_COLORS),
                                            ("sub", "Substitution type", ANN_SUB_TOKENS, SUBST_COLORS)):
                 sm = menu.addMenu(title if fac[key] is None else "%s (%d of %d)" % (title, len(fac[key]), len(toks)))
                 for tok, (lbl, hexc) in zip(toks, cats.items()):

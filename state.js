@@ -37,6 +37,7 @@ const UFVState = (() => {
         activeProvenances: new Set(),
         activeAfBins: new Set(),
         activeSubstClasses: new Set(),
+        activeCvBins: new Set(),
         activeDiseases: null,
         variantPtmCats: new Set(), // PTM categories co-displayed in the Disease & Variants view
         scrapedDiseases: [],
@@ -74,6 +75,7 @@ const UFVState = (() => {
         state.activeProvenances = new Set();
         state.activeAfBins = new Set();
         state.activeSubstClasses = new Set();
+        state.activeCvBins = new Set();
         state.activeDiseases = null;
         state.variantPtmCats = new Set();
         state.scrapedDiseases = [];

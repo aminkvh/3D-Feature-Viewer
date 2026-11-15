@@ -87,6 +87,16 @@ const DataProcessor = {
         'Common (≥1%)':           { color: '#0072b2' },
     },
 
+    // ---- ClinVar review status on the official star scale (max over a variant's assertions) ----
+    CLINVAR_CATEGORIES: {
+        '4★ practice guideline':             { color: '#08306b' },
+        '3★ expert panel':                   { color: '#2171b5' },
+        '2★ multiple submitters':            { color: '#6baed6' },
+        '1★ single submitter / conflicting': { color: '#c6dbef' },
+        '0★ no assertion criteria':          { color: '#f0f0f0' },
+        'Not in ClinVar':                    { color: '#bdbdbd' },
+    },
+
     // ---- Substitution class: physico-chemical character of the wild-type → mutant change ----
     SUBST_CATEGORIES: {
         'Stop gained':             { color: '#a1887f' },
@@ -500,6 +510,8 @@ const DataProcessor = {
                 alphaMissenseScore: impact.alphaMissenseScore,
                 gnomadAf:         impact.gnomadAf,
                 afBin:            this._classifyAf(impact.gnomadAf),
+                clinvarStars:     impact.clinvarStars,
+                cvBin:            this._clinvarBin(impact.clinvarStars),
                 substClass:       this._classifySubstitution(f.wildType, f.alternativeSequence),
                 genomicLocation:  impact.genomicLocation,
                 xrefs:            f.xrefs || [],
@@ -555,6 +567,28 @@ const DataProcessor = {
         if (af < 1e-4) return 'Ultra-rare (<0.01%)';
         if (af < 1e-2) return 'Rare (0.01–1%)';
         return 'Common (≥1%)';
+    },
+
+    /** Official ClinVar stars for review-status strings: max over assertions; null when there are none. */
+    _clinvarStars(statuses) {
+        let best = null;
+        (statuses || []).forEach(raw => {
+            const t = String(raw || '').trim().toLowerCase();
+            if (!t) return;
+            let n = 0; // unknown non-empty strings count as 0
+            if (t.includes('practice guideline')) n = 4;
+            else if (t.includes('reviewed by expert panel')) n = 3;
+            else if (t.includes('no assertion') || t.includes('no classification')) n = 0;
+            else if (t.includes('conflicting')) n = 1;
+            else if (t.includes('multiple submitters')) n = 2;
+            else if (t.includes('single submitter')) n = 1;
+            if (best === null || n > best) best = n;
+        });
+        return best;
+    },
+
+    _clinvarBin(stars) {
+        return Object.keys(this.CLINVAR_CATEGORIES)[stars === null || stars === undefined ? 5 : 4 - stars];
     },
 
     // First matching rule wins, ordered by expected structural severity.
@@ -676,6 +710,7 @@ const DataProcessor = {
         return {
             clinVarSignificance: sigs.map(s => s.type).filter(Boolean).join(', '),
             clinVarReviewStatus: sigs.map(s => s.reviewStatus || s.review_status).filter(Boolean).join(', '),
+            clinvarStars: this._clinvarStars(sigs.map(s => s.reviewStatus || s.review_status)),
             rsIds: Array.from(rsIds),
             alphaMissenseScore,
             gnomadAf,
@@ -749,12 +784,13 @@ const DataProcessor = {
      *  variant whose value is a KNOWN category; a missing or uncategorised value is never filtered out
      *  (so disease variants with no consequence/provenance still appear). An empty disease set shows
      *  nothing (additive model). */
-    filterVariants(variants, activeConsequences, activeProvenances, activeDiseases, activeAfBins = null, activeSubstClasses = null) {
+    filterVariants(variants, activeConsequences, activeProvenances, activeDiseases, activeAfBins = null, activeSubstClasses = null, activeCvBins = null) {
         return variants.filter(v => {
             if (this.CONSEQUENCE_CATEGORIES[v.consequence] && !activeConsequences.has(v.consequence)) return false;
             if (this.PROVENANCE_CATEGORIES[v.provenance] && !activeProvenances.has(v.provenance)) return false;
             if (activeAfBins && this.AF_CATEGORIES[v.afBin] && !activeAfBins.has(v.afBin)) return false;
             if (activeSubstClasses && this.SUBST_CATEGORIES[v.substClass] && !activeSubstClasses.has(v.substClass)) return false;
+            if (activeCvBins && this.CLINVAR_CATEGORIES[v.cvBin] && !activeCvBins.has(v.cvBin)) return false;
             if (activeDiseases) {
                 return (v.diseases || []).some(d => activeDiseases.has(d));
             }

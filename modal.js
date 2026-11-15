@@ -150,6 +150,7 @@ const UFVModal = (() => {
                         <div class="ufv-collapsible"><div class="ufv-collapsible-hdr" id="ufv-prov-toggle"><span class="ufv-collapsible-chevron">&#9654;</span><span>Provenance</span><div class="ufv-section-actions"><button class="ufv-section-btn" id="ufv-prov-all">All</button><button class="ufv-section-btn" id="ufv-prov-none">None</button><button class="ufv-section-btn ufv-brush-btn" id="ufv-brush-prov" title="Colour by source">C</button></div></div><div class="ufv-collapsible-body ufv-collapsed" id="ufv-prov-body"><div id="ufv-prov-list"></div></div></div>
                         <div class="ufv-collapsible"><div class="ufv-collapsible-hdr" id="ufv-cons-toggle"><span class="ufv-collapsible-chevron">&#9654;</span><span>Consequence</span><div class="ufv-section-actions"><button class="ufv-section-btn" id="ufv-cons-all">All</button><button class="ufv-section-btn" id="ufv-cons-none">None</button><button class="ufv-section-btn ufv-brush-btn" id="ufv-brush-dis" title="Colour by consequence">C</button></div></div><div class="ufv-collapsible-body ufv-collapsed" id="ufv-cons-body"><div id="ufv-cons-list"></div></div></div>
                         <div class="ufv-collapsible"><div class="ufv-collapsible-hdr" id="ufv-af-toggle"><span class="ufv-collapsible-chevron">&#9654;</span><span>Allele frequency <span class="ufv-section-source">— gnomAD</span></span><div class="ufv-section-actions"><button class="ufv-section-btn" id="ufv-af-all">All</button><button class="ufv-section-btn" id="ufv-af-none">None</button><button class="ufv-section-btn ufv-brush-btn" id="ufv-brush-af" title="Colour by gnomAD allele frequency">C</button></div></div><div class="ufv-collapsible-body ufv-collapsed" id="ufv-af-body"><div id="ufv-af-list"></div></div></div>
+                        <div class="ufv-collapsible"><div class="ufv-collapsible-hdr" id="ufv-cv-toggle"><span class="ufv-collapsible-chevron">&#9654;</span><span>ClinVar review <span class="ufv-section-source">— stars</span></span><div class="ufv-section-actions"><button class="ufv-section-btn" id="ufv-cv-all">All</button><button class="ufv-section-btn" id="ufv-cv-none">None</button><button class="ufv-section-btn ufv-brush-btn" id="ufv-brush-cv" title="Colour by ClinVar review stars">C</button></div></div><div class="ufv-collapsible-body ufv-collapsed" id="ufv-cv-body"><div id="ufv-cv-list"></div></div></div>
                         <div class="ufv-collapsible"><div class="ufv-collapsible-hdr" id="ufv-subst-toggle"><span class="ufv-collapsible-chevron">&#9654;</span><span>Substitution type</span><div class="ufv-section-actions"><button class="ufv-section-btn" id="ufv-subst-all">All</button><button class="ufv-section-btn" id="ufv-subst-none">None</button><button class="ufv-section-btn ufv-brush-btn" id="ufv-brush-subst" title="Colour by physico-chemical change of the substitution">C</button></div></div><div class="ufv-collapsible-body ufv-collapsed" id="ufv-subst-body"><div id="ufv-subst-list"></div></div></div>
                         <div class="ufv-collapsible ufv-hidden" id="ufv-vptm-section"><div class="ufv-collapsible-hdr" id="ufv-vptm-toggle"><span class="ufv-collapsible-chevron">&#9654;</span><span>PTM sites</span><div class="ufv-section-actions"><button class="ufv-section-btn" id="ufv-vptm-all">All</button><button class="ufv-section-btn" id="ufv-vptm-none">None</button><button class="ufv-section-btn ufv-brush-btn" id="ufv-brush-vptm" title="Colour by PTM type">C</button></div></div><div class="ufv-collapsible-body ufv-collapsed" id="ufv-vptm-body"><div id="ufv-vptm-list"></div></div></div>
                         <div class="ufv-collapsible ufv-hidden" id="ufv-sites-section-var"><div class="ufv-collapsible-hdr" id="ufv-sites-var-toggle"><span class="ufv-collapsible-chevron">&#9654;</span><span>Sites</span><div class="ufv-section-actions"><button class="ufv-section-btn" id="ufv-sites-var-all">All</button><button class="ufv-section-btn" id="ufv-sites-var-none">None</button><button class="ufv-section-btn ufv-brush-btn" id="ufv-brush-vsite" title="Colour by consequence">C</button></div></div><div class="ufv-collapsible-body ufv-collapsed" id="ufv-sites-var-body"><div id="ufv-sites-var-list"></div></div></div>
@@ -313,7 +314,7 @@ const UFVModal = (() => {
         byId('ufv-dis-toggle').addEventListener('click', e => { if (!e.target.closest('button')) toggleCollapsible('ufv-dis-body', 'ufv-dis-toggle'); });
         byId('ufv-prov-toggle').addEventListener('click', e => { if (!e.target.closest('button')) toggleCollapsible('ufv-prov-body', 'ufv-prov-toggle'); });
         byId('ufv-cons-toggle').addEventListener('click', e => { if (!e.target.closest('button')) toggleCollapsible('ufv-cons-body', 'ufv-cons-toggle'); });
-        [['af', 'afBin'], ['subst', 'substClass']].forEach(([k, dim]) => {
+        [['af', 'afBin'], ['cv', 'cvBin'], ['subst', 'substClass']].forEach(([k, dim]) => {
             byId(`ufv-${k}-toggle`).addEventListener('click', e => { if (!e.target.closest('button')) toggleCollapsible(`ufv-${k}-body`, `ufv-${k}-toggle`); });
             byId(`ufv-${k}-all`).addEventListener('click', () => varSectionSetAll(dim, true));
             byId(`ufv-${k}-none`).addEventListener('click', () => varSectionSetAll(dim, false));
@@ -1333,6 +1334,7 @@ const UFVModal = (() => {
         byId('ufv-brush-dis')?.classList.toggle('active', isCons);
         byId('ufv-brush-prov')?.classList.toggle('active', isProv);
         byId('ufv-brush-af')?.classList.toggle('active', sc && _colorProfile === 'afBin');
+        byId('ufv-brush-cv')?.classList.toggle('active', sc && _colorProfile === 'cvBin');
         byId('ufv-brush-subst')?.classList.toggle('active', sc && _colorProfile === 'substClass');
         byId('ufv-brush-vsite')?.classList.toggle('active', isSites);
         // Dynamically-built section C buttons (feature/PTM windows) — tagged with data-profile.
@@ -1949,7 +1951,7 @@ const UFVModal = (() => {
         const mode = getColorMode();
         // Additive AND filter across the three axes, PLUS any variants force-shown via an individual
         // disease-dropdown row (those render even when their disease axis is off), MINUS hidden ones.
-        const _base = DataProcessor.filterVariants(s.variants, s.activeConsequences, s.activeProvenances, s.activeDiseases, s.activeAfBins, s.activeSubstClasses);
+        const _base = DataProcessor.filterVariants(s.variants, s.activeConsequences, s.activeProvenances, s.activeDiseases, s.activeAfBins, s.activeSubstClasses, s.activeCvBins);
         const _baseKeys = new Set(_base.map(variantKey));
         const _forced = _forcedVariantKeys.size
             ? s.variants.filter(v => _forcedVariantKeys.has(variantKey(v)) && !_baseKeys.has(variantKey(v)))
@@ -3020,7 +3022,8 @@ const UFVModal = (() => {
                 // Evidence rows (Review / dbSNP / gnomAD AF / Genomic) — hidden until the evidence
                 // toggle is on. Marked with a class so the toggle can flip them without a re-render.
                 const evi = (label, value, color) => { const r = row(label, value, color); r.classList.add('ufv-var-evidence'); if (!_showVarEvidence) r.style.display = 'none'; vblock.appendChild(r); };
-                if (v.clinVarReviewStatus) evi('Review', v.clinVarReviewStatus);
+                if (v.clinVarReviewStatus) evi('Review', Number.isFinite(v.clinvarStars)
+                    ? `${'★'.repeat(v.clinvarStars)}${'☆'.repeat(4 - v.clinvarStars)} (${v.clinVarReviewStatus})` : v.clinVarReviewStatus);
                 if (v.rsIds?.length) evi('dbSNP', v.rsIds.join(', '));
                 if (Number.isFinite(v.gnomadAf)) {
                     const af = v.gnomadAf;
@@ -4749,6 +4752,7 @@ const UFVModal = (() => {
         consequence: { set: 'activeConsequences', list: 'ufv-cons-list',  cats: DataProcessor.CONSEQUENCE_CATEGORIES },
         provenance:  { set: 'activeProvenances',  list: 'ufv-prov-list',  cats: DataProcessor.PROVENANCE_CATEGORIES },
         afBin:       { set: 'activeAfBins',       list: 'ufv-af-list',    cats: DataProcessor.AF_CATEGORIES },
+        cvBin:       { set: 'activeCvBins',       list: 'ufv-cv-list',    cats: DataProcessor.CLINVAR_CATEGORIES },
         substClass:  { set: 'activeSubstClasses', list: 'ufv-subst-list', cats: DataProcessor.SUBST_CATEGORIES },
     };
     function initVariantAxes(s) {

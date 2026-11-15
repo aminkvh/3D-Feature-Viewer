@@ -57,22 +57,10 @@ function mockViewer(caAtoms) {
 // AlphaFold-like structure stub for computeHotspots (resi == uniPos for AlphaFold)
 const AF_STRUCTURE = { source: 'AlphaFold', chainIds: null, chainId: null, mappedRanges: [] };
 
-// ClinVar review-star rating, official scale (ncbi.nlm.nih.gov/clinvar/docs/review_status):
-// practice guideline 4; expert panel 3; multiple submitters, no conflicts 2; single submitter or
-// conflicting 1; no assertion criteria / no classification 0.
-function reviewStars(statusStr) {
-    if (!statusStr) return 0;
-    const s = statusStr.toLowerCase();
-    if (s.includes('practice guideline')) return 4;
-    if (s.includes('reviewed by expert panel')) return 3;
-    if (s.includes('multiple submitters') && !s.includes('conflict')) return 2;
-    if (s.includes('criteria provided')) return 1;
-    return 0;
-}
-
-// Maximum star rating across all ClinVar significance entries for a variant
+// ClinVar review stars: one definition, DataProcessor._clinvarStars (official scale; extractVariants stores the
+// max over a variant's assertions as variant.clinvarStars, null = no ClinVar review status -> 0 here).
 function maxStars(variant) {
-    return Math.max(0, ...(variant.clinVarReviewStatus || '').split(',').map(s => reviewStars(s.trim())));
+    return variant.clinvarStars ?? 0;
 }
 
 // ================================================================

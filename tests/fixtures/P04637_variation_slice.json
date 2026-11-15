@@ -1,4 +1,5 @@
 {
+  "expected": {"clinvarStars_ge2": 4},
  "accession": "P04637",
  "entryName": "P53_HUMAN",
  "proteinName": "Cellular tumor antigen p53",

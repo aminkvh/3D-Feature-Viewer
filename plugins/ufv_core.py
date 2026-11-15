@@ -205,6 +205,14 @@ SUBST_COLORS = {         # data.js SUBST_CATEGORIES: physico-chemical character 
     "Conservative": "#0072b2",
     "Other (indel / complex)": "#9e9e9e",
 }
+CV_COLORS = {            # data.js CLINVAR_CATEGORIES: ClinVar review status on the official star scale
+    "4★ practice guideline": "#08306b",
+    "3★ expert panel": "#2171b5",
+    "2★ multiple submitters": "#6baed6",
+    "1★ single submitter / conflicting": "#c6dbef",
+    "0★ no assertion criteria": "#f0f0f0",
+    "Not in ClinVar": "#bdbdbd",
+}
 CUSTOM_PALETTE = ["#0072b2", "#e69f00", "#009e73", "#cc79a7", "#56b4e9", "#d55e00", "#f0e442", "#999999"]
 
 
@@ -217,6 +225,45 @@ def _classify_af(af):
     if af < 1e-2:
         return "Rare (0.01–1%)"
     return "Common (≥1%)"
+
+
+def _clinvar_stars(statuses):
+    """data.js _clinvarStars: official ClinVar stars (max over assertions); None when there are none.
+    Specific phrases first ('criteria provided' is a substring of every non-zero status); unknown -> 0."""
+    best = None
+    for raw in statuses or []:
+        t = str(raw or "").strip().lower()
+        if not t:
+            continue
+        if "practice guideline" in t:
+            n = 4
+        elif "reviewed by expert panel" in t:
+            n = 3
+        elif "no assertion" in t or "no classification" in t:
+            n = 0
+        elif "conflicting" in t:
+            n = 1
+        elif "multiple submitters" in t:
+            n = 2
+        elif "single submitter" in t:
+            n = 1
+        else:
+            n = 0
+        if best is None or n > best:
+            best = n
+    return best
+
+
+def _clinvar_bin(stars):
+    """data.js _clinvarBin: star count (or None) -> CV_COLORS label."""
+    return list(CV_COLORS)[5 if stars is None else 4 - stars]
+
+
+def _stars_text(stars, status):
+    """'★★★☆ (reviewed by expert panel)' (the extension's evidence row)."""
+    if stars is None:
+        return status
+    return "%s%s (%s)" % ("★" * stars, "☆" * (4 - stars), status)
 
 
 def _classify_substitution(wt, mt):
@@ -775,6 +822,7 @@ def _extract_variants(variation, am_map):
                 if "alphamissense" in lab and sc == sc and abs(sc) != float("inf"):
                     am = sc
         sigs = f.get("clinicalSignificances") or []
+        cvs = _clinvar_stars([x.get("reviewStatus") or x.get("review_status") for x in sigs])
         rs = []
         for x in (f.get("xrefs") or []):
             val = x.get("id") or x.get("name") or x.get("value") or ""
@@ -806,6 +854,8 @@ def _extract_variants(variation, am_map):
             "alphaMissense": am,
             "gnomad": _gnomad_af(f),
             "afBin": _classify_af(_gnomad_af(f)),
+            "clinvarStars": cvs,
+            "cvBin": _clinvar_bin(cvs),
             "substClass": _classify_substitution(f.get("wildType"), f.get("alternativeSequence")),
             "genomic": _genomic_hgvs(f),
         })
@@ -3447,6 +3497,8 @@ def _variant_colorer(ann, color="consequence", diseases=None):
         return lambda v: PROVENANCE_COLORS.get(v.get("provenance"), UNCLASSIFIED_COLOR)
     if color.startswith("fre") or color.startswith("af"):
         return lambda v: AF_COLORS.get(v.get("afBin"), UNCLASSIFIED_COLOR)
+    if color.startswith("cli") or color.startswith("cv") or color.startswith("rev") or color.startswith("star"):
+        return lambda v: CV_COLORS.get(v.get("cvBin"), UNCLASSIFIED_COLOR)
     if color.startswith("sub"):
         return lambda v: SUBST_COLORS.get(v.get("substClass"), UNCLASSIFIED_COLOR)
     return lambda v: v.get("consequenceColor") or UNCLASSIFIED_COLOR
@@ -4568,7 +4620,7 @@ def _residue_csv_text(ann, obj=None, protvar_by_pos=None, chains=(), hot=None, h
     am_map = ann.get("amMap") or {}
 
     ptm_by_pos, disease_by_pos, site_by_pos = {}, {}, {}
-    nvar, npath, gnomad = {}, {}, {}
+    nvar, npath, gnomad, cvstars = {}, {}, {}, {}
     for p in ann["ptms"]:
         for pos in (p["position"], p.get("endPosition")):
             if pos:
@@ -4578,6 +4630,8 @@ def _residue_csv_text(ann, obj=None, protvar_by_pos=None, chains=(), hot=None, h
         nvar[pos] = nvar.get(pos, 0) + 1
         if "pathogenic" in ("%s %s" % (v.get("consequence") or "", v.get("clinVar") or "")).lower():
             npath[pos] = npath.get(pos, 0) + 1
+        if v.get("clinvarStars") is not None:
+            cvstars[pos] = max(cvstars.get(pos, 0), v["clinvarStars"])
         af = v.get("gnomad")
         if isinstance(af, (int, float)) and af == af and abs(af) != float("inf"):
             gnomad[pos] = max(gnomad.get(pos, 0.0), af)
@@ -4626,7 +4680,7 @@ def _residue_csv_text(ann, obj=None, protvar_by_pos=None, chains=(), hot=None, h
     prox_headers = ["ptm_variant_tier", "nearest_variant_to_ptm", "ptm_variant_distance_A",
                     "nearby_variant_count_8A", "nearby_pathogenic_count_8A"]
     feat_headers = ["site", "site_active", "site_binding", "site_metal", "mutagenesis",
-                    "n_variants", "n_pathogenic", "gnomad_max_af"]
+                    "n_variants", "n_pathogenic", "gnomad_max_af", "clinvar_stars"]
     head = (["ptm_" + safe(c) for c in ptm_cats] + ["disease_" + safe(d) for d in diseases]
             + feat_headers + pv_headers + ["am_avg_score", "am_max_score", "am_n_subs"])
     if multi:
@@ -4673,10 +4727,11 @@ def _residue_csv_text(ann, obj=None, protvar_by_pos=None, chains=(), hot=None, h
             parts.append(onehot(ptm_cats, ptm_by_pos.get(pos), zero_ptm))
         if diseases:
             parts.append(onehot(diseases, disease_by_pos.get(pos), zero_dis))
-        parts.append("%d,%d,%d,%d,%d,%d,%d,%s" % (
+        parts.append("%d,%d,%d,%d,%d,%d,%d,%s,%s" % (
             1 if sc else 0, 1 if sc and "active" in sc else 0, 1 if sc and "binding" in sc else 0,
             1 if sc and "metal" in sc else 0, 1 if pos in mut_pos else 0,
-            nvar.get(pos, 0), npath.get(pos, 0), _js_exp3(af) if af is not None else ""))
+            nvar.get(pos, 0), npath.get(pos, 0), _js_exp3(af) if af is not None else "",
+            cvstars.get(pos, "")))
         if protvar_by_pos:
             parts.append(",".join(str(x) for x in pv_cols(pos)))
         parts.append(am_csv.get(pos) or ",,")
@@ -4812,7 +4867,7 @@ def format_report_html(rep, expanded=False, protvar="off"):
                 if v.get("clinVar"):
                     row("ClinVar", esc(v["clinVar"]))
                 if v.get("clinVarReview"):
-                    row("Review", esc(v["clinVarReview"]))
+                    row("Review", esc(_stars_text(v.get("clinvarStars"), v["clinVarReview"])))
                 if v.get("rsIds"):
                     row("dbSNP", esc(", ".join(v["rsIds"])))
                 if v.get("genomic"):
@@ -6315,7 +6370,8 @@ def _vmd_annotations_build(uid, ann):
             "reviewed": bool(v.get("reviewed")), "diseases": list(dis),
             "dcolor": v.get("diseaseColor") or UNCLASSIFIED_COLOR, "am": v.get("alphaMissense"),
             "gnomad": v.get("gnomad"), "clinvar": v.get("clinVar") or "",
-            "af": _ANN_AF_OF.get(v.get("afBin"), ""), "sub": _ANN_SUB_OF.get(v.get("substClass"), ""),
+            "af": _ANN_AF_OF.get(v.get("afBin"), ""), "cv": _ANN_CV_OF.get(v.get("cvBin"), "none"),
+            "stars": v.get("clinvarStars"), "sub": _ANN_SUB_OF.get(v.get("substClass"), ""),
             "label": "%s%d%s  %s%s" % (wt, v["position"], mt, v.get("consequence") or "",
                                        (" — " + "; ".join(dis)) if dis else "")})
     return {
@@ -7821,13 +7877,15 @@ ANN_AF_TOKENS = ("absent", "ultrarare", "rare", "common")
 _ANN_AF_OF = dict(zip(AF_COLORS, ANN_AF_TOKENS))
 ANN_SUB_TOKENS = ("stop", "gpc", "charge", "hydrophobicity", "conservative", "complex")
 _ANN_SUB_OF = dict(zip(SUBST_COLORS, ANN_SUB_TOKENS))
+ANN_CV_TOKENS = ("4", "3", "2", "1", "0", "none")      # cv: facet; 'cv:2+' = at least 2 stars
+_ANN_CV_OF = dict(zip(CV_COLORS, ANN_CV_TOKENS))
 _ANN_TOKEN_ALIAS = {"af": {"nognomad": "absent", "ultra-rare": "ultrarare", "ultra": "ultrarare"},
                     "sub": {"nonsense": "stop", "gly": "gpc", "pro": "gpc", "cys": "gpc", "hydro": "hydrophobicity",
                             "indel": "complex", "other": "complex"}}
 _ANN_FACETS = {"cons": "cons", "consequence": "cons", "src": "src", "source": "src", "prov": "src",
                "provenance": "src", "dis": "dis", "disease": "dis", "cat": "cat", "category": "cat",
                "type": "cat", "pos": "pos", "position": "pos", "af": "af", "freq": "af", "frequency": "af",
-               "sub": "sub", "subst": "sub", "substitution": "sub"}
+               "sub": "sub", "subst": "sub", "substitution": "sub", "cv": "cv", "stars": "cv"}
 
 
 def _ann_tok(facet, v):
@@ -7835,6 +7893,16 @@ def _ann_tok(facet, v):
     toks = ANN_AF_TOKENS if facet == "af" else ANN_SUB_TOKENS
     v = _ANN_TOKEN_ALIAS[facet].get(v, v)
     return v if v in toks else next((t for t in toks if v and t.startswith(v)), None)
+def _ann_cv_toks(v):
+    """cv facet value ('3', '3+', 'none') -> set of tokens; N+ means N or more stars."""
+    v = (v or "").strip().lower()
+    if v in ("none", "no", "notinclinvar"):
+        return {"none"}
+    if len(v) == 2 and v[0] in "01234" and v[1] == "+":
+        return {t for t in ANN_CV_TOKENS if t.isdigit() and int(t) >= int(v[0])}
+    return {v} if v in ANN_CV_TOKENS else set()
+
+
 _ANN_ROWS_MEMO = {}          # (id(ann), cat) -> (ann, rows)   (ann-derived categories only)
 _RE_ANN_NUM = re.compile(r"^\d+$")
 _RE_ANN_RANGE = re.compile(r"^(\d+)\s*-\s*(\d+)$")
@@ -7879,6 +7947,7 @@ def _ann_build(ann, cat, extra=None):
             src = _ANN_SRC_OF.get(v.get("provenance"))
             afb = v.get("afBin") or _classify_af(v.get("gnomad"))
             sub = v.get("substClass") or _classify_substitution(wt, mt)
+            cvb = v.get("cvBin") or "Not in ClinVar"
             label = "%s%d%s · %s%s" % (wt, pos, mt, cons, (" · " + "; ".join(dis)) if dis else "")
             hay = " ".join(["variant variants", "%s%d%s" % (wt, pos, mt), cons, v.get("provenance") or "",
                             "large-scale" if src in ("cancer", "population", "other") else "", " ".join(dis),
@@ -7886,7 +7955,7 @@ def _ann_build(ann, cat, extra=None):
                             " ".join(v.get("rsIds") or []), afb, sub])
             rows.append(_ann_row("var:%d" % i, cat, pos, pos, label, v.get("consequenceColor"), hay, [pos],
                                  cons=_cons_token(cons) if cons in CONSEQUENCE_COLORS else None, src=src,
-                                 af=_ANN_AF_OF.get(afb), sub=_ANN_SUB_OF.get(sub),
+                                 af=_ANN_AF_OF.get(afb), sub=_ANN_SUB_OF.get(sub), cv=_ANN_CV_OF.get(cvb),
                                  dis=frozenset(x.lower() for x in list(dis) + list(v.get("diseaseIds") or [])),
                                  wt=wt.upper(), muts=frozenset([mt.upper()])))
     elif cat == "site":
@@ -8030,6 +8099,9 @@ def _ann_alt(text, qat, facet):
     if facet in ("af", "sub"):
         tok = _ann_tok(facet, lv) if lv != "none" else None
         return (lambda r, k=facet: tok is not None and r["f"].get(k) == tok), facet
+    if facet == "cv":
+        toks = _ann_cv_toks(lv)
+        return (lambda r: r["f"].get("cv") in toks), facet
     if facet == "cat":
         c = ann_category(lv)
         if c:
@@ -8118,6 +8190,8 @@ def _ann_vocab(rows):
                     add("af:" + r["f"]["af"])
                 if r["f"].get("sub"):
                     add("sub:" + r["f"]["sub"])
+                if r["f"].get("cv"):
+                    add("cv:" + r["f"]["cv"])
         for w in ("pathogenic", "likely", "benign", "uncertain", "deleterious", "uniprot", "clinvar", "large-scale",
                   "reviewed", "cancer", "population"):
             add(w, 0)
@@ -8197,7 +8271,7 @@ def ann_filter_query(tokens=None, provenances=None, diseases=None, reviewed_only
 def ann_query_facets(query):
     """Facet state of a query for the Filters menu: {cons, src, af, sub, dis: set of values (None = no term),
     reviewed: bool}. Only single-facet terms count (cons:a|b ...); 'src:reviewed' alone = reviewed-only."""
-    out = {"cons": None, "src": None, "af": None, "sub": None, "dis": None, "reviewed": False}
+    out = {"cons": None, "src": None, "af": None, "sub": None, "cv": None, "dis": None, "reviewed": False}
     for raw, alts in _ann_lex(query):
         text, qat = alts[0]
         i = text.find(":")
@@ -8205,7 +8279,7 @@ def ann_query_facets(query):
             continue
         fac = _ANN_FACETS[text[:i].lower()]
         vals = [text[i + 1:].strip()] + [t.strip() for t, _q in alts[1:]]
-        vals = [v for v in vals if v and v.lower() != "none"]
+        vals = [v for v in vals if v and v.lower() != ("nil" if fac == "cv" else "none")]   # cv:none = Not in ClinVar
         if fac == "src" and [v.lower() for v in vals] == ["reviewed"]:
             out["reviewed"] = True
         elif fac == "cons":
@@ -8214,6 +8288,8 @@ def ann_query_facets(query):
             out["src"] = {t for v in vals for t in _ANN_SRC_ALIAS.get(v.lower(), (v.lower(),))}
         elif fac in ("af", "sub"):
             out[fac] = {_ann_tok(fac, v.lower()) or v.lower() for v in vals}
+        elif fac == "cv":
+            out["cv"] = {t for v in vals for t in (_ann_cv_toks(v.lower()) or {v.lower()})}
         elif fac == "dis":
             out["dis"] = set(vals)
     return out
@@ -8236,11 +8312,12 @@ def ann_query_set(query, key, values):
             keep.append("src:reviewed")
     elif values is not None:
         vals = list(values)
-        allv = {"cons": ANN_CONS_TOKENS, "src": ANN_SRC_TOKENS, "af": ANN_AF_TOKENS, "sub": ANN_SUB_TOKENS}.get(key)
+        allv = {"cons": ANN_CONS_TOKENS, "src": ANN_SRC_TOKENS, "af": ANN_AF_TOKENS, "sub": ANN_SUB_TOKENS,
+                "cv": ANN_CV_TOKENS}.get(key)
         if allv is not None:
             vals = [t for t in allv if t in vals]
             if len(vals) < len(allv):
-                keep.append("%s:%s" % (key, "|".join(vals) if vals else "none"))
+                keep.append("%s:%s" % (key, "|".join(vals) if vals else ("nil" if key == "cv" else "none")))
         else:
             keep.append("dis:" + ("|".join(_ann_quote(v) for v in vals) if vals else "none"))
     return " ".join(keep)

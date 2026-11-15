@@ -748,7 +748,7 @@ proc ::ufv::variant_opts {argl} {
 }
 
 # ufv_variants ?pathogenic|deleterious|uncertain|benign|all ...? ?-provenance reviewed|clinvar|cancer|population|other|large?
-#              ?-disease "A;B"|none? ?-color consequence|disease|provenance|frequency|substitution? ?-reviewed? ?molid?
+#              ?-disease "A;B"|none? ?-color consequence|disease|provenance|frequency|clinvar|substitution? ?-reviewed? ?molid?
 # = check exactly the matching variant rows (the panel's list follows).
 proc ufv_variants {args} {
     lassign [::ufv::variant_opts $args] molid opts
@@ -819,6 +819,8 @@ namespace eval ::ufv::annot {
     variable unclassified #9e9e9e
     # allele-frequency / substitution tokens -> colours (ufv_core AF_COLORS / SUBST_COLORS = the extension's)
     variable afcol [dict create absent #d55e00 ultrarare #e69f00 rare #56b4e9 common #0072b2]
+    # ClinVar review stars token -> colour (ufv_core CV_COLORS = the extension's CLINVAR_CATEGORIES)
+    variable cvcol [dict create 4 #08306b 3 #2171b5 2 #6baed6 1 #c6dbef 0 #f0f0f0 none #bdbdbd]
     variable subcol [dict create stop #a1887f gpc #cc79a7 charge #d55e00 hydrophobicity #e69f00 conservative #0072b2 \
         complex #9e9e9e]
     if {![array exists rowcache]} { array set rowcache {} }
@@ -1076,7 +1078,7 @@ proc ::ufv::annot::apply_opts {mol cat opts} {
     }
     return [put $mol $cat [all_ids $mol $cat]]
 }
-# Variant colour profile of the panel (consequence | disease | provenance | frequency | substitution), redraws the
+# Variant colour profile of the panel (consequence | disease | provenance | frequency | clinvar | substitution), redraws the
 # checked variants.
 proc ::ufv::annot::var_color {mol profile} {
     set uid [_uid $mol]
@@ -1210,7 +1212,7 @@ proc ::ufv::annot::groups {mol cat ids} {
 }
 # one sphere per position, coloured by its most severe checked variant under the colour profile
 proc ::ufv::annot::_var_groups {mol a idx} {
-    variable sev; variable provcol; variable unclassified; variable afcol; variable subcol
+    variable sev; variable provcol; variable unclassified; variable afcol; variable cvcol; variable subcol
     set vc [::ufv::st::get $mol [list annvc [_uid $mol]] {}]
     set color [string tolower [expr {[dict exists $vc color] ? [dict get $vc color] : "consequence"}]]
     set dset [expr {[dict exists $vc diseases] ? [dict get $vc diseases] : "*"}]
@@ -1243,6 +1245,9 @@ proc ::ufv::annot::_var_groups {mol a idx} {
         } elseif {[string match fre* $color] || [string match af* $color]} {
             set t [expr {[dict exists $v af] ? [dict get $v af] : ""}]
             set hex [expr {[dict exists $afcol $t] ? [dict get $afcol $t] : $unclassified}]
+        } elseif {[string match cli* $color] || [string match cv* $color] || [string match star* $color]} {
+            set t [expr {[dict exists $v cv] ? [dict get $v cv] : "none"}]
+            set hex [expr {[dict exists $cvcol $t] ? [dict get $cvcol $t] : $unclassified}]
         } elseif {[string match sub* $color]} {
             set t [expr {[dict exists $v sub] ? [dict get $v sub] : ""}]
             set hex [expr {[dict exists $subcol $t] ? [dict get $subcol $t] : $unclassified}]

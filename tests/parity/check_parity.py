@@ -15,11 +15,12 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 PARITY = [
     ("AF_CATEGORIES", "AF_COLORS"),
     ("SUBST_CATEGORIES", "SUBST_COLORS"),
+    ("CLINVAR_CATEGORIES", "CV_COLORS"),
 ]
 # (classifier key in dump_js.js output, function in ufv_core.py)
-CLASSIFIERS = [("classifyAf", "_classify_af")]
+CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars")]
 # (key in ::ufv::gui::FACTOK, name in ufv_core.py)
-TOKEN_LISTS = [("af", "ANN_AF_TOKENS"), ("sub", "ANN_SUB_TOKENS")]
+TOKEN_LISTS = [("af", "ANN_AF_TOKENS"), ("sub", "ANN_SUB_TOKENS"), ("cv", "ANN_CV_TOKENS")]
 
 
 def load_core():

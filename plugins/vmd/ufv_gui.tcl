@@ -1866,7 +1866,7 @@ proc ::ufv::gui::_qfacet {text qat} {
     set i [string first : $text]
     if {$i > 0 && ($qat < 0 || $i < $qat)} {
         set f [string tolower [string range $text 0 $i-1]]
-        set fac {cons cons consequence cons src src source src prov src provenance src dis dis disease dis cat cat category cat type cat pos pos position pos af af freq af frequency af sub sub subst sub substitution sub}
+        set fac {cons cons consequence cons src src source src prov src provenance src dis dis disease dis cat cat category cat type cat pos pos position pos af af freq af frequency af sub sub subst sub substitution sub cv cv stars cv}
         if {[dict exists $fac $f]} { return [list [dict get $fac $f] [string range $text $i+1 end]] }
     }
     return ""
@@ -1875,7 +1875,7 @@ proc ::ufv::gui::_qfacet {text qat} {
 # reviewed 0/1
 proc ::ufv::gui::qfacets {q} {
     variable FACTOK
-    set out [dict create cons * src * af * sub * dis * reviewed 0]
+    set out [dict create cons * src * af * cv * sub * dis * reviewed 0]
     foreach t [qlex $q] {
         lassign $t raw alts
         lassign [lindex $alts 0] text qat
@@ -1884,7 +1884,8 @@ proc ::ufv::gui::qfacets {q} {
         lassign $fv fac first
         set vals [list [string trim $first]]
         foreach a [lrange $alts 1 end] { lappend vals [string trim [lindex $a 0]] }
-        set vals [lsearch -all -inline -not -regexp $vals {^(|[Nn][Oo][Nn][Ee])$}]
+        # cv:none is the "Not in ClinVar" token, so only cv:nil (the empty selection) is dropped for cv
+        set vals [lsearch -all -inline -not -regexp $vals [expr {$fac eq "cv" ? {^([Nn][Ii][Ll]|)$} : {^(|[Nn][Oo][Nn][Ee])$}}]]
         if {$fac eq "src" && [string tolower $vals] eq "reviewed"} { dict set out reviewed 1; continue }
         switch -- $fac {
             cons {
@@ -1920,13 +1921,23 @@ proc ::ufv::gui::qfacets {q} {
                 }
                 dict set out $fac $l
             }
+            cv {
+                set l {}
+                foreach x $vals {
+                    set x [string tolower $x]
+                    if {[regexp {^([0-4])\+$} $x -> n]} {
+                        foreach c {4 3 2 1 0} { if {$c >= $n} { lappend l $c } }
+                    } else { lappend l $x }
+                }
+                dict set out cv $l
+            }
             dis { dict set out dis $vals }
         }
     }
     return $out
 }
 # af: / sub: facet tokens and aliases (ufv_core ANN_AF_TOKENS / ANN_SUB_TOKENS / _ANN_TOKEN_ALIAS)
-set ::ufv::gui::FACTOK [dict create af {absent ultrarare rare common} \
+set ::ufv::gui::FACTOK [dict create af {absent ultrarare rare common}     cv {4 3 2 1 0 none} \
     sub {stop gpc charge hydrophobicity conservative complex} \
     alias {af {nognomad absent ultra-rare ultrarare ultra ultrarare}
            sub {nonsense stop gly gpc pro gpc cys gpc hydro hydrophobicity indel complex other complex}}]
@@ -1988,6 +1999,9 @@ proc ::ufv::gui::filters_post {} {
     foreach {key title items} {
         af "Allele frequency (gnomAD)" {absent "No gnomAD frequency" #d55e00 ultrarare "Ultra-rare (<0.01%)" #e69f00
             rare "Rare (0.01-1%)" #56b4e9 common "Common (>=1%)" #0072b2}
+        cv "ClinVar review (stars)" {4 "4 stars: practice guideline" #08306b 3 "3 stars: expert panel" #2171b5
+            2 "2 stars: multiple submitters" #6baed6 1 "1 star: single submitter / conflicting" #c6dbef
+            0 "0 stars: no assertion criteria" #f0f0f0 none "Not in ClinVar" #bdbdbd}
         sub "Substitution type" {stop "Stop gained" #a1887f gpc "Gly / Pro / Cys change" #cc79a7 charge "Charge change" #d55e00
             hydrophobicity "Hydrophobicity change" #e69f00 conservative "Conservative" #0072b2 complex "Other (indel / complex)" #9e9e9e}
     } {
@@ -2037,8 +2051,8 @@ proc ::ufv::gui::filters_post {} {
         set vc [::ufv::st::get $m0 [list annvc [::ufv::annot::_uid $m0]] {}]
         if {[dict exists $vc color]} { set cur [dict get $vc color] }
     }
-    foreach p {consequence disease provenance frequency substitution} { if {[string match [string range $p 0 2]* $cur]} { set v(vcolor) $p } }
-    foreach p {consequence disease provenance frequency substitution} {
+    foreach p {consequence disease provenance frequency clinvar substitution} { if {[string match [string range $p 0 2]* $cur]} { set v(vcolor) $p } }
+    foreach p {consequence disease provenance frequency clinvar substitution} {
         $m add radiobutton -label "  $p" -value $p -variable ::ufv::gui::v(vcolor) -command ::ufv::gui::filter_color
     }
     $m add separator
@@ -2058,7 +2072,7 @@ proc ::ufv::gui::filter_q {key} {
             set on {}; foreach t {uniprot clinvar cancer population other} { if {$v(fs,$t)} { lappend on $t } }
             set q [qset $v(filter) src $on]
         }
-        af - sub {
+        af - cv - sub {
             variable FACTOK
             set on {}; foreach t [dict get $FACTOK $key] { if {$v(f$key,$t)} { lappend on $t } }
             set q [qset $v(filter) $key $on]

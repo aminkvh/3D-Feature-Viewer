@@ -215,8 +215,9 @@ const UFVExport = (() => {
         });
         const mutByPos = new Set();
         (mutagenesis || []).forEach(mtg => { for (let p = mtg.position; p <= (mtg.endPosition || mtg.position); p++) mutByPos.add(p); });
-        const nVarByPos = new Map(), nPathByPos = new Map(), gnomadByPos = new Map();
+        const nVarByPos = new Map(), nPathByPos = new Map(), gnomadByPos = new Map(), cvStarsByPos = new Map();
         variants.forEach(v => {
+            if (Number.isFinite(v.clinvarStars)) cvStarsByPos.set(v.position, Math.max(cvStarsByPos.get(v.position) ?? 0, v.clinvarStars));
             nVarByPos.set(v.position, (nVarByPos.get(v.position) || 0) + 1);
             const path = `${v.consequence || ''} ${v.clinVarSignificance || ''}`.toLowerCase().includes('pathogenic');
             if (path) nPathByPos.set(v.position, (nPathByPos.get(v.position) || 0) + 1);
@@ -230,6 +231,7 @@ const UFVExport = (() => {
                 mutByPos.has(pos) ? 1 : 0,
                 nVarByPos.get(pos) || 0, nPathByPos.get(pos) || 0,
                 af != null ? af.toExponential(3) : '',
+                cvStarsByPos.get(pos) ?? '',
             ];
         };
         // ProtVar predictor columns (per-position summaries) — only when supplied (opt-in bulk fetch).
@@ -251,7 +253,7 @@ const UFVExport = (() => {
         // Single-chain: original layout (pdb_residue before the one-hot columns; tiers after
         // am_avg_score).  Multi-chain: structure-dependent columns repeated per chain at the end.
         const proxHeaders = ['ptm_variant_tier', 'nearest_variant_to_ptm', 'ptm_variant_distance_A', 'nearby_variant_count_8A', 'nearby_pathogenic_count_8A'];
-        const featHeaders = ['site', 'site_active', 'site_binding', 'site_metal', 'mutagenesis', 'n_variants', 'n_pathogenic', 'gnomad_max_af'];
+        const featHeaders = ['site', 'site_active', 'site_binding', 'site_metal', 'mutagenesis', 'n_variants', 'n_pathogenic', 'gnomad_max_af', 'clinvar_stars'];
         const headers = chains
             ? [
                 'position', 'aa',
