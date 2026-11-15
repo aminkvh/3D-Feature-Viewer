@@ -2762,6 +2762,16 @@ input.ufv-lig-eye[type="checkbox"]:checked::after {
 .ufv-pae-bar { height: 8px; flex: none; border-radius: 2px; }
 .ufv-pae-scale { display: flex; justify-content: space-between; height: 14px; font-size: 10px; opacity: 0.8; }
 .ufv-pae-status { height: 32px; overflow: hidden; font-size: 11px; opacity: 0.9; }
+/* --- AlphaMissense map panel (fixed size; the canvas scrolls horizontally for long proteins) --- */
+.ufv-am-panel { width: 520px; height: 332px; }
+.ufv-am-body { display: flex; flex: none; height: 216px; }
+.ufv-am-axis { flex: none; width: 14px; font-size: 9px; line-height: 10px; text-align: center; padding-top: 0; opacity: 0.85; }
+.ufv-am-scroll { flex: 1; min-width: 0; overflow-x: scroll; overflow-y: hidden; border: 1px solid var(--ufv-border); }
+.ufv-am-canvas { display: block; cursor: crosshair; }
+.ufv-am-scale { position: relative; flex: none; height: 14px; font-size: 10px; opacity: 0.8; }
+.ufv-am-scale span { position: absolute; top: 0; }
+.ufv-am-panel .ufv-pae-status { height: 44px; }
+.ufv-am-picked td { background: rgba(255, 193, 7, 0.28); }
 /* --- Data sources panel (fixed size) --- */
 .ufv-prov-panel {
     position: absolute;

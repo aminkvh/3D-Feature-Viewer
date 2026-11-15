@@ -2221,47 +2221,89 @@ def _pae_select_pair(obj, i, j):
     return "ufv_pae_pair"
 
 
-def _pae_dialog(obj, uid, pae, png, size):
-    """Qt dialog (fixed size) showing the PAE PNG; a click on cell (i, j) selects residues i and j."""
+def _hm_dialog(store, key, title, png, w, h, header, status0, on_click, row_labels=None, max_w=None):
+    """Fixed-size Qt dialog showing a heatmap PNG (w x h px) - the one dialog of ufv_pae and ufv_am_heatmap. `on_click(x, y)`
+    gets the pixel under a click and returns the status text (or None). `row_labels` (one text per row, each h / len px tall)
+    are drawn left of the image; an image wider than `max_w` scrolls horizontally. Kept alive in store[key] (one per key)."""
     from pymol.Qt import QtWidgets, QtCore, QtGui
-    old = _PAE_DLG.pop(obj, None)
+    old = store.pop(key, None)
     if old is not None:
         try:
             old.close()
         except Exception:
             pass
-    n = int(pae["n"])
     dlg = QtWidgets.QDialog(_pae_qt_window())
-    dlg.setWindowTitle("PAE - %s (%s)" % (obj, uid))
+    dlg.setWindowTitle(title)
     lay = QtWidgets.QVBoxLayout(dlg)
+    status = QtWidgets.QLabel(status0)
 
     class _Img(QtWidgets.QLabel):
         def mousePressEvent(self, ev):
             p = ev.pos()
-            i, j = min(n, p.y() * n // size + 1), min(n, p.x() * n // size + 1)
-            b = pae_between(pae, i, j)
-            _pae_select_pair(obj, i, j)
-            seq = (fetch_annotations(uid).get("sequence") or "")
-            lab = lambda k: "%s%d" % (seq[k - 1] if 0 < k <= len(seq) else "", k)
-            status.setText("%s - %s: PAE %.1f A%s" % (lab(i), lab(j), b if b is not None else 0.0,
-                                                      " (uncertain)" if b is not None and b > PAE_UNCERTAIN_DEFAULT else ""))
+            txt = on_click(p.x(), p.y())
+            if txt:
+                status.setText(txt)
 
     pm = QtGui.QPixmap()
     pm.loadFromData(png)
     img = _Img()
     img.setPixmap(pm)
-    img.setFixedSize(size, size)
+    img.setFixedSize(w, h)
     img.setCursor(QtCore.Qt.CrossCursor)
-    status = QtWidgets.QLabel("%d residues - click a cell to select the pair" % n)
     status.setFixedHeight(32)
     status.setWordWrap(True)
-    lay.addWidget(QtWidgets.QLabel("Predicted aligned error (A): dark = confident, light = uncertain (0 - %d A)" % PAE_RAMP_MAX))
-    lay.addWidget(img)
+    lay.addWidget(QtWidgets.QLabel(header))
+    if max_w is not None and w > max_w:
+        area = QtWidgets.QScrollArea()
+        area.setWidget(img)
+        area.setFixedSize(max_w + 2, h + 22)             # + the horizontal scroll bar
+        area.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOn)
+        body = area
+    else:
+        body = img
+    if row_labels:
+        box = QtWidgets.QWidget()
+        hl = QtWidgets.QHBoxLayout(box)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(2)
+        col = QtWidgets.QWidget()
+        cl = QtWidgets.QVBoxLayout(col)
+        cl.setContentsMargins(0, 1, 0, 0)
+        cl.setSpacing(0)
+        for t in row_labels:
+            lb = QtWidgets.QLabel(t)
+            lb.setFixedHeight(h // len(row_labels))
+            lb.setStyleSheet("font-size: 8px;")
+            cl.addWidget(lb)
+        cl.addStretch(1)
+        hl.addWidget(col, 0, QtCore.Qt.AlignTop)
+        hl.addWidget(body)
+        body = box
+    lay.addWidget(body)
     lay.addWidget(status)
     dlg.setFixedSize(dlg.sizeHint())
     dlg.show()
-    _PAE_DLG[obj] = dlg
+    store[key] = dlg
     return dlg
+
+
+def _pae_dialog(obj, uid, pae, png, size):
+    """Qt dialog (fixed size) showing the PAE PNG; a click on cell (i, j) selects residues i and j."""
+    n = int(pae["n"])
+
+    def on_click(x, y):
+        i, j = min(n, y * n // size + 1), min(n, x * n // size + 1)
+        b = pae_between(pae, i, j)
+        _pae_select_pair(obj, i, j)
+        seq = (fetch_annotations(uid).get("sequence") or "")
+        lab = lambda k: "%s%d" % (seq[k - 1] if 0 < k <= len(seq) else "", k)
+        return "%s - %s: PAE %.1f A%s" % (lab(i), lab(j), b if b is not None else 0.0,
+                                          " (uncertain)" if b is not None and b > PAE_UNCERTAIN_DEFAULT else "")
+
+    return _hm_dialog(_PAE_DLG, obj, "PAE - %s (%s)" % (obj, uid), png, size, size,
+                      "Predicted aligned error (A): dark = confident, light = uncertain (0 - %d A)" % PAE_RAMP_MAX,
+                      "%d residues - click a cell to select the pair" % n, on_click)
 
 
 def ufv_pae(obj=None, size=420, path=None):
@@ -2295,6 +2337,73 @@ def ufv_pae(obj=None, size=420, path=None):
         except Exception as e:
             print("[UFV] ufv_pae: dialog not shown (%s)." % e)
     return {"n": pae["n"], "bytes": len(png), "path": path, "dialog": dlg is not None}
+
+
+_AM_DLG = {}        # object -> open AlphaMissense map dialog
+
+
+def _am_click(obj, uid, x, y, cw=AM_CELL_W, focus=True):
+    """A click at pixel (x, y) of the AlphaMissense map PNG: map it to cell (row y // AM_CELL_H, residue x // cw), remember the
+    substitution as the highlighted one and focus residue `pos` (explicit view action; the open panel, if any, shows the report with
+    the substitution marked). Returns am_pick()'s dict, None outside the map."""
+    ann = _CACHE.get((uid or "").upper()) or {}
+    c = am_pick(uid, ann.get("amMap"), ann.get("sequence"), int(y) // AM_CELL_H, int(x) // max(1, int(cw)))
+    if c is None or not focus:
+        return c
+    try:
+        if _gui_ref is not None and not _gui_ref.isHidden():
+            _gui_ref.report_residue(c["pos"], focus=True)
+        else:
+            ufv_report(c["pos"], obj, uid)
+    except Exception as e:
+        print("[UFV] ufv_am_heatmap: could not focus residue %s (%s)." % (c["pos"], e))
+    return c
+
+
+def ufv_am_heatmap(obj=None, size=AM_CELL_W, path=None):
+    """ufv_am_heatmap [object [, size [, path]]] - the AlphaMissense map of the protein: 20 amino acids (rows) x residues
+    (columns), blue = likely benign (< 0.34), red = likely pathogenic (>= 0.564), observed variants outlined in their consequence
+    colour. `size` = pixels per residue column (default 4). A fixed-size dialog (horizontal scroll for long proteins) shows it;
+    clicking a cell focuses that residue and marks the substitution in the residue report's prediction table. `path` also saves
+    the PNG; without a Qt GUI (headless) the PNG is written to `path` or a temporary file. The annotations must be loaded."""
+    obj = _resolve_object(obj)
+    if not obj:
+        print("[UFV] ufv_am_heatmap: no object.")
+        return None
+    uid = _resolve_uid(None, obj)
+    ann = _CACHE.get((uid or "").upper())
+    if ann is None:
+        print("[UFV] ufv_am_heatmap: annotations of %s are not loaded (run ufv_load_annotations first)." % uid)
+        return None
+    seq = ann.get("sequence") or ""
+    if not ann.get("amMap") or not seq:
+        print("[UFV] ufv_am_heatmap: no AlphaMissense data for %s." % uid)
+        return None
+    cw = max(1, min(8, int(size)))
+    png = am_heatmap_png(ann["amMap"], seq, ann["variants"], cw)
+    cols = am_png_cols(len(seq))
+    note = am_png_note(len(seq))
+    if path or not _HAS_PYMOL or _pae_qt_window() is None:
+        if not path:
+            import tempfile
+            path = os.path.join(tempfile.gettempdir(), "ufv_am_%s.png" % uid)
+        with open(path, "wb") as fh:
+            fh.write(png)
+        print("[UFV] %s: AlphaMissense map saved to %s (%d residues%s)." % (obj, path, len(seq), (", " + note) if note else ""))
+    dlg = None
+    if _HAS_PYMOL and _pae_qt_window() is not None:
+        try:
+            def on_click(x, y):
+                c = _am_click(obj, uid, x, y, cw)
+                return c["text"] if c else None
+            dlg = _hm_dialog(_AM_DLG, obj, "AlphaMissense - %s (%s)" % (obj, uid), png, cols * cw, len(AM_AAS) * AM_CELL_H,
+                             "AlphaMissense (rows: %s): blue = likely benign (<%g), red = likely pathogenic (>=%g), outline = observed variant"
+                             % (" ".join(AM_AAS), AM_BENIGN_MAX, AM_PATH_MIN),
+                             "%d residues%s - click a cell to focus the residue" % (len(seq), (" (%s)" % note) if note else ""),
+                             on_click, row_labels=list(AM_AAS), max_w=640)
+        except Exception as e:
+            print("[UFV] ufv_am_heatmap: dialog not shown (%s)." % e)
+    return {"n": len(seq), "cols": cols, "bytes": len(png), "path": path, "dialog": dlg is not None, "cell": [cw, AM_CELL_H]}
 
 
 def ufv_gnomad(uid=None):
@@ -3655,7 +3764,7 @@ if _HAS_PYMOL:
         ("ufv_csv", ufv_csv), ("ufv_provenance", ufv_provenance), ("ufv_state", ufv_state),
         ("ufv_ligand_identity", ufv_ligand_identity), ("ufv_pockets_all", ufv_pockets_all),
         ("ufv_binding", ufv_binding), ("ufv_pdbekb", ufv_pdbekb), ("ufv_tractability", ufv_tractability),
-        ("ufv_gnomad", ufv_gnomad), ("ufv_mavedb", ufv_mavedb), ("ufv_confidence", ufv_confidence), ("ufv_pae", ufv_pae),
+        ("ufv_gnomad", ufv_gnomad), ("ufv_mavedb", ufv_mavedb), ("ufv_confidence", ufv_confidence), ("ufv_pae", ufv_pae), ("ufv_am_heatmap", ufv_am_heatmap),
         ("ufv_motif_search", ufv_motif_search), ("ufv_nearby", ufv_nearby),
         ("ufv_save_bfactor", ufv_save_bfactor), ("ufv_select", ufv_select),
         ("ufv_reset_annotations", ufv_reset_annotations), ("ufv_show_annotations", ufv_show_annotations),

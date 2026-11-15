@@ -2977,9 +2977,14 @@ proc ::ufv::gui::render_rich {m pos res} {
             $t tag configure tblh -tabs $tabs -font ufvSmallB -foreground $C(grey) -lmargin1 10 -lmargin2 10
             rput "[join $cols \t]\n" tblh
             set obs [dg $tb observed]
+            set hl [dg $tb highlight]
+            $t tag configure ammap -background #ffe082
             foreach r [dg $tb rows] {
                 set sub [lindex $r 0]
-                rput $sub [expr {$sub in $obs ? {tbl b pathogenic} : {tbl}}]
+                set stg [expr {$sub in $obs ? {tbl b pathogenic} : {tbl}}]
+                if {$hl ne "" && $sub eq $hl} { lappend stg ammap }
+                rput $sub $stg
+                if {$hl ne "" && $sub eq $hl} { rput " <" tbl }
                 foreach c [lrange $cols 1 end] x [lrange $r 1 end] {
                     set tg tbl
                     if {$c eq "AM" && [string is double -strict $x]} {
@@ -2990,7 +2995,7 @@ proc ::ufv::gui::render_rich {m pos res} {
                 rput "\n" tbl
             }
             if {[dg $tb link] ne ""} {
-                rput "  "; rlink "ProtVar $U(ext)" [list ::ufv::gui::open_url [dg $tb link]]; rput "  (bold = observed variant)\n" muted
+                rput "  "; rlink "ProtVar $U(ext)" [list ::ufv::gui::open_url [dg $tb link]]; rput "  (bold = observed variant, < = picked on the AlphaMissense map)\n" muted
             }
         }
     }
@@ -3155,6 +3160,53 @@ proc ::ufv::gui::chimera_toggle {} {
 }
 
 # ---------------------------------------------------------------------------------------------
+# Heatmap window shared by ufv_pae and ufv_am_heatmap: a fixed-size Tk window showing a core-made PNG (heatmap_png) as a photo
+# image. `clickcmd` is called with the click's image pixel (x y, scroll offset included); an image wider than maxw scrolls
+# horizontally; `labels` (one per row) are drawn left of the image. The status label ($W.s) has a fixed size.
+# ---------------------------------------------------------------------------------------------
+namespace eval ::ufv::hm {
+    variable img
+}
+
+proc ::ufv::hm::show {W title png w h header status0 clickcmd {labels {}} {maxw 0}} {
+    variable img
+    if {[info exists img($W)]} { catch { image delete $img($W) } }
+    set img($W) [image create photo -file $png -format png]
+    if {[winfo exists $W]} { destroy $W }
+    toplevel $W
+    wm title $W $title
+    wm resizable $W 0 0
+    set vw [expr {$maxw > 0 && $w > $maxw ? $maxw : $w}]
+    label $W.t -text $header -anchor w -justify left -wraplength [expr {$vw + 16}]
+    frame $W.f
+    if {[llength $labels]} {
+        canvas $W.l -width 14 -height $h -highlightthickness 0
+        set rh [expr {$h / [llength $labels]}]
+        set k 0
+        foreach t $labels { $W.l create text 7 [expr {$k * $rh + $rh / 2}] -text $t -font {Helvetica 7}; incr k }
+        pack $W.l -in $W.f -side left -anchor n
+    }
+    frame $W.g
+    canvas $W.c -width $vw -height $h -highlightthickness 0 -cursor crosshair -scrollregion [list 0 0 $w $h]
+    $W.c create image 0 0 -image $img($W) -anchor nw
+    pack $W.c -in $W.g -side top -anchor w
+    if {$w > $vw} {
+        scrollbar $W.x -orient horizontal -command [list $W.c xview]
+        $W.c configure -xscrollcommand [list $W.x set]
+        pack $W.x -in $W.g -side top -fill x
+    }
+    pack $W.g -in $W.f -side left -anchor n
+    label $W.s -text $status0 -anchor nw -justify left -height 2 -wraplength [expr {$vw + 16}]
+    pack $W.t $W.f $W.s -side top -fill x
+    bind $W.c <Button-1> [list ::ufv::hm::click $W $clickcmd %x %y]
+    return $W
+}
+
+proc ::ufv::hm::click {W cmd x y} {
+    uplevel #0 [list {*}$cmd [$W.c canvasx $x] [$W.c canvasy $y]]
+}
+
+# ---------------------------------------------------------------------------------------------
 # PAE plot (AlphaFold predicted aligned error). The PNG is made by core (pae_png via the backend 'pae' op, viridis ramp,
 # no matplotlib); Tk shows it as a photo image in a fixed-size window. Clicking cell (i, j) selects residues i and j
 # (macro ufv_pae_pair + a Licorice representation of the same name; the view / camera is not touched).
@@ -3189,22 +3241,11 @@ proc ufv_pae {{molid ""} {size 420} {path ""}} {
 
 proc ::ufv::pae::show {mol r} {
     variable W
-    variable img
     set size [dict get $r size]
     set n [dict get $r n]
-    if {$img ne ""} { catch { image delete $img } }
-    set img [image create photo -file [dict get $r path] -format png]
-    if {[winfo exists $W]} { destroy $W }
-    toplevel $W
-    wm title $W "PAE - mol $mol"
-    wm resizable $W 0 0
-    label $W.t -text "Predicted aligned error (A): dark = confident, light = uncertain (0 - [dict get $r max] A)" -anchor w
-    canvas $W.c -width $size -height $size -highlightthickness 0 -cursor crosshair
-    $W.c create image 0 0 -image $img -anchor nw
-    label $W.s -text "$n residues - click a cell to select the pair" -anchor w -justify left -width [expr {$size / 7}]
-    pack $W.t $W.c $W.s -side top -fill x
-    bind $W.c <Button-1> [list ::ufv::pae::click $mol $n $size %x %y]
-    return $W
+    return [::ufv::hm::show $W "PAE - mol $mol" [dict get $r path] $size $size \
+        "Predicted aligned error (A): dark = confident, light = uncertain (0 - [dict get $r max] A)" \
+        "$n residues - click a cell to select the pair" [list ::ufv::pae::click $mol $n $size]]
 }
 
 # Cell under canvas pixel (x, y): residues i (row) and j (column), 1-based; returns {i j}
@@ -3247,4 +3288,71 @@ proc ::ufv::pae::select {mol i j} {
     }
     mol modselect $rid $mol $s
     return $s
+}
+
+# ---------------------------------------------------------------------------------------------
+# AlphaMissense map: 20 amino acids (rows) x residues (columns), made by core (am_heatmap_png: same ramp / pixels as the
+# extension's heatmap.js; thresholds, rows and cell size all come from core). Clicking a cell focuses that residue and marks
+# the substitution in the residue report's prediction table (core am_pick). The annotations must already be loaded.
+# ---------------------------------------------------------------------------------------------
+namespace eval ::ufv::am {
+    variable W .ufv_am
+}
+
+# ufv_am_heatmap ?molid? ?size? ?path?  - size = pixels per residue column; returns {ok n cols w h cw ch path note reason shown ...}
+proc ufv_am_heatmap {{molid ""} {size 4} {path ""}} {
+    set mol [::ufv::resolve $molid]
+    set uid [::ufv::mol_uid $mol]
+    if {![info exists ::ufv::ann($uid)]} {
+        ::ufv::status "ufv_am_heatmap: annotations of $uid are not loaded (ufv_load $uid first)."
+        return [dict create ok 0 shown 0 reason "annotations not loaded"]
+    }
+    set a [dict create uid $uid size $size]
+    if {$path ne ""} { dict set a path $path }
+    set r [::ufv::backend::call am_heatmap $a]
+    if {![dict get $r ok]} {
+        ::ufv::status "ufv_am_heatmap: mol $mol: [dict get $r reason]."
+        dict set r shown 0
+        return $r
+    }
+    ::ufv::status "mol $mol: AlphaMissense map ([dict get $r n] residues[expr {[dict get $r note] ne "" ? ", [dict get $r note]" : ""}]) written to [dict get $r path]"
+    set shown 0
+    if {[llength [info commands toplevel]] && [llength [info commands image]]} {
+        set shown [expr {![catch { ::ufv::am::show $mol $uid $r } err]}]
+        if {!$shown} { puts "\[UFV\] ufv_am_heatmap: window not shown ($err)" }
+    }
+    dict set r shown $shown
+    return $r
+}
+
+proc ::ufv::am::show {mol uid r} {
+    variable W
+    set note [dict get $r note]
+    set cw [dict get $r cw]
+    set ch [dict get $r ch]
+    return [::ufv::hm::show $W "AlphaMissense - mol $mol ($uid)" [dict get $r path] [dict get $r w] [dict get $r h] \
+        "AlphaMissense (rows: [join [split [dict get $r rows] {}] { }]): blue = likely benign (<[dict get $r benign]), red = likely pathogenic (>=[dict get $r path_min]), outline = observed variant" \
+        "[dict get $r n] residues[expr {$note ne "" ? " ($note)" : ""}] - click a cell to focus the residue" \
+        [list ::ufv::am::click $mol $uid $cw $ch] [split [dict get $r rows] {}] 640]
+}
+
+# Click at image pixel (x, y): cell (row y / ch, residue x / cw) -> remember the substitution (backend am_pick) and focus its residue.
+proc ::ufv::am::click {mol uid cw ch x y} {
+    variable W
+    set r [::ufv::backend::call am_pick [dict create uid $uid i [expr {int($y) / $ch}] j [expr {int($x) / $cw}]]]
+    if {![dict get $r ok]} { return $r }
+    if {[llength [info commands winfo]] && [winfo exists $W.s]} { $W.s configure -text [dict get $r text] }
+    ::ufv::status [dict get $r text]
+    focus_residue $mol [dict get $r pos]
+    return $r
+}
+
+# Focus residue pos (explicit view action): through the panel when it is open (report + zoom), else ufv_report (focus + printed report).
+proc ::ufv::am::focus_residue {mol pos} {
+    if {[llength [info commands ::ufv::gui::alive]] && [::ufv::gui::alive]} {
+        ::ufv::gui::show_residue $pos $mol
+        ::ufv::gui::zoom_residue $pos $mol
+    } else {
+        ufv_report $pos $mol
+    }
 }

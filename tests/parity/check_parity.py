@@ -22,6 +22,14 @@ PARITY = [
     ("PAE_UNCERTAIN_DEFAULT", "PAE_UNCERTAIN_DEFAULT"),
     ("PAE_RAMP", "PAE_RAMP"),
     ("PAE_RAMP_MAX", "PAE_RAMP_MAX"),
+    ("AM_BENIGN_MAX", "AM_BENIGN_MAX"),
+    ("AM_PATH_MIN", "AM_PATH_MIN"),
+    ("AM_ROWS", "AM_AAS"),
+    ("AM_RAMP", "AM_RAMP"),
+    ("AM_NAN_COLOR", "AM_NAN_COLOR"),
+    ("AM_CELL_W", "AM_CELL_W"),             # plugin AlphaMissense PNG geometry (px per residue column / amino-acid row, max columns)
+    ("AM_CELL_H", "AM_CELL_H"),
+    ("AM_MAX_COLS", "AM_MAX_COLS"),
     ("DMS_RAMP", "DMS_RAMP"),
     ("DMS_MIN_AGREEMENT", "DMS_MIN_AGREEMENT"),
     ("DMS_UNCALIBRATED_LABEL", "DMS_UNCALIBRATED_LABEL"),
@@ -42,10 +50,11 @@ PARITY = [
 CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"),
                ("gnomadHgvsp", "_gnomad_parse_hgvsp"), ("gnomadText", "_gnomad_counts_text"),
                ("isLowConfidence", "is_low_confidence"), ("paeBetween", "pae_between"), ("paeUnit", "pae_unit"),
+               ("amUnit", "am_unit"), ("amClass", "am_class"), ("amMatrixSha", "am_matrix_checksum"), ("amOverlay", "am_overlay"), ("amCell", "am_cell"),
                ("rampRgb", "ramp_rgb"), ("maveOffset", "mave_offset"), ("dmsSummary", "dms_summary"),
                ("provenanceHeader", "provenance_header_text"), ("provenanceUsed", "provenance_used"),
                ("stateUrl", "state_url_or_error")]
-MULTI_ARG = {"isLowConfidence", "paeBetween", "rampRgb", "maveOffset", "dmsSummary", "provenanceHeader", "provenanceUsed"}      # classifiers called with the input list spread as arguments
+MULTI_ARG = {"isLowConfidence", "paeBetween", "rampRgb", "maveOffset", "dmsSummary", "provenanceHeader", "provenanceUsed", "amMatrixSha", "amOverlay", "amCell"}      # classifiers called with the input list spread as arguments
 # (key in ::ufv::gui::FACTOK, name in ufv_core.py)
 TOKEN_LISTS = [("af", "ANN_AF_TOKENS"), ("sub", "ANN_SUB_TOKENS"), ("cv", "ANN_CV_TOKENS")]
 

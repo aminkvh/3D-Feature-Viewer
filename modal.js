@@ -90,6 +90,7 @@ const UFVModal = (() => {
                             <button class="ufv-dl-opt" id="ufv-dl-pymol">PyMOL session (.pml)</button>
                             <button class="ufv-dl-opt" id="ufv-dl-vmd">VMD session (.vmd)</button>
                             <button class="ufv-dl-opt" id="ufv-dl-pae" style="display:none" title="Predicted aligned error of this AlphaFold model; click a cell to select the two residues">PAE plot (AlphaFold)</button>
+                            <button class="ufv-dl-opt" id="ufv-dl-am" style="display:none" title="AlphaMissense score of every substitution at every residue (20 amino acids x residues); click a cell to focus that residue and mark the substitution in the prediction table">AlphaMissense map</button>
                             <button class="ufv-dl-opt" id="ufv-dl-prov" title="Where the data in this view and in the exports comes from: source, version, retrieval date">Data sources</button>
                             <button class="ufv-dl-opt" id="ufv-dl-link" title="Copy a UniProt link that reopens this view: structure, colouring, layer, filters, focused residue, MaveDB score set">Copy link to this view</button>
                         </div>
@@ -290,11 +291,17 @@ const UFVModal = (() => {
             e.stopPropagation();
             const paeOpt = byId('ufv-dl-pae');
             if (paeOpt) paeOpt.style.display = paeApplies(UFVState.selectedStructure()) ? '' : 'none';
+            const amOpt = byId('ufv-dl-am');
+            if (amOpt) amOpt.style.display = UFVState.state.amMap?.size ? '' : 'none';
             byId('ufv-dl-menu').classList.toggle('open');
         });
         byId('ufv-dl-pae').addEventListener('click', () => {
             byId('ufv-dl-menu').classList.remove('open');
             togglePaePanel();
+        });
+        byId('ufv-dl-am').addEventListener('click', () => {
+            byId('ufv-dl-menu').classList.remove('open');
+            toggleAmPanel();
         });
         byId('ufv-dl-prov').addEventListener('click', () => {
             byId('ufv-dl-menu').classList.remove('open');
@@ -1144,6 +1151,7 @@ const UFVModal = (() => {
         StructureViewer.showLigands = true;    // new structure starts with all ligands shown
         s.analysis.ptmVariantProximity = null; // structure-dependent → recompute on next click
         { const pp = byId('ufv-pae-panel'); if (pp) { pp._hm?.destroy(); pp.remove(); } }
+        { const ap = byId('ufv-am-panel'); if (ap) { ap._hm?.destroy(); ap.remove(); } }
         { const dr = byId('ufv-dms-rows'); if (dr) dr.textContent = ''; dmsSetMsg(''); dmsSyncClear(); }
         // Colouring resets to the WINDOW's intended default (Subcellular→topology, Structure→pLDDT,
         // else the configured default) — never the pocket mode. This is what makes re-opening a window
@@ -2267,6 +2275,55 @@ const UFVModal = (() => {
                 status.textContent = `${(UFVState.state.sequence?.[i] || '')}${i + 1} ↔ ${(UFVState.state.sequence?.[j] || '')}${j + 1}: PAE ${pae.data[i * n + j].toFixed(1)} Å` + (pb > DataProcessor.PAE_UNCERTAIN_DEFAULT ? ' (uncertain)' : '');
                 StructureViewer.selectResidues?.([i + 1, j + 1], null); // selection only: the camera does not move
             });
+        });
+    }
+
+    // ---- AlphaMissense map: 20 amino acids (rows) x residues (columns), already-loaded amMap (no network) -------------------
+    // Fixed-size panel; a long protein scrolls horizontally. Click a cell (aa, pos): focus residue pos and mark the substitution
+    // in the prediction table (s.amHighlight). Observed variants are outlined in their consequence colour.
+    function toggleAmPanel() {
+        const old = byId('ufv-am-panel');
+        if (old) { old._hm?.destroy(); old.remove(); return; }
+        const wrap = overlayEl.querySelector('.ufv-viewer-wrap');
+        const s = UFVState.state;
+        if (!wrap || !s.amMap?.size || !s.sequence) return;
+        const DP = DataProcessor;
+        const seq = s.sequence, L = seq.length, cols = Math.min(L, DP.AM_MAX_COLS);
+        const { matrix } = DP.amMatrix(s.amMap, seq);
+        const observed = DP.amOverlay(s.variants, seq).filter(o => o.j < cols);
+        const panel = document.createElement('div');
+        panel.id = 'ufv-am-panel'; panel.className = 'ufv-pae-panel ufv-am-panel';
+        panel.innerHTML = '<div class="ufv-pae-hdr"><span>AlphaMissense map</span><button type="button" class="ufv-pae-close" title="Close">&#10005;</button></div>'
+            + '<div class="ufv-am-body"><div class="ufv-am-axis"></div><div class="ufv-am-scroll"><canvas class="ufv-am-canvas"></canvas></div></div>'
+            + '<div class="ufv-pae-bar"></div>'
+            + `<div class="ufv-am-scale"><span style="left:0">0</span><span style="left:25%">${DP.AM_BENIGN_MAX}</span><span style="left:75%">${DP.AM_PATH_MIN}</span><span style="right:0">1</span></div>`
+            + '<div class="ufv-pae-status"></div>';
+        panel.querySelector('.ufv-pae-bar').style.background = 'linear-gradient(to right,' + DP.AM_RAMP.join(',') + ')';
+        panel.querySelector('.ufv-pae-close').addEventListener('click', toggleAmPanel);
+        panel.querySelector('.ufv-am-axis').innerHTML = [...DP.AM_ROWS].map(a => `<div style="height:${DP.AM_CELL_H}px">${a}</div>`).join('');
+        wrap.appendChild(panel);
+        const status = panel.querySelector('.ufv-pae-status');
+        const canvas = panel.querySelector('canvas');
+        canvas.width = cols * DP.AM_CELL_W; canvas.height = DP.AM_ROWS.length * DP.AM_CELL_H;
+        canvas.style.width = canvas.width + 'px'; canvas.style.height = canvas.height + 'px';
+        const opts = {
+            rows: DP.AM_ROWS.length, cols, ramp: DP.AM_RAMP, nanColor: DP.AM_NAN_COLOR, overlay: observed,
+            value: (i, j) => DP.amUnit(matrix[i * L + j]),
+        };
+        const hm = UFVHeatmap.render(canvas, opts);
+        panel._hm = hm;
+        const note = L > cols ? ` · showing residues 1–${cols} of ${L}` : '';
+        status.textContent = `${L} residues · blue = likely benign (<${DP.AM_BENIGN_MAX}), red = likely pathogenic (≥${DP.AM_PATH_MIN}) · outline = observed variant · click a cell to focus it${note}`;
+        hm.onPick(({ i, j }) => {
+            const c = DP.amCell(i, j, seq);
+            if (!c) return;
+            const sc = s.amMap.get(`${c.aa}${c.pos}${c.mut}`);
+            opts.overlay = observed.concat([{ i, j, color: '#111111' }]);   // the picked cell, outlined last
+            hm.redraw();
+            status.textContent = c.wt ? `${c.aa}${c.pos}${c.mut}: wild type`
+                : `${c.aa}${c.pos}${c.mut}: AlphaMissense ${Number.isFinite(sc) ? sc.toFixed(3) : 'n/a'} (${DP.amClass(sc) || 'no score'})`;
+            s.amHighlight = c.wt ? null : { pos: c.pos, mut: c.mut };
+            onClick({ position: c.pos }, 'am', s.selectedChain ?? null);          // focus the residue + its report (marks the substitution)
         });
     }
 
@@ -3557,6 +3614,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
                 }
             }
             const observed = new Set((variants || []).map(v => v.mutant).filter(Boolean));
+            const picked = s.amHighlight && s.amHighlight.pos === pos ? s.amHighlight.mut : null;   // substitution picked on the AlphaMissense map
             // "Binding & pockets" section ABOVE the Predictions dropdown — ONE collapsible holding two
             // sub-blocks: predicted pockets (AutoSite/ProtVar) and experimental binding (PDBe-KB). Both load
             // async; the section is removed if NEITHER source has anything for this residue. (Target
@@ -3596,15 +3654,16 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
                 predToggle.querySelector('.ufv-am-arrow').textContent = open ? '▴' : '▾';
                 if (!open || loaded) return;
                 loaded = true;
-                renderPredictionTable(predBody, amEntries, null, wt, pos, s.uniprotId, observed); // AM-only + loading
+                renderPredictionTable(predBody, amEntries, null, wt, pos, s.uniprotId, observed, picked); // AM-only + loading
                 let pv = null;
                 try { pv = await UFVApi.fetchProtVar(s.uniprotId, pos, s.sequence?.[pos - 1]); } catch (_e) { pv = null; }
                 if (s.selectedResidue !== pos) return;
-                renderPredictionTable(predBody, amEntries, pv, wt, pos, s.uniprotId, observed); // full
+                renderPredictionTable(predBody, amEntries, pv, wt, pos, s.uniprotId, observed, picked); // full
                 // (Pockets are already rendered richly from fetchProtVarPocket into the Binding & pockets
                 // section; the full-predictor fetch's legacy pocket field would only downgrade it.)
             });
             predSection.append(predToggle, predBody);
+            if (picked) predToggle.click();   // a cell was picked on the map: open the table with that substitution marked
             body.appendChild(predSection);
         }
 
@@ -4342,7 +4401,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
 
     // One boxed table: sub | AM (always) | EVE | ESM1b | FoldX (when ProtVar is loaded). pv === null
     // while ProtVar fetches (AM columns render immediately so the table isn't empty).
-    function renderPredictionTable(container, amEntries, pv, wt, pos, acc, observed) {
+    function renderPredictionTable(container, amEntries, pv, wt, pos, acc, observed, picked = null) {
         container.textContent = '';
         const sgn = (x) => { const v = x.toFixed(1); return (x > 0 && v !== '0.0') ? '+' + v : v; }; // no "+0.0"
         const sc = pv?.score || {}, fx = pv?.foldx || {};
@@ -4402,6 +4461,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         UFVState.state.variants.filter(v => v.position === pos).forEach(v => { if (v.mutant && v.consequenceColor) varColorByMut[v.mutant] = v.consequenceColor; });
         rows.forEach(r => {
             const tr = document.createElement('tr');
+            if (picked && picked === r.mt) { tr.className = 'ufv-am-picked'; tr.title = 'Picked on the AlphaMissense map'; }
             const subTd = document.createElement('td'); subTd.style.whiteSpace = 'nowrap';
             const a = document.createElement('a');
             a.href = `https://www.ebi.ac.uk/ProtVar/query?search=${acc}+${wt}${pos}${r.mt}`;

@@ -693,6 +693,71 @@ const DataProcessor = {
         return Math.max(+a || 0, +b || 0);
     },
 
+    // ---- AlphaMissense map (20 amino acids x residues): one definition, mirrored by AM_* / am_* in plugins/ufv_core.py ----
+    AM_BENIGN_MAX: 0.34,       // score < this: likely benign
+    AM_PATH_MIN: 0.564,        // score >= this: likely pathogenic (between the two: ambiguous)
+    AM_ROWS: 'ACDEFGHIKLMNPQRSTVWY',
+    // Ramp stops are evenly spaced; amUnit() maps the score so that 0.34 sits at 0.25 and 0.564 at 0.75.
+    AM_RAMP: ['#3d85c8', '#3d85c8', '#b9c2cf', '#e06666', '#b71c1c'],
+    AM_NAN_COLOR: '#eeeeee',   // wild-type and missing cells
+    AM_CELL_W: 4, AM_CELL_H: 10,   // plugin PNG: pixels per residue column / per amino-acid row
+    AM_MAX_COLS: 2500,         // plugin PNG: residues beyond this are not drawn (note shown; titin-scale proteins are out of scope)
+
+    /** AlphaMissense score -> [0, 1] ramp position (piecewise linear through the two class thresholds); null if not finite. */
+    amUnit(s) {
+        if (typeof s !== 'number' || !Number.isFinite(s)) return null;
+        const lo = DataProcessor.AM_BENIGN_MAX, hi = DataProcessor.AM_PATH_MIN;
+        if (s <= 0) return 0;
+        if (s <= lo) return s / lo * 0.25;
+        if (s <= hi) return 0.25 + (s - lo) / (hi - lo) * 0.5;
+        return Math.min(1, 0.75 + (s - hi) / (1 - hi) * 0.25);
+    },
+
+    /** 'likely benign' (< AM_BENIGN_MAX), 'likely pathogenic' (>= AM_PATH_MIN), else 'ambiguous'; '' when the score is not finite. */
+    amClass(s) {
+        if (typeof s !== 'number' || !Number.isFinite(s)) return '';
+        return s < DataProcessor.AM_BENIGN_MAX ? 'likely benign' : s >= DataProcessor.AM_PATH_MIN ? 'likely pathogenic' : 'ambiguous';
+    },
+
+    /** Position x substitution matrix: rows = AM_ROWS, columns = residues 1..L, row-major Float32Array(20 * L).
+     *  NaN for the wild-type cell and for missing / non-finite scores. amMap = Map('<wt><pos><mut>' -> score). */
+    amMatrix(amMap, sequence) {
+        const rows = DataProcessor.AM_ROWS, seq = sequence || '', L = seq.length;
+        const matrix = new Float32Array(rows.length * L).fill(NaN);
+        if (amMap && L) {
+            for (let j = 0; j < L; j++) {
+                const wt = seq[j];
+                for (let i = 0; i < rows.length; i++) {
+                    if (rows[i] === wt) continue;
+                    const s = amMap.get(`${wt}${j + 1}${rows[i]}`);
+                    if (typeof s === 'number' && Number.isFinite(s)) matrix[i * L + j] = s;
+                }
+            }
+        }
+        return { rows, matrix };
+    },
+
+    /** Observed variants as heatmap cell outlines: [{i: row of the mutant, j: position - 1, color: consequence colour}]
+     *  (single-amino-acid substitutions inside the sequence; the first variant of a cell wins). */
+    amOverlay(variants, sequence) {
+        const rows = DataProcessor.AM_ROWS, L = (sequence || '').length, seen = new Set(), out = [];
+        for (const v of variants || []) {
+            const i = rows.indexOf(v.mutant), j = v.position - 1;
+            if (i < 0 || !Number.isInteger(j) || j < 0 || j >= L || sequence[j] === v.mutant) continue;
+            if (seen.has(i * L + j)) continue;
+            seen.add(i * L + j);
+            out.push({ i, j, color: v.consequenceColor || '#9e9e9e' });
+        }
+        return out;
+    },
+
+    /** Heatmap cell (i, j) -> {pos, aa, mut, wt}: the residue (1-based) and substitution it stands for; null outside the map. */
+    amCell(i, j, sequence) {
+        const rows = DataProcessor.AM_ROWS;
+        if (!Number.isInteger(i) || !Number.isInteger(j) || i < 0 || i >= rows.length || j < 0 || j >= (sequence || '').length) return null;
+        return { pos: j + 1, aa: sequence[j], mut: rows[i], wt: rows[i] === sequence[j] };
+    },
+
     // ---- pLDDT confidence fade (AlphaFold / predicted models only) --------------------------------
     PLDDT_FADE_DEFAULT: 70,
     FADE_BLEND: 0.6, FADE_TARGET: '#d0d0d0', FADE_RADIUS_SCALE: 0.7,

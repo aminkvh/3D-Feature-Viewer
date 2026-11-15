@@ -51,6 +51,7 @@ const UFVState = (() => {
         ligands: [],          // ligand instances present in the loaded model (AlphaFill etc.)
         nearbyResidues: new Set(),
         amMap: null,
+        amHighlight: null,    // {pos, mut}: the substitution picked on the AlphaMissense map (marked in the prediction table)
         settings: { ...defaults },
         analysis: { hotspots: null, hotspotsByChain: null, hotspotMethod: null, distantContacts: null, distantContactsByChain: null, alphaMissense: new Map(), residueBurden: new Set(), prism: null, ptmVariantProximity: null },
     };
@@ -92,6 +93,7 @@ const UFVState = (() => {
         state.ligands = [];
         state.nearbyResidues = new Set();
         state.amMap = null;
+        state.amHighlight = null;
         state.analysis = { hotspots: null, hotspotsByChain: null, hotspotMethod: null, distantContacts: null, distantContactsByChain: null, alphaMissense: new Map(), residueBurden: new Set(), prism: null, ptmVariantProximity: null };
     }
 

@@ -31,7 +31,7 @@ namespace eval ::ufv {
     variable dir [file dirname [expr {[file pathtype [info script]] eq "absolute" ? [file join [info script]] : [file normalize [info script]]}]]
     variable modules {ufv_backend ufv_palette ufv_layers ufv_commands ufv_features ufv_traj ufv_gui}
     # global commands that exist before the modules are loaded (stubs; the first call loads everything)
-    variable stubs {ufv_align ufv_alphamissense ufv_backend ufv_bfactor ufv_binding ufv_burden ufv_cartoon
+    variable stubs {ufv_align ufv_alphamissense ufv_am_heatmap ufv_backend ufv_bfactor ufv_binding ufv_burden ufv_cartoon
         ufv_chain ufv_chainmap ufv_chimera ufv_clear ufv_confidence ufv_contacthubs ufv_core ufv_csv ufv_custom ufv_diseases
         ufv_domains ufv_fetch ufv_focus ufv_gnomad ufv_gui ufv_hide ufv_hotspots ufv_info ufv_layers ufv_ligand_focus
         ufv_ligand_identity ufv_ligand_info ufv_ligands ufv_ligands_hide ufv_load ufv_load_annotations ufv_load_structure ufv_map
@@ -103,6 +103,6 @@ puts "\[UFV\] 3D Feature Viewer $::ufv::version (VMD) [expr {$::ufv::lazy && ![i
 puts "      ufv_fetch <uid> | ufv_load <uid> | ufv_structures | ufv_load_structure <key> | ufv_use ?molid? ?uid?"
 puts "      ufv_map identity|sifts <pdb>|ranges|auto | ufv_chain | ufv_chainmap | ufv_custom"
 puts "      ufv_ptms ufv_variants ufv_sites ufv_mutagenesis ufv_ligands | ufv_domains ufv_topology ufv_alphamissense"
-puts "      ufv_burden ufv_plddt ufv_bfactor ufv_hotspots ufv_contacthubs ufv_pockets | ufv_cartoon plain | ufv_confidence on|off ?thr? | ufv_pae"
+puts "      ufv_burden ufv_plddt ufv_bfactor ufv_hotspots ufv_contacthubs ufv_pockets | ufv_cartoon plain | ufv_confidence on|off ?thr? | ufv_pae | ufv_am_heatmap"
 puts "      ufv_hide/ufv_show <layer> | ufv_layers | ufv_clear | ufv_focus <pos> | ufv_residue <pos> | ufv_csv"
 puts "      ufv_python <path> | ufv_backend ?ping|restart?"

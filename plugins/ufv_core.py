@@ -2191,11 +2191,13 @@ def _png_chunk(typ, body):
     return struct.pack(">I", len(body)) + typ + body + struct.pack(">I", zlib.crc32(typ + body) & 0xFFFFFFFF)
 
 
-def heatmap_png(matrix, ramp, size=600, nan_color="#ffffff", height=None):
+def heatmap_png(matrix, ramp, size=600, nan_color="#ffffff", height=None, overlay=None):
     """Generic heatmap -> PNG bytes (RGB, zlib + struct only; no numpy / matplotlib). `matrix` is a sequence
     of rows (rows x cols); a cell is a number in [0, 1] (ramp position) or None / NaN (drawn in nan_color).
     The image is `size` wide and `height` (default `size`) tall; pixel (x, y) shows cell
-    (y*rows//height, x*cols//size) — exactly heatmap.js rasterize(), so both platforms draw the same pixels."""
+    (y*rows//height, x*cols//size) — exactly heatmap.js rasterize(), so both platforms draw the same pixels.
+    `overlay` [{i, j, color}] outlines cells: 1 px just inside the pixel box of cell (i, j) (a box too small for an interior is
+    filled, a cell without pixels is skipped), drawn over the matrix — exactly the overlay array of heatmap.js."""
     import struct
     import zlib
     rows = len(matrix)
@@ -2224,6 +2226,26 @@ def heatmap_png(matrix, ramp, size=600, nan_color="#ffffff", height=None):
             row = matrix[r]
             line = scan[r] = b"\x00" + b"".join([rgb_of(row[c]) for c in cmap])
         out.append(line)
+    if overlay:
+        mut = {}
+        for ov in overlay:
+            oi, oj = ov.get("i"), ov.get("j")
+            if not _is_int(oi) or not _is_int(oj) or not (0 <= oi < rows) or not (0 <= oj < cols):
+                continue
+            oi, oj = int(oi), int(oj)
+            c = bytes(_hex_rgb(ov.get("color") or "#000000"))
+            x0, x1 = (oj * w + cols - 1) // cols, ((oj + 1) * w + cols - 1) // cols - 1
+            y0, y1 = (oi * h + rows - 1) // rows, ((oi + 1) * h + rows - 1) // rows - 1
+            for y in range(max(0, y0), min(h - 1, y1) + 1):
+                line = mut.get(y)
+                if line is None:
+                    line = mut[y] = bytearray(out[y])
+                for x in range(max(0, x0), min(w - 1, x1) + 1):
+                    if x != x0 and x != x1 and y != y0 and y != y1:
+                        continue
+                    line[1 + 3 * x:4 + 3 * x] = c
+        for y, line in mut.items():
+            out[y] = bytes(line)
     ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
     return (b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", zlib.compress(b"".join(out), 6))
             + _png_chunk(b"IEND", b""))
@@ -2251,6 +2273,167 @@ def pae_png(pae, size=600):
     if not pae or pae.get("data") is None or not pae.get("n"):
         raise ValueError("no PAE matrix")
     return heatmap_png(_PaeUnitRows(pae), PAE_RAMP, size=size)
+
+
+# ---- AlphaMissense map (20 amino acids x residues), mirrored from data.js (AM_* / amUnit / amMatrix / amOverlay /
+# amCell / amClass); tests/parity/check_parity.py pins the tables, tests/py/test_am_heatmap.py the matrix + pixels.
+AM_BENIGN_MAX = 0.34            # score < this: likely benign
+AM_PATH_MIN = 0.564             # score >= this: likely pathogenic (between the two: ambiguous)
+AM_RAMP = ["#3d85c8", "#3d85c8", "#b9c2cf", "#e06666", "#b71c1c"]
+AM_NAN_COLOR = "#eeeeee"        # wild-type and missing cells
+AM_CELL_W = 4                   # plugin PNG: pixels per residue column
+AM_CELL_H = 10                  # plugin PNG: pixels per amino-acid row
+AM_MAX_COLS = 2500              # plugin PNG: residues beyond this are not drawn (note shown; titin-scale proteins are out of scope)
+AM_HIGHLIGHT = {}               # uid -> (position, mutant): the substitution picked on the map (the residue report marks it)
+
+
+def _f32(x):
+    """x rounded to float32 (what the JS Float32Array stores), as a Python float."""
+    import struct
+    return struct.unpack("<f", struct.pack("<f", x))[0]
+
+
+def _finite_num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and _math.isfinite(x)
+
+
+def am_unit(s):
+    """data.js amUnit: AlphaMissense score -> [0, 1] ramp position (0.34 -> 0.25, 0.564 -> 0.75); None if not finite."""
+    if not _finite_num(s):
+        return None
+    lo, hi = AM_BENIGN_MAX, AM_PATH_MIN
+    if s <= 0:
+        return 0
+    if s <= lo:
+        return s / lo * 0.25
+    if s <= hi:
+        return 0.25 + (s - lo) / (hi - lo) * 0.5
+    return min(1, 0.75 + (s - hi) / (1 - hi) * 0.25)
+
+
+def am_class(s):
+    """data.js amClass: 'likely benign' (< 0.34), 'likely pathogenic' (>= 0.564), else 'ambiguous'; '' if not finite."""
+    if not _finite_num(s):
+        return ""
+    return "likely benign" if s < AM_BENIGN_MAX else "likely pathogenic" if s >= AM_PATH_MIN else "ambiguous"
+
+
+def am_matrix(am_map, sequence):
+    """data.js amMatrix: (rows, matrix) with rows = AM_AAS and matrix = 20 lists of L float32-rounded scores
+    (columns = residues 1..L); NaN for the wild-type cell and for missing / non-finite scores."""
+    seq = sequence or ""
+    nan = float("nan")
+    matrix = [[nan] * len(seq) for _ in AM_AAS]
+    if am_map:
+        get = am_map.get
+        for j, wt in enumerate(seq):
+            for i, mt in enumerate(AM_AAS):
+                if mt == wt:
+                    continue
+                s = get("%s%d%s" % (wt, j + 1, mt))
+                if _finite_num(s):
+                    matrix[i][j] = _f32(s)
+    return AM_AAS, matrix
+
+
+def am_matrix_checksum(am_map, sequence):
+    """sha256 (hex) of the matrix as row-major little-endian float32, NaN as 0x7fc00000 (the JS dump writes the same bytes)."""
+    import hashlib
+    import struct
+    h = hashlib.sha256()
+    nan_b = struct.pack("<I", 0x7FC00000)
+    for row in am_matrix(am_map, sequence)[1]:
+        h.update(b"".join([nan_b if v != v else struct.pack("<f", v) for v in row]))
+    return h.hexdigest()
+
+
+def am_overlay(variants, sequence):
+    """data.js amOverlay: observed single-amino-acid substitutions as outlines [{i, j, color}] (i = row of the mutant,
+    j = position - 1, color = the variant's consequence colour); the first variant of a cell wins."""
+    seq = sequence or ""
+    seen, out = set(), []
+    for v in variants or []:
+        mt, pos = v.get("mutant"), v.get("position")
+        i = AM_AAS.find(mt) if isinstance(mt, str) and len(mt) == 1 else -1
+        if i < 0 or not _is_int(pos):
+            continue
+        j = int(pos) - 1
+        if j < 0 or j >= len(seq) or seq[j] == mt or (i, j) in seen:
+            continue
+        seen.add((i, j))
+        out.append({"i": i, "j": j, "color": v.get("consequenceColor") or "#9e9e9e"})
+    return out
+
+
+def am_cell(i, j, sequence):
+    """data.js amCell: heatmap cell (i, j) -> {pos, aa, mut, wt} (pos 1-based); None outside the map."""
+    seq = sequence or ""
+    if not _is_int(i) or not _is_int(j) or not (0 <= i < len(AM_AAS)) or not (0 <= j < len(seq)):
+        return None
+    i, j = int(i), int(j)
+    return {"pos": j + 1, "aa": seq[j], "mut": AM_AAS[i], "wt": AM_AAS[i] == seq[j]}
+
+
+def am_png_note(n):
+    """Note shown above the plugin map when residues are not drawn ('' when all are)."""
+    return "" if n <= AM_MAX_COLS else "showing residues 1-%d of %d" % (AM_MAX_COLS, n)
+
+
+def am_png_cols(n):
+    """Residue columns drawn in the plugin PNG: all of them up to AM_MAX_COLS."""
+    return min(int(n), AM_MAX_COLS)
+
+
+class _AmUnitRows(object):
+    """Rows of ramp positions (am_unit) over an am_matrix, truncated to `cols` columns."""
+
+    def __init__(self, matrix, cols):
+        self.m, self.cols = matrix, cols
+
+    def __len__(self):
+        return len(self.m)
+
+    def __getitem__(self, r):
+        return [am_unit(v) for v in self.m[r][:self.cols]]
+
+
+def am_heatmap_png(am_map, sequence, variants=None, size=AM_CELL_W):
+    """PNG (bytes) of the AlphaMissense map: AM_AAS rows x residues, `size` px per residue column (default AM_CELL_W) and
+    AM_CELL_H px per amino-acid row; observed `variants` outlined in their consequence colour. Residues beyond AM_MAX_COLS
+    are not drawn. The pixels equal heatmap.js rasterize() of the same matrix (tests/py/test_am_heatmap.py)."""
+    seq = sequence or ""
+    if not seq:
+        raise ValueError("no sequence")
+    cols = am_png_cols(len(seq))
+    cw = max(1, int(size))
+    _rows, matrix = am_matrix(am_map, seq[:cols])
+    ov = [o for o in am_overlay(variants, seq) if o["j"] < cols]
+    return heatmap_png(_AmUnitRows(matrix, cols), AM_RAMP, size=cols * cw, nan_color=AM_NAN_COLOR,
+                       height=len(AM_AAS) * AM_CELL_H, overlay=ov)
+
+
+def am_pick(uid, am_map, sequence, i, j):
+    """A click on map cell (i, j): remember the substitution as the highlighted one of `uid` (the residue report marks it)
+    and return {pos, aa, mut, wt, score, cls, label, text}; None outside the map. The caller focuses residue `pos`."""
+    c = am_cell(i, j, sequence)
+    if c is None:
+        return None
+    sc = (am_map or {}).get("%s%d%s" % (c["aa"], c["pos"], c["mut"]))
+    sc = sc if _finite_num(sc) else None
+    c = dict(c, score=sc, cls=am_class(sc), label="%s%d%s" % (c["aa"], c["pos"], c["mut"]))
+    if not c["wt"]:
+        AM_HIGHLIGHT[(uid or "").upper()] = (c["pos"], c["mut"])
+    else:
+        AM_HIGHLIGHT.pop((uid or "").upper(), None)
+    c["text"] = ("%s: wild type" % c["label"]) if c["wt"] else (
+        "%s: AlphaMissense %s (%s)" % (c["label"], ("%.3f" % sc) if sc is not None else "n/a", c["cls"] or "no score"))
+    return c
+
+
+def am_highlight_for(uid, pos):
+    """The substitution picked on the map at residue `pos` of `uid` (mutant letter), else None."""
+    h = AM_HIGHLIGHT.get((uid or "").upper())
+    return h[1] if h and h[0] == pos else None
 
 
 def _dist(a, b):
@@ -5908,6 +6091,10 @@ def format_report(rep):
         L.append("  AlphaMissense (mean): %.3f" % rep["amMean"])
     if rep["amProfile"]:
         L.append("  AM top: " + ", ".join("%s%s %.2f" % (wt, mt, sc) for wt, mt, sc in rep["amProfile"]))
+    hl = am_highlight_for(rep.get("uid"), rep.get("pos"))
+    if hl:                                      # a cell picked on the AlphaMissense map
+        hs = {m: s for (_w, m, s) in rep.get("amProfile") or []}.get(hl)
+        L.append("  AM map pick: %s%d%s%s" % (rep["aa"], rep["pos"], hl, (" %.3f (%s)" % (hs, am_class(hs))) if hs is not None else ""))
     if rep.get("flags"):
         L.append("  Flags: " + ", ".join("%s %s" % ("●" if on else "○", lbl) for _k, lbl, _c, on in rep["flags"]))
     nb = rep.get("nearby") or {}
@@ -6059,6 +6246,7 @@ def format_report_html(rep, expanded=False, protvar="off"):
         if protvar == "loading":
             row("EVE / CADD / ESM1b / FoldX", "<span style='color:#888;'>loading…</span>")
         am_by_mut = {m: s for (_w, m, s) in rep.get("amProfile", [])}
+        am_hl = am_highlight_for(rep.get("uid"), rep.get("pos"))
         show_pv = bool(pv_dict)
         eve = _protvar_by_mut(sc.get("eveRaw"), wt) if show_pv else {}
         evc = _protvar_by_mut(sc.get("eveClsRaw"), wt) if show_pv else {}
@@ -6126,6 +6314,8 @@ def format_report_html(rep, expanded=False, protvar="off"):
                 sub = '<a href="%s" style="color:#6a1b9a; text-decoration:none;">%s%d%s</a>' % (link, esc(wt), rep["pos"], esc(mt))
                 if mt in obs:
                     sub = "<b>%s •</b>" % sub
+                if mt == am_hl:                  # picked on the AlphaMissense map
+                    sub = '<span style="background-color:#ffe082;" title="Picked on the AlphaMissense map">%s ◀</span>' % sub
                 tds = '<td style="white-space:nowrap;">%s</td>' % sub
                 tds += "".join('<td style="%s">%s</td>' % (box, fn(r)) for _h, _t, fn in cols)
                 cells.append("<tr>%s</tr>" % tds)
@@ -8611,6 +8801,7 @@ def _vmd_report(a):
     sub = {"columns": ["sub"] + cols,
            "rows": [["%s%d%s" % (aa, pos, r_[0])] + [r_[idx[c]] for c in cols] for r_ in table],
            "observed": ["%s%d%s" % (aa, pos, m) for m in sorted(x for x in obs if x)],
+           "highlight": ("%s%d%s" % (aa, pos, am_highlight_for(rep["uid"], pos))) if am_highlight_for(rep["uid"], pos) else "",
            "link": "https://www.ebi.ac.uk/ProtVar/query?search=%s+%s%d" % (uid, aa, pos)}
     if rows or table:
         S.append({"title": "Prediction", "color": "#6a1b9a", "rows": rows, "table": sub})
@@ -9763,6 +9954,46 @@ def _op_pae(a):
     with open(path, "wb") as fh:
         fh.write(pae_png(pae, size))
     return {"ok": 1, "n": pae["n"], "path": path, "size": size, "thr": PAE_UNCERTAIN_DEFAULT, "max": PAE_RAMP_MAX, "reason": ""}
+
+
+@_serve_op("am_heatmap")
+def _op_am_heatmap(a):
+    """ufv_am_heatmap for a VMD molecule: {uid, size?, path?} -> {ok, n, cols, w, h, cw, ch, path, note, reason}. Writes the
+    AlphaMissense map PNG (am_heatmap_png; the annotations must already be loaded - nothing is fetched here)."""
+    uid = _arg_uid(a)
+    ann = _CACHE.get((uid or "").strip().upper())
+    out = {"ok": 0, "n": 0, "cols": 0, "w": 0, "h": 0, "cw": AM_CELL_W, "ch": AM_CELL_H, "path": "", "note": "", "reason": "",
+           "rows": AM_AAS, "benign": AM_BENIGN_MAX, "path_min": AM_PATH_MIN}
+    if ann is None:
+        out["reason"] = "annotations of %s are not loaded" % uid
+        return out
+    if not ann.get("amMap") or not ann.get("sequence"):
+        out["reason"] = "no AlphaMissense data for %s" % uid
+        return out
+    cw = max(1, min(8, int(a.get("size") or AM_CELL_W)))
+    path = str(a.get("path") or "")
+    if not path:
+        import tempfile
+        path = os.path.join(tempfile.gettempdir(), "ufv_am_%s.png" % uid)
+    seq = ann["sequence"]
+    cols = am_png_cols(len(seq))
+    with open(path, "wb") as fh:
+        fh.write(am_heatmap_png(ann["amMap"], seq, ann["variants"], cw))
+    out.update(ok=1, n=len(seq), cols=cols, w=cols * cw, h=len(AM_AAS) * AM_CELL_H, cw=cw, path=path,
+               note=am_png_note(len(seq)), sha=am_matrix_checksum(ann["amMap"], seq))
+    return out
+
+
+@_serve_op("am_pick")
+def _op_am_pick(a):
+    """{uid, i, j} -> am_pick(): the substitution at map cell (i row, j column, 0-based), remembered as the highlighted one
+    of the residue report; {ok 0} outside the map."""
+    uid = _arg_uid(a)
+    ann = _CACHE.get((uid or "").strip().upper()) or {}
+    c = am_pick(uid, ann.get("amMap"), ann.get("sequence"), int(a["i"]), int(a["j"]))
+    if c is None:
+        return {"ok": 0}
+    return dict(c, ok=1, wt=int(c["wt"]), score="" if c["score"] is None else c["score"])
 
 
 @_serve_op("pae_pair")

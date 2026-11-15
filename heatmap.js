@@ -6,7 +6,9 @@
  *   UFVHeatmap.render(canvas, { rows, cols, value(i, j), ramp, nanColor?, overlay? })
  *     value(i, j) -> number in [0, 1] (ramp position) or null / NaN (drawn in nanColor); i, j are 0-based.
  *     ramp        -> array of '#rrggbb' stops, evenly spaced over [0, 1].
- *     overlay     -> optional (ctx, geom) callback drawn on top; geom = { width, height, cellAt(x, y), box(i, j) }.
+ *     overlay     -> optional. Either an array [{ i, j, color }] of cell outlines (1 px, inside the cell; rasterised into the
+ *                    pixels, so heatmap_png() draws the identical pixels), or a (ctx, geom) callback drawn on top of the canvas;
+ *                    geom = { width, height, cellAt(x, y), box(i, j) }.
  *   -> { onPick(cb), onBrush(cb), cellAt(x, y), redraw(), destroy() }
  *      onPick(cb): cb({ i, j }) on click; onBrush(cb): cb({ i0, i1, j0, j1 }) (inclusive, ordered) after a drag.
  */
@@ -44,6 +46,23 @@ const UFVHeatmap = (() => {
                 const c = (v === null || v === undefined || Number.isNaN(v)) ? nan : rampRgb(ramp, v);
                 const o = (y * width + x) * 4;
                 px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; px[o + 3] = 255;
+            }
+        }
+        if (Array.isArray(opts.overlay)) {
+            // overlay [{i, j, color}]: a 1 px outline just inside the pixel box of cell (i, j) (pixels whose cell it is);
+            // a box too small for an interior is filled; a cell without pixels is skipped (same rule as heatmap_png).
+            for (const ov of opts.overlay) {
+                if (!Number.isInteger(ov.i) || !Number.isInteger(ov.j) || ov.i < 0 || ov.i >= rows || ov.j < 0 || ov.j >= cols) continue;
+                const c = hexToRgb(ov.color || '#000000');
+                const x0 = Math.floor((ov.j * width + cols - 1) / cols), x1 = Math.floor(((ov.j + 1) * width + cols - 1) / cols) - 1;
+                const y0 = Math.floor((ov.i * height + rows - 1) / rows), y1 = Math.floor(((ov.i + 1) * height + rows - 1) / rows) - 1;
+                for (let y = Math.max(0, y0); y <= Math.min(height - 1, y1); y++) {
+                    for (let x = Math.max(0, x0); x <= Math.min(width - 1, x1); x++) {
+                        if (x !== x0 && x !== x1 && y !== y0 && y !== y1) continue;
+                        const o = (y * width + x) * 4;
+                        px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2];
+                    }
+                }
             }
         }
         return px;
