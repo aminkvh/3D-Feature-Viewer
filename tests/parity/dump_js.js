@@ -1,7 +1,14 @@
 // Prints the data.js tables and classifier outputs that plugins/ufv_core.py must mirror.
-const { loadDataProcessor } = require('../js/load');
+const fs = require('fs');
+const path = require('path');
+const { loadDataProcessor, loadHeatmap } = require('../js/load');
 
 const DP = loadDataProcessor();
+const HM = loadHeatmap();
+const PAE_FX = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'P04637_pae_50.json'), 'utf8'));
+const PAE_BETWEEN_INPUTS = [[PAE_FX, 3, 40], [PAE_FX, 40, 3], [PAE_FX, 1, 1], [PAE_FX, 15, 20], [PAE_FX, 0, 5], [PAE_FX, 5, 51], [PAE_FX, 50, 50], [null, 1, 2], [PAE_FX, 1.5, 2]];
+const PAE_UNIT_INPUTS = [0, 7.5, 15, 22, 30, 31.75, 45, -1, null, NaN];
+const RAMP_INPUTS = [0, 0.05, 0.25, 0.5, 0.731, 0.999, 1, 1.5, -0.2].map(t => [DP.PAE_RAMP, t]).concat([[['#000000', '#ffffff'], 0.5], [['#102030'], 0.7]]);
 const AF_INPUTS = [null, 0, 5e-5, 1e-4, 5e-3, 0.01, 0.2];
 const CV_INPUTS = [['reviewed by expert panel'], ['practice guideline'], ['criteria provided, conflicting classifications'],
     ['criteria provided, conflicting interpretations'], ['criteria provided, single submitter'],
@@ -26,6 +33,9 @@ console.log(JSON.stringify({
         clinvarStars: CV_INPUTS.map(x => [x, DP._clinvarStars(x)]),
         gnomadHgvsp: HGVSP_INPUTS.map(x => [x, DP._parseHgvsp(x)]),
         gnomadText: GNOMAD_TEXT_INPUTS.map(x => [x, DP.gnomadText({ gnomad: x })]),
-        isLowConfidence: CONF_INPUTS.map(x => [x, DP.isLowConfidence(x[0], x[1])]) },
-    PLDDT_FADE_DEFAULT: DP.PLDDT_FADE_DEFAULT, GNOMAD_MIN_AGREEMENT: DP.GNOMAD_MIN_AGREEMENT, GNOMAD_STATUS_TEXT: DP.GNOMAD_STATUS_TEXT,
+        isLowConfidence: CONF_INPUTS.map(x => [x, DP.isLowConfidence(x[0], x[1])]),
+        paeBetween: PAE_BETWEEN_INPUTS.map(x => [x, DP.paeBetween(...x)]),
+        paeUnit: PAE_UNIT_INPUTS.map(x => [x, DP.paeUnit(x)]),
+        rampRgb: RAMP_INPUTS.map(x => [x, HM.rampRgb(...x)]) },
+    PLDDT_FADE_DEFAULT: DP.PLDDT_FADE_DEFAULT, PAE_UNCERTAIN_DEFAULT: DP.PAE_UNCERTAIN_DEFAULT, PAE_RAMP: DP.PAE_RAMP, PAE_RAMP_MAX: DP.PAE_RAMP_MAX, GNOMAD_MIN_AGREEMENT: DP.GNOMAD_MIN_AGREEMENT, GNOMAD_STATUS_TEXT: DP.GNOMAD_STATUS_TEXT,
 }));

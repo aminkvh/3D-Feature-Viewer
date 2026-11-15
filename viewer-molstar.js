@@ -1084,6 +1084,20 @@ const MolstarViewer = (() => {
       send('highlight', { chain: sel.chain != null ? sel.chain : chain, resi: sel.resi }).catch(() => {});
     },
 
+    // Select residues (UniProt positions) in 3D without moving the camera — the PAE plot's cell click. [] clears.
+    selectResidues(positions, chain = null) {
+      const residues = []; const seen = new Set();
+      for (const p of (positions || [])) {
+        const sel = this.residueSelectorForChain(p, chain);
+        if (!sel || sel.resi === -999999) continue;
+        const ch = sel.chain != null ? sel.chain : (chain != null ? chain : null);
+        const k = (ch == null ? '' : ch) + '|' + sel.resi; if (seen.has(k)) continue; seen.add(k);
+        residues.push({ chain: ch, resi: sel.resi });
+      }
+      send('selectResidues', { residues }).catch(() => {});
+      return residues.length;
+    },
+
     focusResidue(resi, chain = null, _annotations = null, opts = {}) {
       this.clearPocket(); // a residue focus supersedes a pocket-surface highlight
       const wasFocused = !!this._inFocusMode; // moving residue→residue (already zoomed in) ⇒ pan, don't re-zoom

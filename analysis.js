@@ -1,3 +1,4 @@
+/* global DataProcessor */
 const UFVAnalysis = (() => {
     'use strict';
 
@@ -639,7 +640,7 @@ const UFVAnalysis = (() => {
      *
      * geometry: array from StructureViewer.residueGeometry() — {uniPos, chain, resi, ca:{x,y,z}}
      */
-    function computePtmVariantProximity(ptms, variants, geometry, d8 = 8, d12 = 12) {
+    function computePtmVariantProximity(ptms, variants, geometry, d8 = 8, d12 = 12, pae = null) {
         // Build uniPos → Cα position map (first modelled copy per UniProt position)
         const caByUni = new Map();
         for (const g of geometry) {
@@ -682,7 +683,9 @@ const UFVAnalysis = (() => {
                 varsHere.forEach(v => {
                     if (!isPathogenic(v)) return;
                     const label = `${v.wildType || ''}${v.position}${v.mutant || ''}`;
-                    (dist <= d8 ? tier2 : tier3).push({ variant: v, dist });
+                    const row = { variant: v, dist };
+                    if (pae) { const pb = DataProcessor.paeBetween(pae, ptmPos, uniPos); row.paeUncertain = pb != null && pb > DataProcessor.PAE_UNCERTAIN_DEFAULT; }
+                    (dist <= d8 ? tier2 : tier3).push(row);
                     if (dist < nearestDist) { nearestDist = dist; nearestVariant = label; }
                 });
             });
@@ -714,7 +717,8 @@ const UFVAnalysis = (() => {
      *   nearbyVariants:  [{variant, dist}]  — pathogenic variants within varRadius Å, sorted by dist
      * }
      */
-    function computeResidueProximity(pos, ptms, variants, geometry, ptmRadius = 8, varRadius = 12) {
+    function computeResidueProximity(pos, ptms, variants, geometry, ptmRadius = 8, varRadius = 12, pae = null) {
+        const flag = (row, other) => { if (pae) { const pb = DataProcessor.paeBetween(pae, pos, other); row.paeUncertain = pb != null && pb > DataProcessor.PAE_UNCERTAIN_DEFAULT; } return row; };
         const caByUni = new Map();
         for (const g of geometry) {
             if (g.uniPos != null && !caByUni.has(g.uniPos)) caByUni.set(g.uniPos, g.ca);
@@ -733,7 +737,7 @@ const UFVAnalysis = (() => {
             if (!ca) continue;
             const dx = ca.x - rCa.x, dy = ca.y - rCa.y, dz = ca.z - rCa.z;
             const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            if (dist <= ptmRadius) nearbyPtms.push({ ptm, dist });
+            if (dist <= ptmRadius) nearbyPtms.push(flag({ ptm, dist }, p));
         }
         nearbyPtms.sort((a, b) => a.dist - b.dist);
 
@@ -746,11 +750,20 @@ const UFVAnalysis = (() => {
             if (!ca) continue;
             const dx = ca.x - rCa.x, dy = ca.y - rCa.y, dz = ca.z - rCa.z;
             const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            if (dist <= varRadius) nearbyVariants.push({ variant: v, dist });
+            if (dist <= varRadius) nearbyVariants.push(flag({ variant: v, dist }, v.position));
         }
         nearbyVariants.sort((a, b) => a.dist - b.dist);
 
         return { nearbyPtms, nearbyVariants };
+    }
+
+    /** Nearby-list rows with the PAE flag: [{pos, paeUncertain}] for `positions` around residue `center` (pae may be null). */
+    function annotateNearbyPae(center, positions, pae) {
+        const thr = DataProcessor.PAE_UNCERTAIN_DEFAULT;
+        return positions.map(p => {
+            const pb = pae ? DataProcessor.paeBetween(pae, center, p) : null;
+            return { pos: p, paeUncertain: pb != null && pb > thr };
+        });
     }
 
     /**
@@ -820,5 +833,5 @@ const UFVAnalysis = (() => {
         return { minDist: d, band: d < 2.0 ? 'severe' : d < 2.6 ? 'suspicious' : 'normal' };
     }
 
-    return { residueNeighborhood, computeHotspots, computeDistantContacts, aggregateAlphaMissense, computeResidueBurden, computePtmVariantProximity, computeResidueProximity, pocketEvidence, ligandClash, mapUniToPdb };
+    return { residueNeighborhood, computeHotspots, computeDistantContacts, aggregateAlphaMissense, computeResidueBurden, computePtmVariantProximity, computeResidueProximity, annotateNearbyPae, pocketEvidence, ligandClash, mapUniToPdb };
 })();

@@ -2199,6 +2199,101 @@ def ufv_confidence(mode=None, thr=None, obj=None):
     return {"enabled": src is not None, "thr": tt, "faded": n}
 
 
+_PAE_DLG = {}       # object -> open PAE dialog (kept alive; one per object)
+
+
+def _pae_qt_window():
+    """PyMOL's Qt main window, or None (headless -c / no Qt)."""
+    try:
+        return cmd.get_qtwindow()
+    except Exception:
+        return None
+
+
+def _pae_select_pair(obj, i, j):
+    """Select UniProt residues i and j (1-based) as the PyMOL selection `ufv_pae_pair`; the view is not touched."""
+    sel = _sel_for_positions(obj, [i, j])
+    if not sel:
+        return None
+    cmd.select("ufv_pae_pair", sel)
+    return "ufv_pae_pair"
+
+
+def _pae_dialog(obj, uid, pae, png, size):
+    """Qt dialog (fixed size) showing the PAE PNG; a click on cell (i, j) selects residues i and j."""
+    from pymol.Qt import QtWidgets, QtCore, QtGui
+    old = _PAE_DLG.pop(obj, None)
+    if old is not None:
+        try:
+            old.close()
+        except Exception:
+            pass
+    n = int(pae["n"])
+    dlg = QtWidgets.QDialog(_pae_qt_window())
+    dlg.setWindowTitle("PAE - %s (%s)" % (obj, uid))
+    lay = QtWidgets.QVBoxLayout(dlg)
+
+    class _Img(QtWidgets.QLabel):
+        def mousePressEvent(self, ev):
+            p = ev.pos()
+            i, j = min(n, p.y() * n // size + 1), min(n, p.x() * n // size + 1)
+            b = pae_between(pae, i, j)
+            _pae_select_pair(obj, i, j)
+            seq = (fetch_annotations(uid).get("sequence") or "")
+            lab = lambda k: "%s%d" % (seq[k - 1] if 0 < k <= len(seq) else "", k)
+            status.setText("%s - %s: PAE %.1f A%s" % (lab(i), lab(j), b if b is not None else 0.0,
+                                                      " (uncertain)" if b is not None and b > PAE_UNCERTAIN_DEFAULT else ""))
+
+    pm = QtGui.QPixmap()
+    pm.loadFromData(png)
+    img = _Img()
+    img.setPixmap(pm)
+    img.setFixedSize(size, size)
+    img.setCursor(QtCore.Qt.CrossCursor)
+    status = QtWidgets.QLabel("%d residues - click a cell to select the pair" % n)
+    status.setFixedHeight(32)
+    status.setWordWrap(True)
+    lay.addWidget(QtWidgets.QLabel("Predicted aligned error (A): dark = confident, light = uncertain (0 - %d A)" % PAE_RAMP_MAX))
+    lay.addWidget(img)
+    lay.addWidget(status)
+    dlg.setFixedSize(dlg.sizeHint())
+    dlg.show()
+    _PAE_DLG[obj] = dlg
+    return dlg
+
+
+def ufv_pae(obj=None, size=420, path=None):
+    """ufv_pae [object [, size [, path]]] - plot the AlphaFold predicted aligned error of an AlphaFold model (canonical
+    models with a PAE file). A fixed-size dialog shows the heatmap (viridis, dark = confident); clicking cell (i, j)
+    selects residues i and j (selection `ufv_pae_pair`, no camera move). `path` also saves the PNG; without a Qt GUI
+    (headless) the PNG is written to `path` or a temporary file. Pairs above 15 A are flagged "?" in ufv_report."""
+    obj = _resolve_object(obj)
+    if not obj:
+        print("[UFV] ufv_pae: no object.")
+        return None
+    uid = _resolve_uid(None) if not (UFV_MAPS.get(obj) or {}).get("uid") else UFV_MAPS[obj]["uid"]
+    pae = _pae_for_obj(obj, uid)
+    if pae is None:
+        print("[UFV] ufv_pae: %s is not a canonical AlphaFold model with a PAE file (source %s)." % (obj, _obj_source(obj)))
+        return None
+    size = max(60, min(900, int(size)))
+    png = pae_png(pae, size)
+    if path or not _HAS_PYMOL or _pae_qt_window() is None:
+        if not path:
+            import tempfile
+            path = os.path.join(tempfile.gettempdir(), "ufv_pae_%s.png" % uid)
+        with open(path, "wb") as fh:
+            fh.write(png)
+        print("[UFV] %s: PAE plot saved to %s (%d x %d residues)." % (obj, path, pae["n"], pae["n"]))
+    dlg = None
+    if _HAS_PYMOL and _pae_qt_window() is not None:
+        try:
+            dlg = _pae_dialog(obj, uid, pae, png, size)
+        except Exception as e:
+            print("[UFV] ufv_pae: dialog not shown (%s)." % e)
+    return {"n": pae["n"], "bytes": len(png), "path": path, "dialog": dlg is not None}
+
+
 def ufv_gnomad(uid=None):
     """ufv_gnomad [uniprot_id] — fetch gnomAD v4 allele counts (GRCh38; one gene query, on request) and merge them
     into the annotations: counts then show in ufv_report and the ufv_csv gnomad_ac / gnomad_an / gnomad_hom
@@ -2702,11 +2797,14 @@ def residue_report(obj, uid, uni_pos):
     var_pos = ann["varByPos"]
     # PTM–variant proximity, residue-centric (analysis.js computeResidueProximity): PTMs within the PTM
     # radius and pathogenic variants within the variant radius of THIS residue, nearest first.
-    rp = _residue_proximity(uni_pos, ann["ptms"], ann["variants"], geom)
-    prox_ptms = [{"pos": p["position"], "dist": d, "category": p.get("category"), "color": p.get("color"),
-                  "description": p.get("description")} for p, d in rp["ptms"]]
-    prox_vars = [{"pos": v["position"], "dist": d, "label": _vlabel(v), "consequence": v.get("consequence"),
-                  "color": v.get("consequenceColor"), "diseases": v.get("diseases") or []} for v, d in rp["variants"]]
+    pae = _pae_for_obj(obj, uid)           # AlphaFold models only; None = no "?" flags (experimental / custom)
+    rp = _residue_proximity(uni_pos, ann["ptms"], ann["variants"], geom, None, None, pae)
+    prox_ptms = [dict({"pos": p["position"], "dist": d, "category": p.get("category"), "color": p.get("color"),
+                       "description": p.get("description")}, **_pae_row(pae, uni_pos, p["position"]))
+                 for p, d, *_ in rp["ptms"]]
+    prox_vars = [dict({"pos": v["position"], "dist": d, "label": _vlabel(v), "consequence": v.get("consequence"),
+                       "color": v.get("consequenceColor"), "diseases": v.get("diseases") or []},
+                      **_pae_row(pae, uni_pos, v["position"])) for v, d, *_ in rp["variants"]]
     # ligands/cofactors within 5 Å of this residue — skip the spatial query entirely when the
     # structure has no ligands (the common AlphaFold case), so each click stays cheap.
     ligs = []
@@ -2722,8 +2820,10 @@ def residue_report(obj, uid, uni_pos):
     proximity = None
     ptms_here = [p for p in ann["ptms"] if p["position"] == uni_pos]
     if ptms_here:
-        proximity = _ptm_variant_proximity(ptms_here, ann["variants"], geom).get(uni_pos)
+        proximity = _ptm_variant_proximity(ptms_here, ann["variants"], geom, None, None, pae).get(uni_pos)
     nb = residue_nearby(obj, uni_pos)
+    if pae is not None:
+        nb = dict(nb, pae=_pae_nearby(pae, uni_pos, nb["near"]))
     want = set(nb["near"])
     var_color = {}
     for v in ann["variants"]:                  # modal.js buildAnnotationMap: last variant at a position wins
@@ -3306,7 +3406,7 @@ if _HAS_PYMOL:
         ("ufv_csv", ufv_csv),
         ("ufv_ligand_identity", ufv_ligand_identity), ("ufv_pockets_all", ufv_pockets_all),
         ("ufv_binding", ufv_binding), ("ufv_pdbekb", ufv_pdbekb), ("ufv_tractability", ufv_tractability),
-        ("ufv_gnomad", ufv_gnomad), ("ufv_confidence", ufv_confidence),
+        ("ufv_gnomad", ufv_gnomad), ("ufv_confidence", ufv_confidence), ("ufv_pae", ufv_pae),
         ("ufv_motif_search", ufv_motif_search), ("ufv_nearby", ufv_nearby),
         ("ufv_save_bfactor", ufv_save_bfactor), ("ufv_select", ufv_select),
         ("ufv_reset_annotations", ufv_reset_annotations), ("ufv_show_annotations", ufv_show_annotations),

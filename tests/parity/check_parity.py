@@ -19,11 +19,16 @@ PARITY = [
     ("GNOMAD_STATUS_TEXT", "GNOMAD_STATUS_TEXT"),
     ("GNOMAD_MIN_AGREEMENT", "GNOMAD_MIN_AGREEMENT"),
     ("PLDDT_FADE_DEFAULT", "PLDDT_FADE_DEFAULT"),
+    ("PAE_UNCERTAIN_DEFAULT", "PAE_UNCERTAIN_DEFAULT"),
+    ("PAE_RAMP", "PAE_RAMP"),
+    ("PAE_RAMP_MAX", "PAE_RAMP_MAX"),
 ]
 # (classifier key in dump_js.js output, function in ufv_core.py)
 CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"),
                ("gnomadHgvsp", "_gnomad_parse_hgvsp"), ("gnomadText", "_gnomad_counts_text"),
-               ("isLowConfidence", "is_low_confidence")]
+               ("isLowConfidence", "is_low_confidence"), ("paeBetween", "pae_between"), ("paeUnit", "pae_unit"),
+               ("rampRgb", "ramp_rgb")]
+MULTI_ARG = {"isLowConfidence", "paeBetween", "rampRgb"}      # classifiers called with the input list spread as arguments
 # (key in ::ufv::gui::FACTOK, name in ufv_core.py)
 TOKEN_LISTS = [("af", "ANN_AF_TOKENS"), ("sub", "ANN_SUB_TOKENS"), ("cv", "ANN_CV_TOKENS")]
 
@@ -59,7 +64,7 @@ def main():
             errors.append("%s vs %s differ:\n  js: %s\n  py: %s" % (js_name, py_name, j, p))
     for key, fn in CLASSIFIERS:
         for x, expected in js["classifiers"][key]:
-            got = getattr(core, fn)(*x) if key == "isLowConfidence" else getattr(core, fn)(x)
+            got = getattr(core, fn)(*x) if key in MULTI_ARG else getattr(core, fn)(x)
             if got != expected:
                 errors.append("%s(%r): js=%r py=%r" % (fn, x, expected, got))
     with open(os.path.join(ROOT, "plugins", "vmd", "ufv_gui.tcl"), encoding="utf-8") as fh:

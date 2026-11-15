@@ -670,6 +670,29 @@ const DataProcessor = {
         return `gnomAD v4: AC ${n(g.ac)} / AN ${n(g.an)} (AF ${af}), ${g.hom} hom · exomes ${g.exomeAc}, genomes ${g.genomeAc}`;
     },
 
+    // ---- PAE (AlphaFold predicted aligned error) -------------------------------------------------
+    // A residue pair is "uncertain" when AlphaFold's PAE for it exceeds this many Angstrom (AlphaFold models with a
+    // PAE file only; mirrored by PAE_UNCERTAIN_DEFAULT in plugins/ufv_core.py).
+    PAE_UNCERTAIN_DEFAULT: 15,
+    // PAE plot colour ramp (viridis stops, low error = dark) over PAE 0..PAE_RAMP_MAX Angstrom.
+    PAE_RAMP: ['#440154', '#482878', '#3e4989', '#31688e', '#26828e', '#1f9e89', '#35b779', '#6ece58', '#b5de2b', '#fde725'],
+    PAE_RAMP_MAX: 30,
+
+    /** PAE value (Angstrom) -> [0, 1] ramp position; null when the value is not a finite number. */
+    paeUnit(v) {
+        if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+        return Math.min(1, Math.max(0, v / DataProcessor.PAE_RAMP_MAX));
+    },
+
+    /** Symmetric PAE for residues i, j (1-based): max(PAE[i,j], PAE[j,i]). pae = {n, data} (row-major, flat). */
+    paeBetween(pae, i, j) {
+        if (!pae || !pae.data || !Number.isInteger(i) || !Number.isInteger(j)) return null;
+        const n = pae.n;
+        if (i < 1 || j < 1 || i > n || j > n) return null;
+        const a = pae.data[(i - 1) * n + (j - 1)], b = pae.data[(j - 1) * n + (i - 1)];
+        return Math.max(+a || 0, +b || 0);
+    },
+
     // ---- pLDDT confidence fade (AlphaFold / predicted models only) --------------------------------
     PLDDT_FADE_DEFAULT: 70,
     FADE_BLEND: 0.6, FADE_TARGET: '#d0d0d0', FADE_RADIUS_SCALE: 0.7,

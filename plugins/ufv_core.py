@@ -1469,8 +1469,9 @@ def _is_pathogenic(v):
     return "pathogenic" in s or "deleterious" in s
 
 
-def _residue_neighborhood(geom, center_uni, threshold=8.0):
-    """[(uniPos, distance)] for residues within `threshold` Å of center_uni's Cα, nearest first."""
+def _residue_neighborhood(geom, center_uni, threshold=8.0, pae=None):
+    """[(uniPos, distance)] for residues within `threshold` Å of center_uni's Cα, nearest first. With an
+    AlphaFold PAE ({"n","data"}) each row is (uniPos, distance, paeUncertain) — see pae_uncertain."""
     cab = _ca_by_uni(geom)
     c = cab.get(center_uni)
     if not c:
@@ -1479,7 +1480,148 @@ def _residue_neighborhood(geom, center_uni, threshold=8.0):
     out = [(uni, _math.sqrt(_d2(c, g))) for uni, g in cab.items()
            if uni != center_uni and _d2(c, g) <= th2]
     out.sort(key=lambda t: t[1])
+    if pae is not None:
+        out = [(u, d, pae_uncertain(pae, center_uni, u)) for u, d in out]
     return out
+
+
+# ---- PAE (AlphaFold predicted aligned error), mirrored from data.js (PAE_UNCERTAIN_DEFAULT / PAE_RAMP /
+# PAE_RAMP_MAX / paeUnit / paeBetween) and heatmap.js (rampRgb) — tests/parity/check_parity.py pins them.
+PAE_UNCERTAIN_DEFAULT = 15      # Å: a residue pair with PAE above this is "uncertain" (AlphaFold models only)
+PAE_RAMP = ["#440154", "#482878", "#3e4989", "#31688e", "#26828e", "#1f9e89", "#35b779", "#6ece58", "#b5de2b", "#fde725"]
+PAE_RAMP_MAX = 30               # Å at the top of the ramp
+
+
+def _is_int(x):
+    return (isinstance(x, int) and not isinstance(x, bool)) or (isinstance(x, float) and x.is_integer())
+
+
+def pae_between(pae, i, j):
+    """api.js paeBetween: symmetric PAE of residues i, j (1-based) = max(PAE[i,j], PAE[j,i]) from a
+    {"n","data"} matrix (data flat row-major — as parsed from JSON / JS — or an n x n numpy array).
+    None when there is no matrix or i / j is not an integer in 1..n."""
+    if not pae or pae.get("data") is None or not _is_int(i) or not _is_int(j):
+        return None
+    n, data = int(pae["n"]), pae["data"]
+    i, j = int(i), int(j)
+    if i < 1 or j < 1 or i > n or j > n:
+        return None
+    if getattr(data, "ndim", 1) == 2:
+        a, b = data[i - 1, j - 1], data[j - 1, i - 1]
+    else:
+        a, b = data[(i - 1) * n + (j - 1)], data[(j - 1) * n + (i - 1)]
+    a, b = float(a), float(b)
+    return max(a if a == a else 0.0, b if b == b else 0.0)
+
+
+def pae_uncertain(pae, i, j):
+    """True when AlphaFold's PAE for the pair exceeds PAE_UNCERTAIN_DEFAULT Å (False without a PAE entry)."""
+    b = pae_between(pae, i, j)
+    return b is not None and b > PAE_UNCERTAIN_DEFAULT
+
+
+def annotate_nearby_pae(center, positions, pae):
+    """analysis.js annotateNearbyPae: [{"pos", "paeUncertain"}] for `positions` around residue `center`."""
+    return [{"pos": p, "paeUncertain": pae_uncertain(pae, center, p) if pae else False} for p in positions]
+
+
+def pae_unit(v):
+    """data.js paeUnit: PAE value (Å) -> ramp position in [0, 1]; None for a non-number."""
+    if isinstance(v, bool) or not (isinstance(v, (int, float)) or hasattr(v, "dtype")):
+        return None
+    v = float(v)
+    if v != v or v in (float("inf"), float("-inf")):
+        return None
+    return min(1, max(0, v / PAE_RAMP_MAX))
+
+
+def _hex_rgb(h):
+    h = str(h).lstrip("#")
+    return [int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)]
+
+
+def ramp_rgb(stops, t):
+    """heatmap.js rampRgb: linear interpolation along evenly spaced hex stops, t clamped to [0, 1],
+    channels rounded half up. -> [r, g, b]."""
+    n = len(stops)
+    if n == 1:
+        return _hex_rgb(stops[0])
+    t = min(1, max(0, t))
+    x = t * (n - 1)
+    k = int(_math.floor(x))
+    if k > n - 2:
+        k = n - 2
+    f = x - k
+    a, b = _hex_rgb(stops[k]), _hex_rgb(stops[k + 1])
+    return [int(_math.floor(a[c] + (b[c] - a[c]) * f + 0.5)) for c in range(3)]
+
+
+def _png_chunk(typ, body):
+    import struct
+    import zlib
+    return struct.pack(">I", len(body)) + typ + body + struct.pack(">I", zlib.crc32(typ + body) & 0xFFFFFFFF)
+
+
+def heatmap_png(matrix, ramp, size=600, nan_color="#ffffff", height=None):
+    """Generic heatmap -> PNG bytes (RGB, zlib + struct only; no numpy / matplotlib). `matrix` is a sequence
+    of rows (rows x cols); a cell is a number in [0, 1] (ramp position) or None / NaN (drawn in nan_color).
+    The image is `size` wide and `height` (default `size`) tall; pixel (x, y) shows cell
+    (y*rows//height, x*cols//size) — exactly heatmap.js rasterize(), so both platforms draw the same pixels."""
+    import struct
+    import zlib
+    rows = len(matrix)
+    cols = len(matrix[0]) if rows else 0
+    w = int(size)
+    h = int(height or size)
+    if rows == 0 or cols == 0 or w < 1 or h < 1:
+        raise ValueError("empty heatmap")
+    nan_rgb = bytes(_hex_rgb(nan_color))
+    cmap = [x * cols // w for x in range(w)]
+    colour = {}
+
+    def rgb_of(v):
+        if v is None or v != v:
+            return nan_rgb
+        c = colour.get(v)
+        if c is None:
+            c = colour[v] = bytes(ramp_rgb(ramp, float(v)))
+        return c
+
+    scan, out = {}, []
+    for y in range(h):
+        r = y * rows // h
+        line = scan.get(r)
+        if line is None:
+            row = matrix[r]
+            line = scan[r] = b"\x00" + b"".join([rgb_of(row[c]) for c in cmap])
+        out.append(line)
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", zlib.compress(b"".join(out), 6))
+            + _png_chunk(b"IEND", b""))
+
+
+class _PaeUnitRows(object):
+    """Rows of ramp positions (pae_unit) over a {"n","data"} PAE matrix, built lazily one row at a time."""
+
+    def __init__(self, pae):
+        self.n, self.data = int(pae["n"]), pae["data"]
+
+    def __len__(self):
+        return self.n
+
+    def __getitem__(self, r):
+        d = self.data
+        row = d[r] if getattr(d, "ndim", 1) == 2 else d[r * self.n:(r + 1) * self.n]
+        if hasattr(row, "tolist"):
+            row = row.tolist()
+        return [pae_unit(v) for v in row]
+
+
+def pae_png(pae, size=600):
+    """PNG (bytes) of the PAE matrix: viridis-like ramp, low error dark, 0..PAE_RAMP_MAX Å (heatmap_png)."""
+    if not pae or pae.get("data") is None or not pae.get("n"):
+        raise ValueError("no PAE matrix")
+    return heatmap_png(_PaeUnitRows(pae), PAE_RAMP, size=size)
 
 
 def _dist(a, b):
@@ -1499,12 +1641,14 @@ def _vlabel(v, pos=None):
 PROX_SETTINGS = {"ptm": 8.0, "var": 12.0}
 
 
-def _ptm_variant_proximity(ptms, variants, geom, d8=None, d12=None):
+def _ptm_variant_proximity(ptms, variants, geom, d8=None, d12=None, pae=None):
     """analysis.js computePtmVariantProximity. For each modelled PTM position: tier1 = every variant at
     that residue (any class); then over the other modelled positions within d12 Å (Cα), ONLY pathogenic /
     deleterious variants count: dist <= d8 -> tier2, else tier3. nearest = closest tier2/3 variant (0 Å /
     the first tier1 variant when tier1 exists). nearbyCount8A = |tier1| + |tier2|, pathCount8A = |tier2|.
-    tier = 1 / 2 / 3 by the first non-empty list; PTMs with none are omitted."""
+    tier = 1 / 2 / 3 by the first non-empty list; PTMs with none are omitted. With an AlphaFold PAE
+    ({"n","data"}) the tier2 / tier3 entries are (variant, dist, paeUncertain) — the PTM <-> variant pair's
+    PAE exceeds PAE_UNCERTAIN_DEFAULT; without one they stay (variant, dist)."""
     d8 = PROX_SETTINGS["ptm"] if d8 is None else float(d8)
     d12 = PROX_SETTINGS["var"] if d12 is None else float(d12)
     cab = _ca_by_uni(geom)
@@ -1540,7 +1684,8 @@ def _ptm_variant_proximity(ptms, variants, geom, d8=None, d12=None):
             for v in vbypos[uni]:
                 if not _is_pathogenic(v):
                     continue
-                (tier2 if dist <= d8 else tier3).append((v, dist))
+                ent = (v, dist) if pae is None else (v, dist, pae_uncertain(pae, pp, uni))
+                (tier2 if dist <= d8 else tier3).append(ent)
                 if dist < nearest:
                     nearest, nearest_var = dist, _vlabel(v)
         if tier1 and nearest > 0:
@@ -1557,10 +1702,11 @@ def _ptm_variant_proximity(ptms, variants, geom, d8=None, d12=None):
     return result
 
 
-def _residue_proximity(pos, ptms, variants, geom, ptm_radius=None, var_radius=None):
+def _residue_proximity(pos, ptms, variants, geom, ptm_radius=None, var_radius=None, pae=None):
     """analysis.js computeResidueProximity, distances FROM residue `pos`: PTM positions (other than pos)
     within ptm_radius, and pathogenic/deleterious variants (other positions) within var_radius, each
-    sorted by distance. -> {"ptms": [(ptm, dist)], "variants": [(variant, dist)]}"""
+    sorted by distance. -> {"ptms": [(ptm, dist)], "variants": [(variant, dist)]}; with an AlphaFold PAE
+    the rows are (obj, dist, paeUncertain) (PAE of the pair `pos` <-> that residue > PAE_UNCERTAIN_DEFAULT)."""
     ptm_radius = PROX_SETTINGS["ptm"] if ptm_radius is None else float(ptm_radius)
     var_radius = PROX_SETTINGS["var"] if var_radius is None else float(var_radius)
     cab = _ca_by_uni(geom)
@@ -1578,7 +1724,7 @@ def _residue_proximity(pos, ptms, variants, geom, ptm_radius=None, var_radius=No
             continue
         d = _dist(g, rc)
         if d <= ptm_radius:
-            near_p.append((p, d))
+            near_p.append((p, d) if pae is None else (p, d, pae_uncertain(pae, pos, q)))
     near_p.sort(key=lambda t: t[1])
     near_v = []
     for v in variants:
@@ -1589,7 +1735,7 @@ def _residue_proximity(pos, ptms, variants, geom, ptm_radius=None, var_radius=No
             continue
         d = _dist(g, rc)
         if d <= var_radius:
-            near_v.append((v, d))
+            near_v.append((v, d) if pae is None else (v, d, pae_uncertain(pae, pos, v["position"])))
     near_v.sort(key=lambda t: t[1])
     return {"ptms": near_p, "variants": near_v}
 
@@ -2247,6 +2393,45 @@ def _af_model_info(obj):
         m = re.search(r"_v(\d+)\.(?:pdb|cif|bcif)", str(st.get("url") or ""), re.I)
         ver = int(m.group(1)) if m else None
     return af_id, ver
+
+
+def _pae_for_obj(obj, uid):
+    """AlphaFold PAE ({"n","data"}) of a canonical AlphaFold model object — None for experimental / custom
+    structures, isoform models (own residue numbering) or when no PAE file exists. Network on the first call."""
+    info = _af_model_info(obj) if obj else None
+    if not info or str(info[0]).upper() != str(uid).upper():
+        return None
+    try:
+        return _pae_matrix(*info)
+    except Exception:
+        return None
+
+
+def _pae_row(pae, pos, other):
+    """Extra keys of a report row for the pair (pos, other): {} without a PAE (Ruling R4: no flag), else
+    {"paeUncertain": bool, "pae": PAE in Å rounded to 0.1 or None}."""
+    if pae is None:
+        return {}
+    b = pae_between(pae, pos, other)
+    return {"paeUncertain": b is not None and b > PAE_UNCERTAIN_DEFAULT, "pae": None if b is None else round(b, 1)}
+
+
+def _pae_nearby(pae, pos, near):
+    """{position: PAE Å} of the Nearby residues whose PAE with `pos` exceeds PAE_UNCERTAIN_DEFAULT."""
+    out = {}
+    for p in near:
+        b = pae_between(pae, pos, p)
+        if b is not None and b > PAE_UNCERTAIN_DEFAULT:
+            out[p] = round(b, 1)
+    return out
+
+
+PAE_TIP = "AlphaFold is not confident about the relative position of these two residues (PAE %g Å > %g Å)."
+
+
+def _pae_mark(n):
+    """' ?' after an uncertain report row (text reports)."""
+    return " ?" if n.get("paeUncertain") else ""
 
 
 def _am_mean_wt(am_map, sequence, pos):
@@ -5017,18 +5202,22 @@ def format_report(rep):
         L.append("  Flags: " + ", ".join("%s %s" % ("●" if on else "○", lbl) for _k, lbl, _c, on in rep["flags"]))
     nb = rep.get("nearby") or {}
     if nb.get("near"):
-        L.append("  Nearby (%g Å): %s" % (nb["dist"], ", ".join(str(p) for p in nb["near"])))
+        L.append("  Nearby (%g Å): %s" % (nb["dist"], ", ".join(str(p) + (" ?" if p in (nb.get("pae") or {}) else "")
+                                                                  for p in nb["near"])))
     if nb.get("partners"):
         L.append("  other chains: " + ", ".join("%s:%s" % (ch, r) for ch, r, _i in nb["partners"][:40]))
     if rep.get("nearbyLigands"):
         L.append("  Nearby ligands (≤5Å): " + ", ".join(rep["nearbyLigands"]))
     pr, vr = rep.get("proxRadii") or (PROX_SETTINGS["ptm"], PROX_SETTINGS["var"])
     if rep.get("proxPtms"):
-        L.append("  PTMs ≤%gÅ: " % pr + ", ".join("%d %s (%.1fÅ)" % (n["pos"], n.get("category") or "", n["dist"])
+        L.append("  PTMs ≤%gÅ: " % pr + ", ".join("%d %s (%.1fÅ)%s" % (n["pos"], n.get("category") or "", n["dist"], _pae_mark(n))
                                                    for n in rep["proxPtms"][:12]))
     if rep.get("proxVariants"):
-        L.append("  Pathogenic variants ≤%gÅ: " % vr + ", ".join("%s (%.1fÅ)" % (n["label"], n["dist"])
+        L.append("  Pathogenic variants ≤%gÅ: " % vr + ", ".join("%s (%.1fÅ)%s" % (n["label"], n["dist"], _pae_mark(n))
                                                                   for n in rep["proxVariants"][:12]))
+    if any(n.get("paeUncertain") for n in (rep.get("proxPtms") or []) + (rep.get("proxVariants") or [])) \
+            or (nb.get("pae") if nb else None):
+        L.append("  ? = AlphaFold PAE > %g Å: the relative position of the two residues is uncertain" % PAE_UNCERTAIN_DEFAULT)
     return "\n".join(L)
 
 
@@ -5311,8 +5500,11 @@ def format_report_html(rep, expanded=False, protvar="off"):
     if nb and (nb.get("near") or nb.get("partners")):
         seq = (_CACHE.get(rep["uid"]) or {}).get("sequence") or ""
         vc = rep.get("varColor") or {}
-        chips = ", ".join('<a href="ufv:res:%d" style="color:%s; text-decoration:none;">%s%d</a>'
-                          % (p, vc.get(p) or "#37474f", esc(seq[p - 1] if 0 < p <= len(seq) else ""), p)
+        pq = nb.get("pae") or {}
+        chips = ", ".join('<a href="ufv:res:%d" style="color:%s; text-decoration:none;">%s%d</a>%s'
+                          % (p, vc.get(p) or "#37474f", esc(seq[p - 1] if 0 < p <= len(seq) else ""), p,
+                             ('<span title="%s" style="color:#ef6c00; font-weight:bold;">&nbsp;?</span>'
+                              % esc(PAE_TIP % (round(pq[p]), PAE_UNCERTAIN_DEFAULT))) if p in pq else "")
                           for p in nb["near"]) or "—"
         hdr('<span title="Residues with any atom within the Nearby distance (ufv_nearby, 3-15 Å); coloured by '
             'variant consequence">Nearby (%g Å)</span>' % nb["dist"], "#455a64")
@@ -5340,9 +5532,11 @@ def format_report_html(rep, expanded=False, protvar="off"):
         pr, vr = rep.get("proxRadii") or (PROX_SETTINGS["ptm"], PROX_SETTINGS["var"])
 
         def chip(n, text, col, tip):
-            # clickable: jumps the report to that residue (ufv:res anchor)
+            # clickable: jumps the report to that residue (ufv:res anchor); "?" = AlphaFold PAE above the threshold
+            q = ('<span title="%s" style="color:#ef6c00; font-weight:bold;">&nbsp;?</span>'
+                 % esc(PAE_TIP % (round(n.get("pae") or 0), PAE_UNCERTAIN_DEFAULT))) if n.get("paeUncertain") else ""
             return ('<a href="ufv:res:%d" title="%s" style="color:%s; text-decoration:none;">'
-                    '%s&nbsp;(%.1f)</a>' % (n["pos"], esc(tip), col or "#37474f", esc(text), n["dist"]))
+                    '%s&nbsp;(%.1f)</a>%s' % (n["pos"], esc(tip), col or "#37474f", esc(text), n["dist"], q))
         hdr('<span title="PTMs and pathogenic variants near this residue (Cα distance) — radii: ufv_prox">'
             'PTM–variant proximity</span>', "#37474f")
         if rep.get("proxPtms"):
@@ -7485,15 +7679,17 @@ def _vmd_report(a):
     seq = ann["sequence"]
     aa = seq[pos - 1] if 0 < pos <= len(seq) else "?"
     pr, vr = _vmd_radii(a)
-    rp = _residue_proximity(pos, ann["ptms"], ann["variants"], geom, pr, vr) if geom else {"ptms": [], "variants": []}
-    prox_ptms = [{"pos": p["position"], "dist": d, "category": p.get("category"), "color": p.get("color"),
-                  "description": p.get("description")} for p, d in rp["ptms"]]
-    prox_vars = [{"pos": v["position"], "dist": d, "label": _vlabel(v), "consequence": v.get("consequence"),
-                  "color": v.get("consequenceColor"), "diseases": v.get("diseases") or []} for v, d in rp["variants"]]
+    pae = _pae_for_obj(vobj, uid) if (vobj and geom) else None        # AlphaFold models only; None = no "?" flags
+    rp = _residue_proximity(pos, ann["ptms"], ann["variants"], geom, pr, vr, pae) if geom else {"ptms": [], "variants": []}
+    prox_ptms = [dict({"pos": p["position"], "dist": d, "category": p.get("category"), "color": p.get("color"),
+                       "description": p.get("description")}, **_pae_row(pae, pos, p["position"])) for p, d, *_ in rp["ptms"]]
+    prox_vars = [dict({"pos": v["position"], "dist": d, "label": _vlabel(v), "consequence": v.get("consequence"),
+                       "color": v.get("consequenceColor"), "diseases": v.get("diseases") or []},
+                      **_pae_row(pae, pos, v["position"])) for v, d, *_ in rp["variants"]]
     proximity = None
     ptms_here = [p for p in ann["ptms"] if p["position"] == pos]
     if ptms_here and geom:
-        proximity = _ptm_variant_proximity(ptms_here, ann["variants"], geom, pr, vr).get(pos)
+        proximity = _ptm_variant_proximity(ptms_here, ann["variants"], geom, pr, vr, pae).get(pos)
     nbin = a.get("nearby") or {}
     near = sorted({int(p) for p in nbin.get("near") or []} - {pos})
     pann = (UFV_MAPS.get(vobj) or {}).get("_partnerAnn") if vobj else None
@@ -7509,6 +7705,8 @@ def _vmd_report(a):
             info = dict(p["byResi"][r], accession=p["accession"])
         plist.append((ch, resi, info))
     nb = {"dist": float(nbin.get("dist") or 5.0), "near": near, "partners": plist}
+    if pae is not None:
+        nb["pae"] = _pae_nearby(pae, pos, near)
     var_color = {}
     for v in ann["variants"]:
         if v["position"] in set(near):
@@ -7539,6 +7737,13 @@ def _vmd_report(a):
            "amMean": ann["amMean"].get(pos), "amProfile": ann.get("amByPos", {}).get(pos, []),
            "nearbyLigands": sorted(set(str(x) for x in a.get("ligands") or [])), "obj": vobj, "nearby": nb,
            "flags": flags, "varColor": var_color}
+    if pae is not None:         # PAE summary of this residue's rows (the "?" flags): counts + the uncertain Nearby residues
+        px_ = (proximity or {})
+        rep["paeSummary"] = {
+            "ptmsUncertain": sum(1 for n in prox_ptms if n.get("paeUncertain")),
+            "variantsUncertain": sum(1 for n in prox_vars if n.get("paeUncertain")),
+            "ptmCentric": sum(1 for t in list(px_.get("tier2", [])) + list(px_.get("tier3", [])) if t[2]),
+            "nearby": sorted(nb["pae"]), "thr": PAE_UNCERTAIN_DEFAULT}
     cf = a.get("conf") or {}
     if cf:
         ent = {"on": True if cf.get("mode") == "on" else False if cf.get("mode") == "off" else None,
@@ -7605,6 +7810,13 @@ def _vmd_report(a):
         rows.append(row("Within %g A" % pr, "%d variant(s), %d pathogenic" % (px.get("nearbyCount8A", 0),
                                                                             px.get("pathCount8A", 0))))
         sec("PTM-variant proximity", "#b87800", rows)
+    if (rep.get("nearby") or {}).get("pae") is not None or any("paeUncertain" in n for n in
+                                                              (rep.get("proxPtms") or []) + (rep.get("proxVariants") or [])):
+        up = sorted({n["pos"] for n in (rep.get("proxPtms") or []) + (rep.get("proxVariants") or []) if n.get("paeUncertain")}
+                    | set((rep.get("nearby") or {}).get("pae") or {}))
+        sec("PAE (AlphaFold)", "#ef6c00",
+            [row("Uncertain pairs", ("%s  (PAE > %g A with this residue)" % (", ".join(str(p) for p in up), PAE_UNCERTAIN_DEFAULT))
+                 if up else "none (all neighbours within PAE %g A)" % PAE_UNCERTAIN_DEFAULT)])
     # prediction table (AM always; ProtVar EVE / ESM1b / CADD / FoldX when fetched)
     sc = (pv or {}).get("score") or {}
     fx = (pv or {}).get("foldx") or {}
@@ -7710,8 +7922,10 @@ def _vmd_report(a):
             "partners": [{"chain": ch, "resi": r, "accession": (i or {}).get("accession") or "",
                           "uniPos": (i or {}).get("uniPos")} for ch, r, i in plist],
             "nearbyLigands": rep["nearbyLigands"], "services": services and pv is not None,
-            "proxPtms": [[n["pos"], round(n["dist"], 2)] for n in prox_ptms],
-            "proxVariants": [[n["label"], n["pos"], round(n["dist"], 2)] for n in prox_vars],
+            "proxPtms": [[n["pos"], round(n["dist"], 2)] + ([int(n["paeUncertain"])] if "paeUncertain" in n else []) for n in prox_ptms],
+            "proxVariants": [[n["label"], n["pos"], round(n["dist"], 2)] + ([int(n["paeUncertain"])] if "paeUncertain" in n else [])
+                             for n in prox_vars],
+            **({"pae": rep["paeSummary"]} if rep.get("paeSummary") else {}),
             "proximity": {k: v for k, v in (proximity or {}).items() if not isinstance(v, (list, dict, tuple))},
             "text": "\n".join(t for t in text if t)}
 
@@ -8759,6 +8973,36 @@ def _op_confidence(a):
             _PLDDT_STORE.pop(a["key"], None)
     faded = sorted(faded_positions(pl, src, entry))
     return {"faded": faded, "enabled": eff is not None, "thr": thr, "source": eff or "", "n": len(pl)}
+
+
+@_serve_op("pae")
+def _op_pae(a):
+    """ufv_pae for a VMD molecule: {uid, map, struct, size?, path?} -> {ok, n, path, size, thr, reason}. Writes the PAE
+    PNG (pae_png) of a canonical AlphaFold model to `path` (default: a temp file); ok 0 + reason otherwise."""
+    uid = _arg_uid(a)
+    vobj = _vmd_vobj(a, uid)
+    pae = _pae_for_obj(vobj, uid)
+    if pae is None:
+        return {"ok": 0, "n": 0, "path": "", "size": 0, "thr": PAE_UNCERTAIN_DEFAULT,
+                "reason": "not a canonical AlphaFold model with a PAE file (source %s)" % ((a.get("struct") or {}).get("source") or "custom")}
+    size = max(60, min(900, int(a.get("size") or 420)))
+    path = str(a.get("path") or "")
+    if not path:
+        import tempfile
+        path = os.path.join(tempfile.gettempdir(), "ufv_pae_%s.png" % uid)
+    with open(path, "wb") as fh:
+        fh.write(pae_png(pae, size))
+    return {"ok": 1, "n": pae["n"], "path": path, "size": size, "thr": PAE_UNCERTAIN_DEFAULT, "reason": ""}
+
+
+@_serve_op("pae_pair")
+def _op_pae_pair(a):
+    """{uid, map, struct, i, j} -> {pae, uncertain}: the symmetric PAE (Å) of residues i, j (1-based) of a VMD molecule's
+    AlphaFold model (pae -1 when there is none)."""
+    uid = _arg_uid(a)
+    pae = _pae_for_obj(_vmd_vobj(a, uid), uid)
+    b = pae_between(pae, int(a["i"]), int(a["j"])) if pae is not None else None
+    return {"pae": -1 if b is None else round(b, 1), "uncertain": 1 if (b is not None and b > PAE_UNCERTAIN_DEFAULT) else 0}
 
 
 @_serve_op("custom_load")

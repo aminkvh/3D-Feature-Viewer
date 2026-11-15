@@ -23,4 +23,17 @@ function loadApi() {
     return UFVApi;
 }
 
-module.exports = { loadDataProcessor, loadApi };
+function loadAnalysis() {
+    const DataProcessor = loadDataProcessor(); // analysis.js references the DataProcessor global
+    let UFVAnalysis;
+    eval(loadGlobal('analysis.js', 'UFVAnalysis', c => c)); // eslint-disable-line no-eval
+    return UFVAnalysis;
+}
+
+function loadHeatmap() {
+    let UFVHeatmap;
+    eval(loadGlobal('heatmap.js', 'UFVHeatmap', c => c)); // eslint-disable-line no-eval
+    return UFVHeatmap;
+}
+
+module.exports = { loadDataProcessor, loadApi, loadAnalysis, loadHeatmap };

@@ -89,6 +89,7 @@ const UFVModal = (() => {
                             <button class="ufv-dl-opt" id="ufv-dl-csv-pv">CSV + ProtVar predictions (slower)</button>
                             <button class="ufv-dl-opt" id="ufv-dl-pymol">PyMOL session (.pml)</button>
                             <button class="ufv-dl-opt" id="ufv-dl-vmd">VMD session (.vmd)</button>
+                            <button class="ufv-dl-opt" id="ufv-dl-pae" style="display:none" title="Predicted aligned error of this AlphaFold model; click a cell to select the two residues">PAE plot (AlphaFold)</button>
                         </div>
                     </div>
                     <button class="ufv-icon-btn" id="ufv-btn-screenshot" title="Screenshot">${ICON_CAMERA}</button>
@@ -279,7 +280,13 @@ const UFVModal = (() => {
         byId('ufv-btn-copy').addEventListener('click', copySelection);
         byId('ufv-btn-export-pdb').addEventListener('click', e => {
             e.stopPropagation();
+            const paeOpt = byId('ufv-dl-pae');
+            if (paeOpt) paeOpt.style.display = paeApplies(UFVState.selectedStructure()) ? '' : 'none';
             byId('ufv-dl-menu').classList.toggle('open');
+        });
+        byId('ufv-dl-pae').addEventListener('click', () => {
+            byId('ufv-dl-menu').classList.remove('open');
+            togglePaePanel();
         });
         byId('ufv-dl-pdb').addEventListener('click', () => {
             byId('ufv-dl-menu').classList.remove('open');
@@ -1118,6 +1125,7 @@ const UFVModal = (() => {
         const chk = byId('ufv-sphere-chk'); if (chk) chk.checked = true;
         StructureViewer.showLigands = true;    // new structure starts with all ligands shown
         s.analysis.ptmVariantProximity = null; // structure-dependent → recompute on next click
+        { const pp = byId('ufv-pae-panel'); if (pp) { pp._hm?.destroy(); pp.remove(); } }
         // Colouring resets to the WINDOW's intended default (Subcellular→topology, Structure→pLDDT,
         // else the configured default) — never the pocket mode. This is what makes re-opening a window
         // restore its focus colouring without a manual reset.
@@ -2132,6 +2140,95 @@ const UFVModal = (() => {
      * align with UniProt positions there) to gate the spatial weights, then runs the heavy
      * permutation test in a Web Worker (off the main thread) with a synchronous fallback.
      */
+    // ---- PAE (AlphaFold predicted aligned error): uncertain-pair badges + plot panel ----------------------
+    // Applies to canonical AlphaFold models only (isoform models number residues by their own sequence).
+    // _paeState: per loaded structure; val undefined = not fetched yet, null = no PAE file.
+    let _paeState = { key: null, val: undefined, p: null };
+    let _paeWaiters = [];
+    const paeApplies = (st) => !!st && st.source === 'AlphaFold' && !st.isoform;
+    function currentPae() {
+        const st = UFVState.selectedStructure();
+        return paeApplies(st) && _paeState.key === st.url && _paeState.val ? _paeState.val : null;
+    }
+    async function ensurePae() {
+        const st = UFVState.selectedStructure();
+        if (!paeApplies(st)) return null;
+        if (_paeState.key === st.url && (_paeState.val !== undefined)) return _paeState.val;
+        if (_paeState.key === st.url && _paeState.p) return _paeState.p;
+        const id = UFVState.state.uniprotId;
+        const p = (async () => { let v = null; try { v = await UFVApi.getPaeMatrix(id, st.version); } catch (_) {} return v || null; })();
+        _paeState = { key: st.url, val: undefined, p };
+        _paeWaiters = [];
+        const v = await p;
+        if (_paeState.p === p) {
+            _paeState.val = v;
+            const w = _paeWaiters.splice(0);
+            if (v) w.forEach(f => { try { f(v); } catch (_) {} });
+        }
+        return v;
+    }
+    // Run cb(pae) now when the PAE is loaded, else once it has loaded; never when there is none.
+    function whenPae(cb) {
+        const cur = currentPae();
+        if (cur) { cb(cur); return; }
+        if (!paeApplies(UFVState.selectedStructure())) return;
+        const pr = ensurePae();
+        if (_paeState.val === undefined) _paeWaiters.push(cb);
+        return pr;
+    }
+    // "?" badge for a residue pair whose PAE exceeds the uncertain-pair threshold (null when it does not).
+    function paeBadge(pae, a, b) {
+        const pb = pae ? DataProcessor.paeBetween(pae, a, b) : null;
+        const thr = DataProcessor.PAE_UNCERTAIN_DEFAULT;
+        if (pb == null || !(pb > thr)) return null;
+        const el = document.createElement('span');
+        el.className = 'ufv-pae-badge';
+        el.textContent = '?';
+        el.title = `AlphaFold is not confident about the relative position of these two residues (PAE ${Math.round(pb)} Å > ${thr} Å).`;
+        return el;
+    }
+    function togglePaePanel() {
+        const old = byId('ufv-pae-panel');
+        if (old) { old._hm?.destroy(); old.remove(); StructureViewer.selectResidues?.([]); return; }
+        const wrap = overlayEl.querySelector('.ufv-viewer-wrap');
+        if (!wrap) return;
+        const panel = document.createElement('div');
+        panel.id = 'ufv-pae-panel'; panel.className = 'ufv-pae-panel';
+        panel.innerHTML = '<div class="ufv-pae-hdr"><span>Predicted aligned error (Å)</span><button type="button" class="ufv-pae-close" title="Close">&#10005;</button></div>'
+            + '<canvas class="ufv-pae-canvas" width="320" height="320"></canvas>'
+            + '<div class="ufv-pae-bar"></div><div class="ufv-pae-scale"><span>0</span><span>' + DataProcessor.PAE_RAMP_MAX + '+</span></div>'
+            + '<div class="ufv-pae-status">Loading PAE…</div>';
+        panel.querySelector('.ufv-pae-bar').style.background = 'linear-gradient(to right,' + DataProcessor.PAE_RAMP.join(',') + ')';
+        panel.querySelector('.ufv-pae-close').addEventListener('click', togglePaePanel);
+        wrap.appendChild(panel);
+        const status = panel.querySelector('.ufv-pae-status');
+        const canvas = panel.querySelector('canvas');
+        ensurePae().then(pae => {
+            if (!panel.isConnected) return;
+            if (!pae) { status.textContent = 'No PAE file for this model.'; return; }
+            const n = pae.n;
+            let picked = null;
+            const hm = UFVHeatmap.render(canvas, {
+                rows: n, cols: n, ramp: DataProcessor.PAE_RAMP,
+                value: (i, j) => DataProcessor.paeUnit(pae.data[i * n + j]),
+                overlay: (ctx, g) => {
+                    if (!picked) return;
+                    ctx.save(); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1;
+                    const x = (picked.j + 0.5) * g.width / n, y = (picked.i + 0.5) * g.height / n;
+                    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, g.height); ctx.moveTo(0, y); ctx.lineTo(g.width, y); ctx.stroke(); ctx.restore();
+                },
+            });
+            panel._hm = hm;
+            status.textContent = `${n} residues · click a cell to select the pair`;
+            hm.onPick(({ i, j }) => {
+                picked = { i, j }; hm.redraw();
+                const pb = DataProcessor.paeBetween(pae, i + 1, j + 1);
+                status.textContent = `${(UFVState.state.sequence?.[i] || '')}${i + 1} ↔ ${(UFVState.state.sequence?.[j] || '')}${j + 1}: PAE ${pae.data[i * n + j].toFixed(1)} Å` + (pb > DataProcessor.PAE_UNCERTAIN_DEFAULT ? ' (uncertain)' : '');
+                StructureViewer.selectResidues?.([i + 1, j + 1], null); // selection only: the camera does not move
+            });
+        });
+    }
+
     async function ensurePocketAnalysis() {
         const s = UFVState.state;
         const st = UFVState.selectedStructure();
@@ -3172,7 +3269,7 @@ const UFVModal = (() => {
             const geo = StructureViewer.residueGeometry?.() || [];
 
             const _compute = (ptmR, varR) =>
-                UFVAnalysis.computeResidueProximity(pos, s.ptms, s.variants, geo, ptmR, varR);
+                UFVAnalysis.computeResidueProximity(pos, s.ptms, s.variants, geo, ptmR, varR, currentPae());
 
             const init = _compute(initPtmR, initVarR);
 
@@ -3234,7 +3331,7 @@ const UFVModal = (() => {
                     ptmContent.appendChild(hdr);
                     const grid = document.createElement('div');
                     grid.className = 'ufv-am-grid';
-                    nearbyPtms.forEach(({ ptm, dist }) => {
+                    nearbyPtms.forEach(({ ptm, dist, paeUncertain }) => {
                         const cell = document.createElement('button');
                         cell.className = 'ufv-am-cell ufv-prox-clickable';
                         cell.title = (ptm.description || ptm.category || '').trim() + ' (click to focus)';
@@ -3246,6 +3343,7 @@ const UFVModal = (() => {
                         distSpan.className = 'ufv-am-cell-sc';
                         distSpan.textContent = dist.toFixed(1) + ' Å';
                         cell.append(nameSpan, distSpan);
+                        if (paeUncertain) cell.appendChild(paeBadge(currentPae(), pos, ptm.position));
                         cell.addEventListener('click', () => onClick({ position: ptm.position }, 'focus', s.selectedChain));
                         grid.appendChild(cell);
                     });
@@ -3261,7 +3359,7 @@ const UFVModal = (() => {
                     varContent.appendChild(hdr);
                     const grid = document.createElement('div');
                     grid.className = 'ufv-am-grid';
-                    nearbyVariants.forEach(({ variant: v, dist }) => {
+                    nearbyVariants.forEach(({ variant: v, dist, paeUncertain }) => {
                         const cell = document.createElement('button');
                         cell.className = 'ufv-am-cell ufv-prox-clickable';
                         cell.title = (v.clinVarSignificance || v.consequence || '').trim() + ' (click to focus)';
@@ -3273,6 +3371,7 @@ const UFVModal = (() => {
                         distSpan.className = 'ufv-am-cell-sc';
                         distSpan.textContent = dist.toFixed(1) + ' Å';
                         cell.append(mutSpan, distSpan);
+                        if (paeUncertain) cell.appendChild(paeBadge(currentPae(), pos, v.position));
                         cell.addEventListener('click', () => onClick({ position: v.position }, 'focus', s.selectedChain));
                         grid.appendChild(cell);
                     });
@@ -3281,6 +3380,8 @@ const UFVModal = (() => {
 
                 renderPtmContent(init.nearbyPtms);
                 renderVarContent(init.nearbyVariants);
+                // PAE arrives asynchronously: re-render once so the "?" badges (PAE above 15 Å) appear
+                whenPae(() => { const r = _compute(Number(ptmSlider.value), Number(varSlider.value)); renderPtmContent(r.nearbyPtms); renderVarContent(r.nearbyVariants); });
 
                 ptmSlider.addEventListener('input', () => { ptmValEl.textContent = ptmSlider.value + ' Å'; });
                 varSlider.addEventListener('input', () => { varValEl.textContent = varSlider.value + ' Å'; });
@@ -4622,6 +4723,7 @@ const UFVModal = (() => {
                 .map(pn => { const p = _partnerAnnotations.find(x => x.chainId === pn.chain && x.byResi.has(pn.resi)); return p ? { chain: pn.chain, resi: pn.resi, partner: p, info: p.byResi.get(pn.resi) } : null; })
                 .filter(Boolean);
             if (!sorted.length && !partnerList.length) { listEl.textContent = '—'; return; }
+            const nbPae = (!refocus && s.selectedResidue != null) ? currentPae() : null; // residue focus only (not ligands)
             sorted.forEach((p, i) => {
                 const span = document.createElement('span');
                 span.className = 'ufv-nearby-res';
@@ -4630,6 +4732,8 @@ const UFVModal = (() => {
                 span.title = `Focus residue ${p}`;
                 span.addEventListener('click', () => onClick({ position: p }, null, chain ?? null));
                 listEl.appendChild(span);
+                const pb = nbPae ? paeBadge(nbPae, s.selectedResidue, p) : null;
+                if (pb) listEl.appendChild(pb);
                 if (i < sorted.length - 1) listEl.appendChild(document.createTextNode(', '));
             });
             if (partnerList.length) {
@@ -4643,6 +4747,7 @@ const UFVModal = (() => {
             }
         };
         rebuildList();
+        if (!refocus) whenPae(() => rebuildList());   // PAE loads asynchronously: add the "?" badges when it is there
         slider.addEventListener('input', () => {
             const v = Number(slider.value);
             distVal.textContent = v + ' Å';

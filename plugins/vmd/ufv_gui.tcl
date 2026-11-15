@@ -3153,3 +3153,98 @@ proc ::ufv::gui::chimera_toggle {} {
     if {[::ufv::cartoon::mode $m] eq "chimera"} { ::ufv::cartoon::plain $m } else { run chimera [list ufv_chimera $m] }
     sync_later
 }
+
+# ---------------------------------------------------------------------------------------------
+# PAE plot (AlphaFold predicted aligned error). The PNG is made by core (pae_png via the backend 'pae' op, viridis ramp,
+# no matplotlib); Tk shows it as a photo image in a fixed-size window. Clicking cell (i, j) selects residues i and j
+# (macro ufv_pae_pair + a Licorice representation of the same name; the view / camera is not touched).
+# ---------------------------------------------------------------------------------------------
+namespace eval ::ufv::pae {
+    variable W .ufv_pae
+    variable img ""
+}
+
+# ufv_pae ?molid? ?size? ?path?  - PAE plot of an AlphaFold model; returns {ok n path size thr reason shown}
+# (shown 1 when the Tk window was opened; without Tk the PNG is only written to path / a temp file).
+proc ufv_pae {{molid ""} {size 420} {path ""}} {
+    set mol [::ufv::resolve $molid]
+    set a [::ufv::feat::ctx $mol 0]
+    dict set a size $size
+    if {$path ne ""} { dict set a path $path }
+    set r [::ufv::backend::call pae $a]
+    if {![dict get $r ok]} {
+        ::ufv::status "ufv_pae: mol $mol: [dict get $r reason]."
+        dict set r shown 0
+        return $r
+    }
+    ::ufv::status "mol $mol: PAE plot [dict get $r n] x [dict get $r n] residues written to [dict get $r path]"
+    set shown 0
+    if {[llength [info commands toplevel]] && [llength [info commands image]]} {
+        set shown [expr {![catch { ::ufv::pae::show $mol $r } err]}]
+        if {!$shown} { puts "\[UFV\] ufv_pae: window not shown ($err)" }
+    }
+    dict set r shown $shown
+    return $r
+}
+
+proc ::ufv::pae::show {mol r} {
+    variable W
+    variable img
+    set size [dict get $r size]
+    set n [dict get $r n]
+    if {$img ne ""} { catch { image delete $img } }
+    set img [image create photo -file [dict get $r path] -format png]
+    if {[winfo exists $W]} { destroy $W }
+    toplevel $W
+    wm title $W "PAE - mol $mol"
+    wm resizable $W 0 0
+    label $W.t -text "Predicted aligned error (A): dark = confident, light = uncertain (0 - 30 A)" -anchor w
+    canvas $W.c -width $size -height $size -highlightthickness 0 -cursor crosshair
+    $W.c create image 0 0 -image $img -anchor nw
+    label $W.s -text "$n residues - click a cell to select the pair" -anchor w -justify left -width [expr {$size / 7}]
+    pack $W.t $W.c $W.s -side top -fill x
+    bind $W.c <Button-1> [list ::ufv::pae::click $mol $n $size %x %y]
+    return $W
+}
+
+# Cell under canvas pixel (x, y): residues i (row) and j (column), 1-based; returns {i j pae uncertain}
+proc ::ufv::pae::cell {n size x y} {
+    set i [expr {min($n, int($y) * $n / $size + 1)}]
+    set j [expr {min($n, int($x) * $n / $size + 1)}]
+    return [list $i $j]
+}
+
+proc ::ufv::pae::click {mol n size x y} {
+    variable W
+    lassign [cell $n $size $x $y] i j
+    set a [::ufv::feat::ctx $mol 0]
+    dict set a i $i
+    dict set a j $j
+    set r [::ufv::backend::call pae_pair $a]
+    select $mol $i $j
+    set txt "$i - $j: PAE [dict get $r pae] A"
+    if {[dict get $r uncertain]} { append txt " (uncertain, > 15 A)" }
+    if {[winfo exists $W.s]} { $W.s configure -text $txt }
+    ::ufv::status "PAE $txt"
+    return $r
+}
+
+# Select residues i and j: atomselect macro ufv_pae_pair + one Licorice representation (found again by its VMD repname,
+# kept in the molecule state) - the camera / view is not touched.
+proc ::ufv::pae::select {mol i j} {
+    set s [::ufv::map::sel $mol [list $i $j]]
+    if {$s eq ""} { return "" }
+    catch { atomselect macro ufv_pae_pair $s }
+    set rid -1
+    set rn [::ufv::st::get $mol pae_rep ""]
+    if {$rn ne ""} { catch { set rid [mol repindex $mol $rn] } }
+    if {$rid eq "" || $rid < 0} {
+        mol addrep $mol
+        set rid [expr {[molinfo $mol get numreps] - 1}]
+        mol modstyle $rid $mol Licorice 0.3 12 12
+        mol modcolor $rid $mol ColorID 4
+        ::ufv::st::put $mol pae_rep [mol repname $mol $rid]
+    }
+    mol modselect $rid $mol $s
+    return $s
+}

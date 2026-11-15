@@ -945,6 +945,15 @@
       } catch (_) {}
       return true;
     },
+    // Select (persistent Mol* selection, no camera move) the given residues; an empty list clears it.
+    selectResidues(m) {
+      try {
+        const S = viewer.plugin.managers.interactivity.lociSelects;
+        const loci = m.residues && m.residues.length ? lociForResidueList(m.residues) : null;
+        if (loci) S.selectOnly({ loci }); else S.deselectAll();
+      } catch (_) {}
+      return true;
+    },
     background(m) { _bgColor = parseInt((m.color || '#0c111b').replace('#', ''), 16); applyBg(); return true; },
   };
 
