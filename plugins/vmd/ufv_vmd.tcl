@@ -32,7 +32,7 @@ namespace eval ::ufv {
     variable modules {ufv_backend ufv_palette ufv_layers ufv_commands ufv_features ufv_traj ufv_gui}
     # global commands that exist before the modules are loaded (stubs; the first call loads everything)
     variable stubs {ufv_align ufv_alphamissense ufv_am_heatmap ufv_backend ufv_bfactor ufv_binding ufv_burden ufv_cartoon
-        ufv_chain ufv_chainmap ufv_chimera ufv_clear ufv_confidence ufv_contacthubs ufv_core ufv_csv ufv_custom ufv_diseases
+        ufv_chain ufv_chainmap ufv_chimera ufv_clear ufv_clinvar ufv_confidence ufv_contacthubs ufv_core ufv_csv ufv_custom ufv_diseases
         ufv_domains ufv_fetch ufv_focus ufv_gnomad ufv_gui ufv_hide ufv_hotspots ufv_info ufv_layers ufv_ligand_focus
         ufv_ligand_identity ufv_ligand_info ufv_ligands ufv_ligands_hide ufv_load ufv_load_annotations ufv_load_structure ufv_map
         ufv_mavedb ufv_motif_search ufv_mutagenesis ufv_nearby ufv_open_uniprot ufv_pae ufv_pae_domains ufv_partner_layers ufv_partners ufv_pdbekb

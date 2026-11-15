@@ -44,6 +44,9 @@ PARITY = [
     ("DMS_MIN_AGREEMENT", "DMS_MIN_AGREEMENT"),
     ("DMS_UNCALIBRATED_LABEL", "DMS_UNCALIBRATED_LABEL"),
     ("DMS_CALIBRATED_LABEL", "DMS_CALIBRATED_LABEL"),
+    ("CLINVAR_MIN_GAP_MS", "CLINVAR_MIN_GAP_MS"),         # ClinVar details: NCBI request spacing and link base
+    ("CLINVAR_URL", "CLINVAR_URL"),
+    ("CLINVAR_RETRY_MS", "CLINVAR_RETRY_MS"),
     ("TOOL_VERSION", "TOOL_VERSION"),
     ("PROVENANCE_SOURCES", "PROVENANCE_SOURCES"),
     ("STATE_LAYERS", "STATE_LAYERS"),
@@ -64,8 +67,9 @@ CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"
                ("amUnit", "am_unit"), ("amClass", "am_class"), ("amClassKey", "am_class_key"), ("amBandColor", "am_band_color"), ("amMatrixSha", "am_matrix_checksum"), ("amOverlay", "am_overlay"), ("amCell", "am_cell"),
                ("rampRgb", "ramp_rgb"), ("maveOffset", "mave_offset"), ("dmsSummary", "dms_summary"),
                ("provenanceHeader", "provenance_header_text"), ("provenanceUsed", "provenance_used"),
+               ("clinvarIds", "clinvar_ids"), ("clinvarSummary", "clinvar_parse_summary"), ("clinvarDetailText", "clinvar_detail_text"),
                ("stateUrl", "state_url_or_error")]
-MULTI_ARG = {"isLowConfidence", "paeBetween", "paeDomains", "paeDomainLegend", "rampRgb", "maveOffset", "dmsSummary", "provenanceHeader", "provenanceUsed", "amMatrixSha", "amOverlay", "amCell"}      # classifiers called with the input list spread as arguments
+MULTI_ARG = {"isLowConfidence", "paeBetween", "paeDomains", "paeDomainLegend", "rampRgb", "maveOffset", "dmsSummary", "provenanceHeader", "provenanceUsed", "amMatrixSha", "amOverlay", "amCell", "clinvarSummary", "clinvarDetailText"}      # classifiers called with the input list spread as arguments
 # (key in ::ufv::gui::FACTOK, name in ufv_core.py)
 TOKEN_LISTS = [("af", "ANN_AF_TOKENS"), ("sub", "ANN_SUB_TOKENS"), ("cv", "ANN_CV_TOKENS")]
 

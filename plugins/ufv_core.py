@@ -890,6 +890,7 @@ def _extract_variants(variation, am_map):
             "cvBin": _clinvar_bin(cvs),
             "substClass": _classify_substitution(f.get("wildType"), f.get("alternativeSequence")),
             "genomic": _genomic_hgvs(f),
+            "xrefs": list(f.get("xrefs") or []),
         })
     return out
 
@@ -1260,6 +1261,194 @@ def gnomad_merge_for(uid):
             _ANN_ROWS_MEMO.pop(k, None)
         _invalidate_uid(ann.get("uid"))
     return out
+
+
+# ---- ClinVar link-outs and on-demand details (data.js clinvarIds / clinvarSummary; api.js getClinvarSummary) -------------
+# NCBI E-utilities: the ClinVar accession and tool=3DFeatureViewer are the only things sent (no email, no other user data),
+# and only on an explicit command. esearch (RCV -> variation uid) then esummary; spaced >= CLINVAR_MIN_GAP_MS apart (3 requests/s
+# without an API key) and cached per session. One esummary covers every RCV of its variation (the summary is the variation's
+# germline classification). Results are {"error"} dicts, never raised; network failures are remembered for CLINVAR_FAIL_TTL seconds.
+CLINVAR_MIN_GAP_MS = 334
+CLINVAR_URL = "https://www.ncbi.nlm.nih.gov/clinvar/"
+CLINVAR_EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
+CLINVAR_TOOL = "3DFeatureViewer"
+CLINVAR_FAIL_TTL = 60.0
+CLINVAR_RETRY_MS = 1000     # one 429 is retried once after this long (NCBI's limit is per IP, shared with other tools)
+_RE_RCV = re.compile(r"RCV[0-9]+")
+
+
+def clinvar_ids(v):
+    """data.js clinvarIds: the RCV accessions in a variant's xrefs (name 'ClinVar'), in order, de-duplicated."""
+    out = []
+    for x in (v or {}).get("xrefs") or []:
+        i = str((x or {}).get("id") or "").strip()
+        if str((x or {}).get("name") or "").lower() == "clinvar" and _RE_RCV.fullmatch(i) and i not in out:
+            out.append(i)
+    return out
+
+
+def _clinvar_date(d):
+    """'2024/09/06 00:00' (or 2024-09-06) -> '2024-09-06'; '' when absent or malformed."""
+    m = re.match(r"([0-9]{4})[/-]([0-9]{2})[/-]([0-9]{2})", str(d or ""))
+    return "%s-%s-%s" % m.groups() if m else ""
+
+
+def clinvar_parse_summary(j, rcv, uid=None):
+    """data.js clinvarSummary: an NCBI esummary (db=clinvar) -> {rcv, vcv, version, reviewStatus, lastEvaluated, condition, url,
+    stars, rcvs} | {error}. Reads germline_classification (newer records), else clinical_significance (older)."""
+    res = j.get("result") if isinstance(j, dict) else None
+    rec = None
+    if isinstance(res, dict):
+        rec = res.get(str(uid)) if uid is not None else None
+        if not rec and res.get("uids"):
+            rec = res.get(str(res["uids"][0]))
+    if not isinstance(rec, dict):
+        return {"error": "not_found"}
+    cls = rec.get("germline_classification") or rec.get("clinical_significance") or {}
+    names = []
+    for t in cls.get("trait_set") or []:
+        n = str((t or {}).get("trait_name") or "").strip()
+        if n and n not in names:
+            names.append(n)
+    status = str(cls.get("review_status") or "")
+    return {"rcv": rcv, "vcv": rec.get("accession") or "", "version": rec.get("accession_version") or rec.get("accession") or "",
+            "reviewStatus": status, "lastEvaluated": _clinvar_date(cls.get("last_evaluated")), "condition": "; ".join(names),
+            "url": "%s%s/" % (CLINVAR_URL, rcv), "stars": _clinvar_stars([status]),
+            "rcvs": list((rec.get("supporting_submissions") or {}).get("rcv") or [])}
+
+
+def clinvar_detail_text(s, ebi_stars=None):
+    """data.js clinvarDetailText: 'ClinVar now: ★★★☆ (reviewed by expert panel), last evaluated 2024-09-06, <condition>'.
+    When the variant's UniProt/EBI-derived star count differs both are shown ('...; UniProt/EBI: ★★☆☆'); nothing is overwritten."""
+    t = "ClinVar now: " + (_stars_text(s["stars"], s["reviewStatus"]) if s["reviewStatus"] else "no review status")
+    if s["lastEvaluated"]:
+        t += ", last evaluated " + s["lastEvaluated"]
+    if s["condition"]:
+        t += ", " + s["condition"]
+    if isinstance(ebi_stars, (int, float)) and not isinstance(ebi_stars, bool) and ebi_stars == ebi_stars and ebi_stars != s["stars"]:
+        t += "; UniProt/EBI: %s%s" % ("★" * int(ebi_stars), "☆" * (4 - int(ebi_stars)))
+    return t
+
+
+def _clinvar_get(url):
+    return _http_get(url)
+
+
+_CLINVAR_HOOKS = {"get": _clinvar_get, "now": time.monotonic, "sleep": time.sleep}
+_CLINVAR = {"rcv_uid": {}, "summaries": {}, "fail": {}, "last": None}
+_CLINVAR_LOCK = threading.Lock()
+
+
+def _clinvar_reset():
+    with _CLINVAR_LOCK:
+        _CLINVAR["rcv_uid"].clear()
+        _CLINVAR["summaries"].clear()
+        _CLINVAR["fail"].clear()
+        _CLINVAR["last"] = None
+    _CLINVAR_HOOKS.update(get=_clinvar_get, now=time.monotonic, sleep=time.sleep)
+
+
+def _clinvar_json(path):
+    """One throttled eutils call -> parsed JSON dict or {"error": rate_limited | network}. The caller holds _CLINVAR_LOCK
+    (which also serialises requests: the throttle is per client)."""
+    h = _CLINVAR_HOOKS
+    t = _CLINVAR["fail"].get(path)
+    if t is not None and h["now"]() - t < CLINVAR_FAIL_TTL:
+        return {"error": "network"}
+    for attempt in (0, 1):
+        if _CLINVAR["last"] is not None:
+            wait = _CLINVAR["last"] + CLINVAR_MIN_GAP_MS / 1000.0 - h["now"]()
+            if wait > 0:
+                h["sleep"](wait)
+        _CLINVAR["last"] = h["now"]()
+        try:
+            raw = h["get"]("%s/%s&retmode=json&tool=%s" % (CLINVAR_EUTILS, path, CLINVAR_TOOL))
+            j = json.loads(raw.decode("utf-8")) if isinstance(raw, (bytes, bytearray)) else raw
+        except Exception as exc:
+            if getattr(exc, "code", None) == 429:
+                if attempt == 0:
+                    h["sleep"](CLINVAR_RETRY_MS / 1000.0)
+                    continue
+                return {"error": "rate_limited"}
+            _CLINVAR["fail"][path] = h["now"]()
+            return {"error": "network"}
+        _CLINVAR["fail"].pop(path, None)
+        return j if isinstance(j, dict) else {"error": "network"}
+
+
+def clinvar_summary(rcv, uniprot_acc=None):
+    """api.js getClinvarSummary: ClinVar details of one RCV -> {rcv, vcv, version, reviewStatus, lastEvaluated, condition, url,
+    stars, rcvs} | {error: accession | not_found | rate_limited | network}. Never raises. `uniprot_acc`: the protein it belongs to;
+    the fetch is then recorded as a data source ('ClinVar (NCBI)'), only after a successful summary."""
+    rid = str(rcv or "").strip()
+    if not re.fullmatch(r"RCV[0-9]{9}", rid):
+        return {"error": "accession"}
+    with _CLINVAR_LOCK:
+        uid = _CLINVAR["rcv_uid"].get(rid)
+        if not uid:
+            j = _clinvar_json("esearch.fcgi?db=clinvar&term=" + urllib.parse.quote(rid + "[rcvacc]", safe=""))
+            if j.get("error"):
+                return j
+            ids = (j.get("esearchresult") or {}).get("idlist") or []
+            if not ids:
+                return {"error": "not_found"}
+            uid = _CLINVAR["rcv_uid"][rid] = str(ids[0])
+        j = _CLINVAR["summaries"].get(uid)
+        if j is None:
+            j = _clinvar_json("esummary.fcgi?db=clinvar&id=" + urllib.parse.quote(uid, safe=""))
+            if j.get("error"):
+                return j
+            _CLINVAR["summaries"][uid] = j
+            for x in clinvar_parse_summary(j, rid, uid).get("rcvs") or []:
+                _CLINVAR["rcv_uid"].setdefault(x, uid)
+    s = clinvar_parse_summary(j, rid, uid)
+    if not s.get("error") and uniprot_acc:
+        provenance_record(uniprot_acc, "ClinVar (NCBI)", s["version"], s["url"])
+    return s
+
+
+def clinvar_position(ann, pos):
+    """`ufv_clinvar <pos>`: for each variant at `pos` with RCV xrefs -> [{change, stars, items: [{rcv, url, summary, error}]}].
+    Contacts NCBI (on this explicit command only) once per variation: sibling RCVs are answered from the first summary."""
+    out = []
+    for v in ann.get("variants") or []:
+        ids = clinvar_ids(v)
+        if v.get("position") != pos or not ids:
+            continue
+        items = []
+        for rid in ids:
+            s = clinvar_summary(rid, ann.get("uid"))
+            items.append({"rcv": rid, "url": "%s%s/" % (CLINVAR_URL, rid), "summary": None if s.get("error") else s,
+                          "error": s.get("error") or ""})
+        out.append({"change": "%s%d%s" % (v.get("wildType") or "?", pos, v.get("mutant") or "?"),
+                    "stars": v.get("clinvarStars"), "items": items})
+    return out
+
+
+CLINVAR_ERROR_TEXT = {"network": "request failed", "not_found": "not found at NCBI", "rate_limited": "NCBI rate limit - try again shortly",
+                      "accession": "not an RCV accession"}
+
+
+def clinvar_lines(rows, pos=None):
+    """The text `ufv_clinvar` prints (PyMOL and VMD alike): per variant 'R175H', then per RCV its link and the ClinVar details."""
+    if not rows:
+        return ["no ClinVar accessions at position %d." % pos] if pos is not None else ["no ClinVar accessions."]
+    out = []
+    for r in rows:
+        out.append(r["change"])
+        for it in r["items"]:
+            out.append("  %s  %s" % (it["rcv"], it["url"]))
+            out.append("    " + (clinvar_detail_text(it["summary"], r["stars"]) if it["summary"]
+                                 else "ClinVar details unavailable (%s)" % CLINVAR_ERROR_TEXT.get(it["error"], it["error"])))
+    return out
+
+def clinvar_report(uid, pos):
+    """`ufv_clinvar <pos>` for `uid` -> {uid, pos, lines, n}: the text both plugins print (variants at `pos` with RCV xrefs: RCV, link,
+    review status + stars, last evaluated, condition). Contacts NCBI only here, on the explicit command."""
+    ann = fetch_annotations(uid)
+    rows = clinvar_position(ann, int(pos))
+    return {"uid": ann.get("uid") or uid, "pos": int(pos), "n": sum(len(r["items"]) for r in rows),
+            "lines": ["ClinVar details, %s position %d:" % (ann.get("uid") or uid, int(pos))] + clinvar_lines(rows, int(pos))}
 
 
 # ---- MaveDB deep mutational scanning (data.js DMS_* / maveOffset / aggregateDms; api.js searchMaveScoreSets) ----------
@@ -8788,6 +8977,12 @@ def _dms_groups(uid):
     for pos in sorted(lay["colours"]):
         g.setdefault(lay["colours"][pos], []).append(pos)
     return g
+
+
+@_serve_op("clinvar")
+def _op_clinvar(a):
+    """ufv_clinvar <pos>: {uid, pos, n, lines} (the same text PyMOL prints); NCBI is asked only by this explicit command."""
+    return clinvar_report(_arg_uid(a), int(a.get("pos")))
 
 
 @_serve_op("mavedb_search")

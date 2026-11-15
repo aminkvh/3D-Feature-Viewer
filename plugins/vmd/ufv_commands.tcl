@@ -186,6 +186,21 @@ proc ufv_gnomad {{uid ""}} {
     return $r
 }
 
+# ufv_clinvar <position> ?uid?  - ClinVar link-outs and details for the variants at that residue with ClinVar accessions
+# (same text as the PyMOL command): per RCV its link, review status with stars, last-evaluated date and condition. Asks NCBI
+# (the ClinVar accession and tool=3DFeatureViewer are sent) only when you run it. Returns the backend result dict (uid pos n lines).
+proc ufv_clinvar {{pos ""} {uid ""}} {
+    if {![string is integer -strict $pos]} { error "usage: ufv_clinvar <residue number> ?uniprot_id?   (e.g. ufv_clinvar 175)" }
+    set uid [::ufv::need $uid]
+    set r [::ufv::backend::call clinvar [dict create uid $uid pos $pos]]
+    set first 1
+    foreach line [dict get $r lines] {
+        puts [expr {$first ? "\[UFV\] $line" : $line}]
+        set first 0
+    }
+    return $r
+}
+
 # ufv_mavedb list | load <urn> | clear ?molid?  - MaveDB deep mutational scanning (same behaviour as the PyMOL command).
 # list: the score sets of the protein's gene (sends the gene symbol to api.mavedb.org) -> {{urn title numVariants license} ..}.
 # load: maps the set onto the UniProt sequence by the offset that maximises wild-type agreement (accepted at >= 95%,

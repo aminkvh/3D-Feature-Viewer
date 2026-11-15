@@ -2536,6 +2536,27 @@ def ufv_gnomad(uid=None):
     return out
 
 
+def ufv_clinvar(pos="", obj=None, uid=None):
+    """ufv_clinvar <residue number> [, object [, uniprot_id]] - ClinVar link-outs and details for the variants at that position that have
+    ClinVar accessions: per RCV its ClinVar link, review status with stars, last-evaluated date and condition. Asks NCBI (the
+    ClinVar accession and tool=3DFeatureViewer are sent) only when you run this; the summary is per variant, so one request
+    pair serves all of a variant's RCVs. If NCBI's star count differs from the UniProt/EBI-derived one both are shown."""
+    try:
+        position = int(str(pos).strip())
+    except ValueError:
+        print("[UFV] usage: ufv_clinvar <residue number> [, object [, uniprot_id]]   (e.g. ufv_clinvar 175)")
+        return None
+    obj = _resolve_object(obj)
+    uid = _resolve_uid(uid, obj)
+    if not uid:
+        print("[UFV] ufv_clinvar: load a protein first (ufv_fetch / ufv_load).")
+        return None
+    out = clinvar_report(uid, position)
+    for i, line in enumerate(out["lines"]):
+        print(("[UFV] " if i == 0 else "") + line)
+    return out
+
+
 _DMS_LISTENERS = []     # callables the open panel registers: run (from the fetch thread) when a background DMS load landed
 _DMS_LANDED = []        # (obj, uid, result) delivered by the fetch thread, painted by _dms_drain on the GUI thread
 
@@ -3871,7 +3892,7 @@ if _HAS_PYMOL:
         ("ufv_csv", ufv_csv), ("ufv_provenance", ufv_provenance), ("ufv_state", ufv_state),
         ("ufv_ligand_identity", ufv_ligand_identity), ("ufv_pockets_all", ufv_pockets_all),
         ("ufv_binding", ufv_binding), ("ufv_pdbekb", ufv_pdbekb), ("ufv_tractability", ufv_tractability),
-        ("ufv_gnomad", ufv_gnomad), ("ufv_mavedb", ufv_mavedb), ("ufv_confidence", ufv_confidence), ("ufv_pae", ufv_pae), ("ufv_am_heatmap", ufv_am_heatmap), ("ufv_pae_domains", ufv_pae_domains),
+        ("ufv_gnomad", ufv_gnomad), ("ufv_clinvar", ufv_clinvar), ("ufv_mavedb", ufv_mavedb), ("ufv_confidence", ufv_confidence), ("ufv_pae", ufv_pae), ("ufv_am_heatmap", ufv_am_heatmap), ("ufv_pae_domains", ufv_pae_domains),
         ("ufv_motif_search", ufv_motif_search), ("ufv_nearby", ufv_nearby),
         ("ufv_save_bfactor", ufv_save_bfactor), ("ufv_select", ufv_select),
         ("ufv_reset_annotations", ufv_reset_annotations), ("ufv_show_annotations", ufv_show_annotations),

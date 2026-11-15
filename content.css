@@ -505,6 +505,11 @@
     opacity: .85;
 }
 .ufv-ext-link:hover { opacity: 1; text-decoration: underline; }
+.ufv-detail-val .ufv-ext-link { margin-left: 0; }
+button.ufv-clinvar-details { background: none; border: 0; padding: 0; cursor: pointer; font-family: inherit; }
+button.ufv-clinvar-details:disabled { cursor: progress; opacity: .6; }
+.ufv-clinvar-out { display: block; margin-top: 2px; font-size: .85em; opacity: .9; }
+.ufv-clinvar-out:empty { display: none; }
 
 /* Structural context (PDBe-KB) + Target druggability (Open Targets) — value-coloured rows + chips. */
 .ufv-detail-val.ufv-ctx-ligand { color: var(--ufv-ligand-color); }

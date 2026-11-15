@@ -1496,7 +1496,71 @@ const UFVApi = (() => {
         });
     }
 
+    // ---- ClinVar details of one RCV (NCBI E-utilities; only on an explicit click) ------------------------------
+    // Sent to eutils.ncbi.nlm.nih.gov: the ClinVar accession and tool=3DFeatureViewer (no email, no other user data).
+    // esearch (RCV -> variation uid) then esummary. Spaced >= CLINVAR_MIN_GAP_MS apart (3 requests/s without a key),
+    // cached per session; one esummary covers every RCV of its variation. Results are {error} objects, never thrown.
+    const CLINVAR_EUTILS = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils';
+    const CLINVAR_TOOL = '3DFeatureViewer';
+    const _clinvarHooks = {
+        now: () => Date.now(), sleep: ms => new Promise(r => setTimeout(r, ms)),
+        last: null, chain: Promise.resolve(), rcvUid: new Map(), summaries: new Map(),    // RCV -> variation uid; uid -> Promise<esummary>
+        reset() { this.last = null; this.chain = Promise.resolve(); this.rcvUid.clear(); this.summaries.clear(); },
+    };
+    // Wait for this request's turn (serialised, so concurrent callers also stay spaced).
+    function _clinvarSlot() {
+        const h = _clinvarHooks;
+        const p = h.chain.then(async () => {
+            if (h.last !== null) { const wait = h.last + DataProcessor.CLINVAR_MIN_GAP_MS - h.now(); if (wait > 0) await h.sleep(wait); }
+            h.last = h.now();
+        });
+        h.chain = p.catch(() => {});
+        return p;
+    }
+    // One 429 (NCBI's limit is per IP, shared with other tools) is retried once after CLINVAR_RETRY_MS.
+    async function _clinvarJson(path) {
+        for (let attempt = 0; ; attempt++) {
+            await _clinvarSlot();
+            let res;
+            try { res = await fetch(`${CLINVAR_EUTILS}/${path}&retmode=json&tool=${CLINVAR_TOOL}`); } catch (_) { return { error: 'network' }; }
+            if (res.status === 429) {
+                if (attempt === 0) { await _clinvarHooks.sleep(DataProcessor.CLINVAR_RETRY_MS); continue; }
+                return { error: 'rate_limited' };
+            }
+            if (!res.ok) return { error: 'network' };
+            try { return (await res.json()) || {}; } catch (_) { return { error: 'network' }; }
+        }
+    }
+    /** ClinVar details of one RCV -> {rcv, vcv, version, reviewStatus, lastEvaluated, condition, url, stars, rcvs} | {error}.
+     *  `uniprotAcc` (optional): the protein it belongs to; the fetch is then recorded as a data source. The summary is per
+     *  variation (germline classification), so sibling RCVs of the same variant are answered without another request. */
+    async function getClinvarSummary(rcv, uniprotAcc) {
+        const id = String(rcv || '').trim();
+        if (!/^RCV\d{9}$/.test(id)) return { error: 'accession' };
+        const h = _clinvarHooks;
+        let uid = h.rcvUid.get(id);
+        if (!uid) {
+            const j = await _clinvarJson(`esearch.fcgi?db=clinvar&term=${encodeURIComponent(id + '[rcvacc]')}`);
+            if (j.error) return j;
+            uid = String(((j.esearchresult || {}).idlist || [])[0] || '');
+            if (!uid) return { error: 'not_found' };
+            h.rcvUid.set(id, uid);
+        }
+        if (!h.summaries.has(uid)) {
+            h.summaries.set(uid, _clinvarJson(`esummary.fcgi?db=clinvar&id=${encodeURIComponent(uid)}`).then(j => {
+                if (j.error) h.summaries.delete(uid);          // failures are not cached: a later click retries
+                else (DataProcessor.clinvarSummary(j, id, uid).rcvs || []).forEach(x => { if (!h.rcvUid.has(x)) h.rcvUid.set(x, uid); });
+                return j;
+            }));
+        }
+        const j = await h.summaries.get(uid);
+        if (j.error) return j;
+        const s = DataProcessor.clinvarSummary(j, id, uid);
+        if (!s.error && uniprotAcc) provenance.record(uniprotAcc, 'ClinVar (NCBI)', s.version, s.url);   // only after a successful fetch
+        return s;
+    }
+
     // getPrimaryStructure: just the canonical AlphaFold model, fetched fast so the viewer can paint
     // immediately while getStructures streams in the experimental/isoform/computed list behind it.
-    return { loadFeatureData, getStructures, getPrimaryStructure: getAlphaFoldStructure, fetchText, loadPartnerClassified, loadPartnerAnnotations, fetchPocketLabelIds, fetchProtVarPocket, fetchAllProtVarPockets, protVarPocketUrl, getPaeMatrix, paeBetween: DataProcessor.paeBetween, getLigandInfo, getLigandFingerprint, pubchemUrl, pubchemCid, pubchemSimilarity2dUrl, pubchemSimilarity3dUrl, pubchemSimilarity2dByKey, pubchemSimilarity3dByKey, getSimilarLigands, chemblCompoundUrl, chemblSearchUrl, getAlphaFillTransplants, fetchProtVar, fetchProtVarAll, fetchOpenTargets, fetchPdbeKbContext, getGnomadCounts, _gnomadHooks, searchMaveScoreSets, getMaveScoreSet, getMaveScores, _maveHooks, provenance, provenanceHeader: (uid, used) => provenance.header(uid, used), ensureAlphaFoldVersion };
+    return { loadFeatureData, getStructures, getPrimaryStructure: getAlphaFoldStructure, fetchText, loadPartnerClassified, loadPartnerAnnotations, fetchPocketLabelIds, fetchProtVarPocket, fetchAllProtVarPockets, protVarPocketUrl, getPaeMatrix, paeBetween: DataProcessor.paeBetween, getLigandInfo, getLigandFingerprint, pubchemUrl, pubchemCid, pubchemSimilarity2dUrl, pubchemSimilarity3dUrl, pubchemSimilarity2dByKey, pubchemSimilarity3dByKey, getSimilarLigands, chemblCompoundUrl, chemblSearchUrl, getAlphaFillTransplants, fetchProtVar, fetchProtVarAll, fetchOpenTargets, fetchPdbeKbContext, getGnomadCounts, _gnomadHooks, getClinvarSummary, _clinvarHooks, searchMaveScoreSets, getMaveScoreSet, getMaveScores, _maveHooks, provenance, provenanceHeader: (uid, used) => provenance.header(uid, used), ensureAlphaFoldVersion };
 })();

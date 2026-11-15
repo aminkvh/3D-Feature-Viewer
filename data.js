@@ -591,6 +591,59 @@ const DataProcessor = {
         return Object.keys(this.CLINVAR_CATEGORIES)[stars === null || stars === undefined ? 5 : 4 - stars];
     },
 
+    // ---- ClinVar link-outs and on-demand details (api.js getClinvarSummary; NCBI is contacted only on a click) -----
+    CLINVAR_RETRY_MS: 1000,      // one retry of a 429 after this long
+    CLINVAR_MIN_GAP_MS: 334,     // NCBI E-utilities allow 3 requests/s without an API key: spaced >= 334 ms apart
+    CLINVAR_URL: 'https://www.ncbi.nlm.nih.gov/clinvar/',
+
+    /** The RCV accessions in a variant's xrefs (name 'ClinVar'), in order, de-duplicated. */
+    clinvarIds(v) {
+        const out = [];
+        ((v && v.xrefs) || []).forEach(x => {
+            const id = String((x && x.id) || '').trim();
+            if (/^clinvar$/i.test((x && x.name) || '') && /^RCV\d+$/.test(id) && !out.includes(id)) out.push(id);
+        });
+        return out;
+    },
+
+    /** '2024/09/06 00:00' (or 2024-09-06) -> '2024-09-06'; '' when absent or malformed. */
+    _clinvarDate(d) {
+        const m = /^(\d{4})[/-](\d{2})[/-](\d{2})/.exec(String(d || ''));
+        return m ? `${m[1]}-${m[2]}-${m[3]}` : '';
+    },
+
+    /** An NCBI esummary (db=clinvar) -> {rcv, vcv, version, reviewStatus, lastEvaluated, condition, url, stars, rcvs} | {error}.
+     *  Reads germline_classification (newer records), else clinical_significance (older). `uid` picks the record; the
+     *  first listed uid is used when it is absent. The record is per variation: every RCV of it shares one summary. */
+    clinvarSummary(j, rcv, uid) {
+        const res = j && j.result;
+        const rec = res && ((uid != null && res[uid]) || (res.uids && res.uids.length && res[res.uids[0]]));
+        if (!rec || typeof rec !== 'object') return { error: 'not_found' };
+        const cls = rec.germline_classification || rec.clinical_significance || {};
+        const names = [];
+        (cls.trait_set || []).forEach(t => { const n = String((t && t.trait_name) || '').trim(); if (n && !names.includes(n)) names.push(n); });
+        const reviewStatus = String(cls.review_status || '');
+        const sub = rec.supporting_submissions || {};
+        return { rcv, vcv: rec.accession || '', version: rec.accession_version || rec.accession || '', reviewStatus,
+            lastEvaluated: this._clinvarDate(cls.last_evaluated), condition: names.join('; '),
+            url: `${this.CLINVAR_URL}${rcv}/`, stars: this._clinvarStars([reviewStatus]), rcvs: (sub.rcv || []).slice() };
+    },
+
+    _starsText(stars, status) {
+        return Number.isFinite(stars) ? `${'\u2605'.repeat(stars)}${'\u2606'.repeat(4 - stars)} (${status})` : status;
+    },
+
+    /** 'ClinVar now: ★★★☆ (reviewed by expert panel), last evaluated 2024-09-06, <condition>'. When the variant's
+     *  UniProt/EBI-derived star count differs, both are shown ('...; UniProt/EBI: ★★☆☆') - nothing is overwritten. */
+    clinvarDetailText(s, ebiStars) {
+        const head = s.reviewStatus ? this._starsText(s.stars, s.reviewStatus) : 'no review status';
+        let t = `ClinVar now: ${head}`;
+        if (s.lastEvaluated) t += `, last evaluated ${s.lastEvaluated}`;
+        if (s.condition) t += `, ${s.condition}`;
+        if (Number.isFinite(ebiStars) && ebiStars !== s.stars) t += `; UniProt/EBI: ${this._starsText(ebiStars, '').replace(/ \(\)$/, '')}`;
+        return t;
+    },
+
     // ---- gnomAD v4 allele counts (merged on demand; see api.js getGnomadCounts) ---------------
     GNOMAD_MIN_AGREEMENT: 0.98,
     _AA3: { Ala: 'A', Arg: 'R', Asn: 'N', Asp: 'D', Cys: 'C', Gln: 'Q', Glu: 'E', Gly: 'G', His: 'H', Ile: 'I',

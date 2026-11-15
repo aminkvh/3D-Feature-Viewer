@@ -26,6 +26,7 @@ All network requests are read-only calls to public scientific APIs. The requests
 | [Open Targets Platform](https://platform.opentargets.org) | Drug tractability and clinical evidence | [platform.opentargets.org/privacy-policy](https://platform.opentargets.org/privacy-policy) |
 | [gnomAD](https://gnomad.broadinstitute.org) (Broad Institute) | Population allele counts (gnomAD v4). Sent: the gene symbol, only when you switch on "gnomAD counts" | [broadinstitute.org/privacy-policy](https://www.broadinstitute.org/privacy-policy) |
 | [MaveDB](https://www.mavedb.org) (api.mavedb.org) | Deep mutational scanning score sets and scores. Sent: the gene symbol (to list score sets) and a score-set URN (to read one set), only when you open "Find score sets" in the colour menu | [mavedb.org](https://www.mavedb.org) |
+| [ClinVar / NCBI](https://www.ncbi.nlm.nih.gov/clinvar/) (eutils.ncbi.nlm.nih.gov) | Review status, last-evaluated date and condition of a ClinVar record. Sent: the ClinVar accession (RCV), only when you click "ClinVar details" on a variant | [ncbi.nlm.nih.gov/home/about/policies](https://www.ncbi.nlm.nih.gov/home/about/policies) |
 | [RCSB PDB](https://www.rcsb.org) | Structure coordinate files and structural motif search | [rcsb.org/pages/privacy-policy](https://www.rcsb.org/pages/privacy-policy) |
 | [PubChem](https://pubchem.ncbi.nlm.nih.gov) | Ligand chemical descriptors and fingerprints | [ncbi.nlm.nih.gov/home/about/policies](https://www.ncbi.nlm.nih.gov/home/about/policies) |
 | [SWISS-MODEL](https://swissmodel.expasy.org) | Comparative homology models | [expasy.org/terms-of-use](https://www.expasy.org/terms-of-use) |
@@ -35,6 +36,7 @@ Data sent beyond accessions and structure identifiers (only when you request it)
 
 - gnomAD (Broad Institute): the gene symbol, on request.
 - MaveDB: the gene symbol, on request.
+- ClinVar (NCBI): the ClinVar accession (RCV), on request.
 
 ---
 

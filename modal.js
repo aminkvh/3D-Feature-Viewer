@@ -3473,6 +3473,32 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
                     evi('gnomAD AF', 'not in gnomAD');
                 }
                 if (v.genomicLocation) evi('Genomic', v.genomicLocation);
+                // ClinVar link-outs: one link per RCV; "ClinVar details" asks NCBI (only on this click) for the current review
+                // status, last-evaluated date and condition. Evidence row: hidden until the details switch is on.
+                const rcvs = DataProcessor.clinvarIds(v);
+                if (rcvs.length) {
+                    const cr = row('RCV', '');
+                    cr.classList.add('ufv-var-evidence'); if (!_showVarEvidence) cr.style.display = 'none';
+                    const cv = cr.querySelector('.ufv-detail-val');
+                    rcvs.forEach((id, k) => {
+                        if (k) cv.appendChild(document.createTextNode(' '));
+                        const a = document.createElement('a'); a.className = 'ufv-ext-link';
+                        a.href = `${DataProcessor.CLINVAR_URL}${id}/`; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = id;
+                        cv.appendChild(a);
+                    });
+                    const det = document.createElement('button'); det.type = 'button'; det.className = 'ufv-ext-link ufv-clinvar-details';
+                    det.textContent = 'ClinVar details'; det.title = 'Ask NCBI ClinVar for the current review status and last-evaluated date (sends the ClinVar accession)';
+                    const out = document.createElement('div'); out.className = 'ufv-clinvar-out';
+                    det.addEventListener('click', async () => {
+                        det.disabled = true; out.textContent = 'asking NCBI ClinVar\u2026';
+                        const sum = await UFVApi.getClinvarSummary(rcvs[0], s.uniprotId);
+                        out.textContent = sum.error ? `ClinVar details unavailable (${{ network: 'request failed', not_found: 'not found at NCBI', rate_limited: 'NCBI rate limit - try again shortly' }[sum.error] || sum.error})`
+                            : DataProcessor.clinvarDetailText(sum, v.clinvarStars);
+                        det.disabled = false;
+                    });
+                    cv.append(document.createTextNode(' \u00b7 '), det, out);
+                    vblock.appendChild(cr);
+                }
                 varBody.appendChild(vblock);
                 gBlocks.push({ v, vblock });
             });

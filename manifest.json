@@ -24,7 +24,8 @@
     "https://pubchem.ncbi.nlm.nih.gov/*",
     "https://api.platform.opentargets.org/*",
     "https://gnomad.broadinstitute.org/*",
-    "https://api.mavedb.org/*"
+    "https://api.mavedb.org/*",
+    "https://eutils.ncbi.nlm.nih.gov/*"
   ],
   "content_scripts": [
     {

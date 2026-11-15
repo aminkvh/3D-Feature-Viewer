@@ -100,6 +100,19 @@ const STATE_INPUTS = [ST_FX, ST_BASE, { acc: 'P04637', v: 1, focus: 273, color: 
     { v: 1, acc: 'P04637', structure: { source: 'PDB', id: '1TUP', chains: ['ABCDE'] } }, { v: 1, acc: 'P04637', structure: 'AF' },
     { v: 1, acc: 'P04637', isoform: 'P38398-2' }, { v: 1, acc: 'P04637', isoform: 'P04637-1234' }, [1, 2], 'text', null];
 const stateUrl = x => { try { return SH.url(x, () => {}); } catch (e) { return 'ERR:' + e.message; } };
+// ClinVar link-outs: the recorded live esummary (R175H), an older-shape record, a germline-over-older record, an empty record, bad input
+const CV_SUM = JSON.parse(fxRead('clinvar_esummary_12374.json'));
+const CV_OLD = { result: { uids: ['7'], 7: { uid: '7', accession: 'VCV000000007', accession_version: 'VCV000000007.2', clinical_significance: { last_evaluated: '2017/02/09 00:00',
+    review_status: 'criteria provided, single submitter', trait_set: [{ trait_name: 'A' }, { trait_name: 'B' }, { trait_name: 'A' }] } } } };
+const CV_BOTH = JSON.parse(JSON.stringify(CV_OLD)); CV_BOTH.result[7].germline_classification = { last_evaluated: '2025-01-02', review_status: 'practice guideline', trait_set: [{ trait_name: 'G' }] };
+const CV_NONE = { result: { uids: ['9'], 9: { uid: '9', accession: 'VCV000000009' } } };
+const CV_SUMMARY_INPUTS = [[CV_SUM, 'RCV000013173', null], [CV_SUM, 'RCV000131301', '12374'], [CV_OLD, 'RCV000000007', null], [CV_BOTH, 'RCV000000007', '7'], [CV_NONE, 'RCV000000009', null],
+    [{ result: { uids: [] } }, 'RCV000000001', null], [null, 'RCV000000001', null], [CV_OLD, 'RCV000000007', '99']];
+const CV_IDS_INPUTS = [{}, { xrefs: [] }, { xrefs: [{ name: 'ClinVar', id: 'RCV000000001' }, { name: 'ClinVar', id: 'RCV000000001' }, { name: 'clinvar', id: 'RCV000000002' },
+    { name: 'ClinVar', id: 'VCV000000009' }, { name: 'ClinVar', id: 'junk' }, { name: 'ClinGen', id: 'RCV000000003' }] }, { xrefs: [{ name: 'ClinVar' }] }];
+const CV_TEXT_INPUTS = [[DP.clinvarSummary(CV_SUM, 'RCV000013173'), 3], [DP.clinvarSummary(CV_SUM, 'RCV000013173'), null], [DP.clinvarSummary(CV_SUM, 'RCV000013173'), 2],
+    [DP.clinvarSummary(CV_SUM, 'RCV000013173'), 0], [DP.clinvarSummary(CV_OLD, 'RCV000000007'), 1], [DP.clinvarSummary(CV_OLD, 'RCV000000007'), 4], [DP.clinvarSummary(CV_NONE, 'RCV000000009'), 1],
+    [DP.clinvarSummary(CV_NONE, 'RCV000000009'), null]];
 const USED_INPUTS = [0, 1].flatMap(a => [0, 1].flatMap(g => [0, 1].flatMap(d => [0, 1].map(f => [!!a, !!g, !!d, !!f]))));
 const colors = cats => Object.fromEntries(Object.entries(cats).map(([k, v]) => [k, v.color]));
 
@@ -129,6 +142,9 @@ console.log(JSON.stringify({
         dmsSummary: DMS_SUMMARY_INPUTS.map(x => [x, DP.dmsSummary(...x, HM.rampRgb)]),
         provenanceHeader: PROV_INPUTS.map(x => [x, DP.provenanceHeader(...x)]),
         provenanceUsed: USED_INPUTS.map(x => [x, DP.provenanceUsed(...x)]),
+        clinvarIds: CV_IDS_INPUTS.map(x => [x, DP.clinvarIds(x)]),
+        clinvarSummary: CV_SUMMARY_INPUTS.map(x => [x, DP.clinvarSummary(...x)]),
+        clinvarDetailText: CV_TEXT_INPUTS.map(x => [x, DP.clinvarDetailText(...x)]),
         stateUrl: STATE_INPUTS.map(x => [x, stateUrl(x)]) },
     STATE_LAYERS: SH.LAYERS, STATE_SOURCES: SH.SOURCES, STATE_COLOURS: SH.COLOURS, STATE_MAX_PAYLOAD: SH.MAX_PAYLOAD,
     STATE_NEARBY_RANGE: SH.NEARBY_RANGE, STATE_POCKETQ_RANGE: SH.POCKETQ_RANGE, ANN_AF_TOKENS: SH.AF_TOKENS, ANN_SUB_TOKENS: SH.SUB_TOKENS, ANN_CV_TOKENS: SH.CV_TOKENS,
@@ -139,5 +155,5 @@ console.log(JSON.stringify({
     AM_BENIGN_MAX: DP.AM_BENIGN_MAX, AM_PATH_MIN: DP.AM_PATH_MIN, AM_HIGH_MIN: DP.AM_HIGH_MIN, AM_BAND_COLORS: DP.AM_BAND_COLORS, AM_ROWS: DP.AM_ROWS, AM_RAMP: DP.AM_RAMP, AM_NAN_COLOR: DP.AM_NAN_COLOR,
     AM_CELL_W: DP.AM_CELL_W, AM_CELL_H: DP.AM_CELL_H, AM_MAX_COLS: DP.AM_MAX_COLS, GNOMAD_MIN_AGREEMENT: DP.GNOMAD_MIN_AGREEMENT, GNOMAD_STATUS_TEXT: DP.GNOMAD_STATUS_TEXT,
     DMS_RAMP: DP.DMS_RAMP, DMS_MIN_AGREEMENT: DP.DMS_MIN_AGREEMENT, DMS_UNCALIBRATED_LABEL: DP.DMS_UNCALIBRATED_LABEL, DMS_CALIBRATED_LABEL: DP.DMS_CALIBRATED_LABEL,
-    TOOL_VERSION: DP.TOOL_VERSION, PROVENANCE_SOURCES: DP.PROVENANCE_SOURCES,
+    CLINVAR_MIN_GAP_MS: DP.CLINVAR_MIN_GAP_MS, CLINVAR_RETRY_MS: DP.CLINVAR_RETRY_MS, CLINVAR_URL: DP.CLINVAR_URL, TOOL_VERSION: DP.TOOL_VERSION, PROVENANCE_SOURCES: DP.PROVENANCE_SOURCES,
 }));
