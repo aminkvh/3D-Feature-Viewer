@@ -30,7 +30,7 @@ More commands (all take an optional object / accession; the panel has the same c
 | `ufv_confidence on\|off [thr]` | Fade annotation markers on low-pLDDT residues (translucent spheres in PyMOL and VMD; faded colour/size in the extension). Default: on, pLDDT < 70, for AlphaFold / predicted models only; experimental structures never fade. On a user structure or an MD trajectory (source not AlphaFold) nothing fades until you run `ufv_confidence on`, which then treats it as predicted (its B-factor column is read as pLDDT). `on 50` sets the threshold (it persists until changed), `off` disables. The search box also takes `plddt:<70` / `plddt:>=70` (also `<N`, `>=N`); rows without pLDDT (experimental) never match |
 | `ufv_pae [obj]` | PAE plot of an AlphaFold model (canonical models with a PAE file): a fixed-size window (PyMOL Qt dialog / VMD Tk photo, same PNG from core `pae_png`, viridis, dark = confident) of the predicted aligned error; clicking cell (i, j) selects residues i and j (PyMOL selection `ufv_pae_pair`; VMD macro + representation `ufv_pae_pair`) without moving the camera. Without a GUI the PNG is written to a temp file (`ufv_pae obj, 420, path.png` / `ufv_pae mol 420 path.png`). Residue-report rows (PTMs / pathogenic variants within the proximity radii, Nearby) whose PAE with the reported residue exceeds 15 A get a `?` |
 | `ufv_pae_domains [cutoff [, obj]]` | Colour the cartoon by domains predicted from the AlphaFold PAE (canonical AlphaFold models with a PAE file; the extension's colour menu has the same mode, "Predicted domains (PAE)"). Exact average-linkage clustering of the symmetrised PAE, stopped when the closest pair of clusters has mean PAE above `cutoff` (default 5 A); clusters of at least 10 residues are domains 1, 2, ... (palette colours), everything else is grey (unassigned). Prints each domain's residue ranges next to the overlapping UniProt domain-like features (Domain, Repeat, Zinc finger, DNA binding, Coiled coil). Proteins over 1500 residues are clustered in 2-residue windows (the legend says so). Same labels in all three front ends (nearest-neighbour-chain algorithm, float64; `tests/py/test_pae_domains.py`). PyMOL runs it in a background thread. |
-| `ufv_am_heatmap [obj [, size [, path]]]` | AlphaMissense map of the protein (annotations must be loaded): 20 amino acids (rows, `ACDEFGHIKLMNPQRSTVWY`) x residues, blue = likely benign (< 0.34), red = likely pathogenic (>= 0.564), observed variants outlined in their consequence colour. A fixed-size window (PyMOL Qt dialog / VMD Tk photo; horizontal scroll for long proteins; same PNG from core `am_heatmap_png`, `size` = pixels per residue column, default 4, residues beyond 2500 are not drawn and a note says so) - clicking a cell focuses that residue (a view action) and marks the substitution in the residue report's prediction table. The extension has the same map in its Download menu ("AlphaMissense map"). Headless: the PNG is written to `path` or a temporary file. |
+| `ufv_am_heatmap [obj [, size [, path]]]` | AlphaMissense map of the protein (annotations must be loaded): 20 amino acids (rows, `ACDEFGHIKLMNPQRSTVWY`) x residues, blue = likely benign (<= 0.34), red = likely pathogenic (> 0.564), grey = ambiguous in between, observed variants outlined in their consequence colour. A fixed-size window (PyMOL Qt dialog / VMD Tk photo; horizontal scroll for long proteins; same PNG from core `am_heatmap_png`, `size` = pixels per residue column, default 4, residues beyond 2500 are not drawn and a note says so) - clicking a cell focuses that residue (a view action) and marks the substitution in the residue report's prediction table. The extension has the same map in its Download menu ("AlphaMissense map"). Headless: the PNG is written to `path` or a temporary file. |
 | `ufv_ligand_identity 50` | AlphaFill: show transplants with ≥ 50 % donor identity (presets 25–70) |
 | `ufv_save_bfactor out.pdb, obj, hotspots` | PDB with an analysis in the B-factor column (`alphamissense`, `hotspots`, `hubs`, `burden`, `pocket`, `plddt`, `selected`) |
 | `ufv_select` | PyMOL selection of the residues shown in 3D |
@@ -46,9 +46,29 @@ PubChem / DrugBank / 2D-3D similarity / ChEMBL links, the pocket's mean pLDDT or
 functional sites, residue character and the closest-contact clash band (AlphaFill: donor identity
 and clash score). The CSV's `nearby_ligands` column lists ligands within 5 Å of each residue.
 
+## Search facets, share links and complexes
+
+The search box of the annotation list (and `ufv_show_annotations ... search=`, `FeatureViewer.filter`) takes free text plus `facet:value` terms; `+` separates several values of one facet, and terms combine with AND. Facets: `cons:` `src:` `dis:` `cat:` `pos:` `af:` `sub:` `cv:` `plddt:` `dms:`.
+
+| Facet | Values |
+|---|---|
+| `cons:` | `pathogenic`, `deleterious`, `benign`, `uncertain` |
+| `src:` | `uniprot`, `clinvar`, `cancer`, `population`, `other` |
+| `af:` | `absent`, `ultrarare`, `rare`, `common` |
+| `sub:` | `stop`, `gpc`, `charge`, `hydrophobicity`, `conservative`, `complex` |
+| `cv:` | ClinVar review stars `4`, `3`, `2`, `1`, `0`, or `none` (not in ClinVar); `cv:2+` = at least 2 stars (official ClinVar scale) |
+| `plddt:` | `plddt:<70`, `<=`, `>`, `>=` with a number; residues of AlphaFold / predicted models only (experimental structures never match) |
+| `dms:` | `dms:abnormal`, `dms:normal`, `dms:intermediate` (calibrated MaveDB sets only) or `dms:<N`, `<=N`, `>N`, `>=N` on the position's median score; needs an applied MaveDB score set (otherwise it matches nothing and says why) |
+
+Share links: `ufv_state url` (and the extension's "Copy link to this view") encode structure, colouring, layers, focused residue and the variant filters (`cons:`, `src:`, `dis:`, `cv:`, `plddt:`, `dms:`, `pos:` runs). If the shown variants cannot be reproduced exactly by a filter of at most 200 characters, a note says so and the link shows all variants. All front ends read each other's links.
+
+Predicted complexes: ProtVar's predicted protein-protein complexes are listed in `ufv_structures` and loaded with `ufv_load_structure` like any other structure (up to five positions are queried automatically; partner genes are looked up at rest.uniprot.org).
+
+Notebook limits: the Jupyter widget shows only the canonical AlphaFold model (no PDB entries, complexes, AlphaFold fragments or isoforms). Colours: `default`, `plddt` and the variant profiles `consequence`, `disease`, `provenance`, `frequency`, `clinvar`, `substitution`. It refuses (raises ValueError) any other colour and any `plddt:` or `dms:` filter term, because the widget has no pLDDT map or MaveDB layer; `from_state` warns and drops them.
+
 ## Install options
 
-- pip from a local checkout: `pip install ./plugins` (extra `[numpy]`); gives `ufv_core` plus `ufv3d --version`, `ufv3d annotate <UniProt> --csv out.csv` (the structure-independent residue CSV, same as VMD `ufv_csv`: no hotspot / hub / pocket / proximity / ligand-contact columns, which need coordinates; line 1 is the provenance header) and `ufv3d serve` (the VMD backend loop). Future: `pip install ufv3d` from PyPI.
+- pip from a local checkout (Python >= 3.9): `pip install ./plugins` (extra `[numpy]`); gives `ufv_core` plus `ufv3d --version`, `ufv3d annotate <UniProt> --csv out.csv` (the structure-independent residue CSV, same as VMD `ufv_csv`: no hotspot / hub / pocket / proximity / ligand-contact columns, which need coordinates; line 1 is the provenance header) and `ufv3d serve` (the VMD backend loop). Future: `pip install ufv3d` from PyPI.
 - Jupyter: `pip install "./plugins[notebook]"` (adds anywidget) gives `from ufv3d_widget import FeatureViewer`: `v = FeatureViewer("P04637"); v.filter("cv:2+"); v.show("variants"); v.color("clinvar"); v.focus(175); v.to_state()` (schema v1; `FeatureViewer.from_state(dict_or_ufv_state_file)`). Only the canonical AlphaFold model is supported (PDB entries, ProtVar complexes, AlphaFold fragments F2+ and isoform states raise ValueError: no UniProt numbering map in the widget). Example: `examples/notebook/P04637.ipynb`.
 - PyMOL: Plugin Manager, Install from URL, with the `pymol-plugin-v<version>.zip` GitHub release asset.
 - VMD: installer unchanged.
@@ -183,4 +203,4 @@ Timings for 500 frames of a 16 k-atom model:
 - **One-shot CLI.** For example `--emit-tcl <uid>`, `--structures`, `--residue`, `--csv` and
   `--download <uid>`.
 
-It runs with any Python ≥ 3.8 and never imports PyMOL.
+It runs with any Python >= 3.8 and never imports PyMOL. This is the standalone `ufv_core.py` that the VMD plugin runs. The pip package `ufv3d` (CLI and Jupyter widget) requires Python >= 3.9.

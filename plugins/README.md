@@ -14,11 +14,11 @@ If you installed an older single-file `ufv_pymol.py`, uninstall it first (*Insta
 
 ## Jupyter
 
-`pip install "ufv3d[notebook]"`, then `from ufv3d_widget import FeatureViewer` (see REFERENCE.md, Install options). The widget supports only the canonical AlphaFold model (no PDB entries, complexes, AlphaFold fragments F2+ or isoforms: UniProt numbering is not mapped).
+`pip install "ufv3d[notebook]"`, then `from ufv3d_widget import FeatureViewer` (see REFERENCE.md, Install options). The widget supports only the canonical AlphaFold model (no PDB entries, complexes, AlphaFold fragments F2+ or isoforms: UniProt numbering is not mapped). It refuses colours and `plddt:` / `dms:` filters it cannot paint.
 
 ## VMD
 
-Requires VMD 1.9.x or VMD 2, and Python 3.8+ on the system (numpy optional).
+Requires VMD 1.9.x or VMD 2, and Python 3.8+ on the system (numpy optional). The pip package `ufv3d` (CLI and Jupyter widget) needs Python 3.9+; the standalone `ufv_core.py` that VMD runs still works on 3.8.
 
 Unzip `vmd-plugin-v<version>.zip` and follow **INSTALL.txt** inside it: one command on Windows
 (`install-vmd.ps1`) or Linux/macOS (`install-vmd.sh`), or a three-line manual setup. The plugin then

@@ -146,6 +146,10 @@ These are amino acid positions where variants have been reported in the context 
 - **By allele frequency:** Filter by gnomAD population frequency: no gnomAD frequency, ultra-rare (<0.01%), rare (0.01–1%), or common (≥1%).
 - **By substitution type:** Filter by the physico-chemical character of the amino acid change: stop gained, glycine/proline/cysteine change, charge change, hydrophobicity change, conservative, or other (indels and complex changes).
 
+- **By ClinVar review status (`cv:`):** ClinVar stars on the official scale: 4 practice guideline, 3 reviewed by expert panel, 2 criteria provided with multiple submitters and no conflicts, 1 criteria provided from a single submitter or with conflicting classifications, 0 no assertion criteria, or none (not in ClinVar). `cv:2+` means at least two stars.
+- **By model confidence (`plddt:`):** `plddt:<70` and similar (`<=`, `>`, `>=`); AlphaFold and other predicted models only, experimental structures never match.
+- **By deep mutational scanning (`dms:`):** `dms:abnormal`, `dms:normal`, `dms:intermediate` or `dms:<N`, `>=N` on the position's median score; needs an applied MaveDB score set.
+
 Every filter section has a **C** button that colors the variant spheres by that section's categories, for example by allele frequency to see where rare variants cluster.
 
 ### Functional Sites
@@ -319,6 +323,17 @@ Other ligands in the same structure ranked by Tanimoto similarity of their CACTV
 
 ---
 
+### Variant evidence (2.3.0)
+
+- **gnomAD counts:** on request, one query per gene (gnomAD v4, GRCh38) adds allele counts, allele numbers and homozygote counts to variants and to the CSV. Counts are merged only if the gnomAD transcript agrees with the UniProt sequence at 98% or more of missense positions; otherwise the viewer says "gnomAD transcript is not the UniProt canonical" and merges nothing.
+- **ClinVar details:** the residue panel shows review status with stars, last-evaluated date and condition for a variant's ClinVar records, fetched from NCBI on request (the ClinVar accession is sent).
+- **MaveDB:** lists the gene's deep mutational scanning score sets with title, URN and licence, and colours residues by the per-position median score. Positions are mapped by the offset with the best wild-type agreement and refused below 95%. The licence and URN are always shown.
+- **pLDDT fade:** annotation markers on residues with pLDDT below 70 are faded; this applies to AlphaFold and other predicted models only.
+- **PAE:** a plot of the predicted aligned error for canonical AlphaFold models, a "Predicted domains (PAE)" colour mode (average-linkage clustering of the PAE), and uncertain-pair marking (default 15 A).
+- **AlphaMissense map:** all 20 amino acids by all residues (Download menu), blue = likely benign (score at most 0.34), red = likely pathogenic (above 0.564), grey in between; observed variants are outlined.
+- **Predicted complexes:** ProtVar's predicted protein-protein complexes appear in the structure list next to the other structures.
+- **Data sources and sharing:** the Data sources panel lists every source with version and retrieval date, and the same header starts every CSV. "Copy link to this view" produces a link that reopens the same structure, colouring, layers and variant filters; PyMOL (`ufv_state url`) and VMD read the same links.
+
 ## Exporting Your Results
 
 Click **Download** in the top bar for all export options.
@@ -367,5 +382,7 @@ The same annotations, predictors and analyses inside PyMOL and VMD, on any struc
 - **Colouring and analyses:** domains, AlphaMissense, hotspots, contact hubs, pockets (with the same pocket-character radar as the extension).
 - **Trajectories:** RMSF, distances, pocket dynamics and contact occupancy, plotted per frame.
 - **Export:** per-residue CSV, or a PDB with any score in the B-factor column.
+- **New in 2.3.0:** `ufv_gnomad`, `ufv_confidence`, `ufv_pae`, `ufv_pae_domains`, `ufv_mavedb`, `ufv_provenance`, `ufv_state`, `ufv_am_heatmap`, `ufv_clinvar` and `ufv_traj_ions` (bulk counterions in trajectory ligand analyses), with the same names in PyMOL and VMD.
+- **pip and Jupyter:** `pip install ufv3d` (Python 3.9 or newer) gives the `ufv3d` command; `ufv3d[notebook]` adds a Jupyter widget that shows the canonical AlphaFold model only and refuses colours and filters it cannot paint. A PyPI release is not published yet; install from a local checkout (`pip install ./plugins`).
 
 Install and commands: [plugins/README.md](../plugins/README.md).

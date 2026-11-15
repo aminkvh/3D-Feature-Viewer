@@ -26,7 +26,7 @@
 # =============================================================================================
 
 namespace eval ::ufv {
-    variable version 2.1
+    variable version 2.3.0
     # (file normalize costs ~1 ms per call on Windows: only for a relative path here, else in load_all)
     variable dir [file dirname [expr {[file pathtype [info script]] eq "absolute" ? [file join [info script]] : [file normalize [info script]]}]]
     variable modules {ufv_backend ufv_palette ufv_layers ufv_commands ufv_features ufv_traj ufv_gui}

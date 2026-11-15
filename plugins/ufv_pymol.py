@@ -1,5 +1,5 @@
 """
-3D Feature Viewer — PyMOL plugin
+3D Feature Viewer 2.3.0 — PyMOL plugin
 ============================================
 
 Brings UniProt residue-level annotations onto a structure or trajectory already

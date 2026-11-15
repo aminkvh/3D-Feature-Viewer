@@ -38,7 +38,8 @@ ref_rmsf = {("", int(r)): float(v) for r, v in zip(ca.resids, mda_rmsf)}
 # VMD uses chain from the PDB; ADK chain may be "A" or "X" there: normalise keys to resid only
 norm = lambda d: {k[1]: v for k, v in d.items()}
 pym = {}
-for row in csv.DictReader(open(os.path.join(S, "out_adk", "adk_residues.csv"), encoding="utf-8")):
+# line 1 of every CSV is the "# 3D Feature Viewer <version> | ..." provenance header (2.3.0): skip comment lines
+for row in csv.DictReader(l for l in open(os.path.join(S, "out_adk", "adk_residues.csv"), encoding="utf-8") if not l.startswith("#")):
     if row["rmsf"]:
         pym[int(row["resi"])] = float(row["rmsf"])
 R = norm(ref_rmsf)

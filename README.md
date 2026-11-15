@@ -15,8 +15,12 @@
 - Filter and color variants by source (ClinVar, COSMIC/TCGA somatic, gnomAD population), allele frequency, and substitution type.
 - Load your own residue annotations (CSV/TSV) as an extra layer.
 - Superpose other structures of the protein onto the current one, with linked sequence/structure hover.
+- Variant evidence: ClinVar review stars (`cv:` filter), gnomAD v4 allele counts, MaveDB deep mutational scanning scores (`dms:` filter), pLDDT fade and filter (`plddt:`), all on request.
+- PAE plot, predicted domains from the PAE, and an AlphaMissense heatmap; ProtVar predicted complexes in the structure list.
+- Data sources panel with versions and retrieval dates, and shareable links that reopen the same view (structure, colouring, layers, filters).
 - Export residue sets and annotation data to CSV.
-- **PyMOL and VMD plugins:** the same annotations and analyses on your own structures and MD trajectories.
+- **PyMOL and VMD plugins:** the same annotations and analyses on your own structures and MD trajectories, with matching commands (`ufv_gnomad`, `ufv_confidence`, `ufv_pae`, `ufv_pae_domains`, `ufv_mavedb`, `ufv_provenance`, `ufv_state`, `ufv_am_heatmap`, `ufv_clinvar`, `ufv_traj_ions`; see [plugins/REFERENCE.md](plugins/REFERENCE.md)).
+- **pip package and Jupyter widget:** `ufv3d` (Python 3.9+), with `ufv3d[notebook]` for a widget limited to the canonical AlphaFold model.
 
 ## Install
 
