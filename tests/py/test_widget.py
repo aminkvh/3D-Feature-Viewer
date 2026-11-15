@@ -126,6 +126,28 @@ class Logic(unittest.TestCase):
             with self.assertRaises(ValueError):
                 W.FeatureViewer.from_state(bad)
 
+    def test_unpaintable_colours_and_facets_are_refused_not_drawn_grey(self):
+        v = W.FeatureViewer("P04637", structure="AF-P04637-F1")
+        for ok in ("default", "plddt", "clinvar", "consequence"):
+            v.color(ok)
+        for bad in ("dms", "alphaMissense", "hotspots"):
+            with self.assertRaises(ValueError, msg=bad):
+                v.color(bad)
+        self.assertEqual(v.state["color"], "consequence")
+        for q in ("plddt:<70", "cv:2+ dms:abnormal", "DMS:>0"):
+            with self.assertRaises(ValueError, msg=q):
+                v.filter(q)
+        v.filter("cons:pathogenic dis:\"x dms: y\"")        # a quoted disease name containing the text is not a dms: term
+        # a shared state with such terms / colours loads with a warning and keeps the rest
+        s = dict(v.to_state(), query="cons:pathogenic plddt:<70 dms:abnormal", color="dms")
+        import warnings
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            x = W.FeatureViewer.from_state(s)
+        self.assertEqual(x.state["query"], "cons:pathogenic")
+        self.assertEqual(x.state["color"], "default")
+        self.assertEqual(len(w), 2)
+
     def test_annotations_can_be_passed_without_fetching(self):
         v = W.FeatureViewer("P04637", annotations=fake_ann())
         self.assertEqual(self.calls, [])

@@ -13,6 +13,7 @@ All logic lives in plain Python (_Core); the anywidget class is a thin shell tha
 jsDelivr). Without anywidget the same class works as a plain object (no display)."""
 import os
 import re
+import warnings
 
 import ufv_core as core
 from ufv_core import fetch_annotations          # module attribute: tests replace it with a fixture loader
@@ -20,6 +21,11 @@ from ufv_core import fetch_annotations          # module attribute: tests replac
 MOLSTAR_VERSION = "5.10.1"                      # = lib/molstar.js (PLUGIN_VERSION); pinned in ufv3d_widget.js too
 JS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ufv3d_widget.js")
 WIDGET_LAYERS = ("ptm", "var", "site", "mutag", "dom")      # the shareable-state layers drawn from annotations
+# Colours ufv3d_widget.js can paint: plain grey, the pLDDT cartoon and the variant colour profiles. The other state colours
+# (dms, alphaMissense, hotspots, ...) need data the widget does not load, so they are refused instead of drawing a grey model.
+WIDGET_COLOURS = ("default", "plddt") + tuple(core.STATE_VARIANT_PROFILES)
+# Facets that need data the widget has no access to (a pLDDT map of the model, a MaveDB layer): refused, never silently empty.
+_UNSUPPORTED_FACET = re.compile(r"^(?:plddt|dms):", re.I)           # tested per search term (core._ann_lex), so quoted text never matches
 
 
 def _layer_key(name):
@@ -123,9 +129,13 @@ class _Core(object):
         return self._set(shown=[k for k in self._shown if k != key])
 
     def color(self, mode):
-        """A shareable-state colour name (plddt, clinvar, consequence, dms, ...)."""
+        """A colour the widget can paint: default, plddt, or a variant profile (consequence, disease, provenance, frequency,
+        clinvar, substitution). The other shareable-state colours (dms, alphaMissense, hotspots, ...) are refused."""
         if mode not in core.STATE_COLOURS:
-            raise ValueError("unknown colour %r (use one of: %s)" % (mode, ", ".join(core.STATE_COLOURS)))
+            raise ValueError("unknown colour %r (use one of: %s)" % (mode, ", ".join(WIDGET_COLOURS)))
+        if mode not in WIDGET_COLOURS:
+            raise ValueError("the notebook widget cannot paint the %r colouring (it needs data the widget does not load); use one of: %s"
+                             % (mode, ", ".join(WIDGET_COLOURS)))
         return self._set(color=mode)
 
     def focus(self, pos=None):
@@ -137,8 +147,12 @@ class _Core(object):
         return self._set(focus=pos)
 
     def filter(self, query=""):
-        """Variant / annotation search query (facets af: sub: cv: cons: src: dis: plddt: ...); '' clears it."""
-        return self._set(query=(query or "").strip())
+        """Variant / annotation search query (facets af: sub: cv: cons: src: dis: ...); '' clears it. The plddt: and dms: facets
+        need a pLDDT map / a MaveDB layer that the widget does not load: they are refused rather than matching nothing."""
+        q = (query or "").strip()
+        if any(_UNSUPPORTED_FACET.match(raw) for raw, _a in core._ann_lex(q)):
+            raise ValueError("the notebook widget cannot evaluate plddt: / dms: filters (no model coordinates or MaveDB layer): %r" % q)
+        return self._set(query=q)
 
     @classmethod
     def from_state(cls, d, **kw):
@@ -148,7 +162,15 @@ class _Core(object):
             raise ValueError("the notebook widget does not support isoform views (%s): positions would be numbered against the canonical sequence" % s["isoform"])
         v = cls(s["acc"], structure=s["structure"], **kw)
         v._chains = s["structure"].get("chains")
-        v._set(shown=list(s["layers"]), query=s["query"], color=s["color"], focus=s["focus"])
+        query, color = s["query"], s["color"]
+        dropped = [raw for raw, _a in core._ann_lex(query) if _UNSUPPORTED_FACET.match(raw)]
+        if dropped:
+            warnings.warn("ufv3d widget: filter terms %s need a pLDDT map / MaveDB layer and are ignored" % " ".join(dropped))
+            query = " ".join(raw for raw, _a in core._ann_lex(query) if raw not in dropped)
+        if color not in WIDGET_COLOURS:
+            warnings.warn("ufv3d widget: the %r colouring cannot be painted here; showing the default colouring" % color)
+            color = "default"
+        v._set(shown=list(s["layers"]), query=query, color=color, focus=s["focus"])
         return v
 
 
