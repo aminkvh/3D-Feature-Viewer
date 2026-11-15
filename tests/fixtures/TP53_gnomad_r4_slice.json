@@ -1,0 +1,445 @@
+{
+ "data": {
+  "gene": {
+   "canonical_transcript_id": "ENST00000269305",
+   "variants": [
+    {
+     "variant_id": "17-7673802-C-T",
+     "hgvsp": "p.Arg273His",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 15,
+      "an": 1461770,
+      "homozygote_count": 0
+     },
+     "genome": {
+      "ac": 3,
+      "an": 152172,
+      "homozygote_count": 0
+     }
+    },
+    {
+     "variant_id": "17-7675088-C-T",
+     "hgvsp": "p.Arg175His",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 6,
+      "an": 1461858,
+      "homozygote_count": 0
+     },
+     "genome": {
+      "ac": 1,
+      "an": 152204,
+      "homozygote_count": 0
+     }
+    },
+    {
+     "variant_id": "17-7676534-C-T",
+     "hgvsp": "p.Asp21Asn",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 1,
+      "an": 1461776,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7676186-A-T",
+     "hgvsp": "p.Asp61Glu",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 1,
+      "an": 1461842,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7676127-G-A",
+     "hgvsp": "p.Thr81Ile",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 6,
+      "an": 1460790,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7676066-T-A",
+     "hgvsp": "p.Lys101Asn",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 2,
+      "an": 1460372,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7675190-C-T",
+     "hgvsp": "p.Cys141Tyr",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 3,
+      "an": 1461882,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7675130-G-T",
+     "hgvsp": "p.Ala161Asp",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 0,
+      "an": 1461886,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7675070-C-G",
+     "hgvsp": "p.Arg181Pro",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 0,
+      "an": 1461854,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7674241-G-T",
+     "hgvsp": "p.Ser241Tyr",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 0,
+      "an": 1461786,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7673777-G-C",
+     "hgvsp": "p.Asp281Glu",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 0,
+      "an": 1461888,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7670709-C-T",
+     "hgvsp": "p.Gly334Arg",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 1,
+      "an": 1461528,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7670709-C-G",
+     "hgvsp": "p.Gly334Arg",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 5,
+      "an": 1461528,
+      "homozygote_count": 0
+     },
+     "genome": {
+      "ac": 2,
+      "an": 152150,
+      "homozygote_count": 0
+     }
+    },
+    {
+     "variant_id": "17-7673550-T-G",
+     "hgvsp": "p.Glu326Asp",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 1,
+      "an": 1461826,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7673550-T-A",
+     "hgvsp": "p.Glu326Asp",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 1,
+      "an": 1461826,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7669623-GC-G",
+     "hgvsp": "p.Pro390LeufsTer32",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 0,
+      "an": 1461702,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7673549-ATTC-A",
+     "hgvsp": "p.Glu326del",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 1,
+      "an": 1461820,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7669609-T-A",
+     "hgvsp": "p.Ter394CysextTer9",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 0,
+      "an": 1460930,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7673773-G-GCCC",
+     "hgvsp": "p.Arg282_Arg283insGly",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 1,
+      "an": 1461880,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7669616-G-T",
+     "hgvsp": "p.Ser392Ter",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 1,
+      "an": 1461388,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7673567-T-A",
+     "hgvsp": "p.Lys321Ter",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 1,
+      "an": 1461884,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7673704-G-A",
+     "hgvsp": "p.Arg306Ter",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 1,
+      "an": 1461884,
+      "homozygote_count": 0
+     },
+     "genome": {
+      "ac": 0,
+      "an": 152106,
+      "homozygote_count": 0
+     }
+    },
+    {
+     "variant_id": "17-7669621-A-T",
+     "hgvsp": "p.Pro390Pro",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 1,
+      "an": 1461550,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7669642-G-T",
+     "hgvsp": "p.Leu383Leu",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 8,
+      "an": 1461862,
+      "homozygote_count": 0
+     },
+     "genome": {
+      "ac": 1,
+      "an": 152198,
+      "homozygote_count": 0
+     }
+    },
+    {
+     "variant_id": "17-7669613-T-A",
+     "hgvsp": "p.Asp393Val",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 2,
+      "an": 1461238,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7673600-T-C",
+     "hgvsp": "p.Asn310Asp",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": null,
+     "genome": {
+      "ac": 1,
+      "an": 152118,
+      "homozygote_count": 0
+     }
+    },
+    {
+     "variant_id": "17-7674238-C-A",
+     "hgvsp": "p.Cys242Phe",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 1,
+      "an": 1461830,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7675084-G-C",
+     "hgvsp": "p.Cys176Trp",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 0,
+      "an": 1461886,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7676124-G-A",
+     "hgvsp": "p.Pro82Leu",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 16,
+      "an": 1460694,
+      "homozygote_count": 0
+     },
+     "genome": {
+      "ac": 2,
+      "an": 152222,
+      "homozygote_count": 0
+     }
+    },
+    {
+     "variant_id": "17-7669626-C-T",
+     "hgvsp": "p.Gly389Arg",
+     "transcript_id": "ENST00000269305",
+     "consequence_in_canonical_transcript": null,
+     "exome": null,
+     "genome": {
+      "ac": 1,
+      "an": 152192,
+      "homozygote_count": 0
+     }
+    },
+    {
+     "variant_id": "17-7661943-T-C",
+     "hgvsp": "p.Tyr285Cys",
+     "transcript_id": "ENST00000413465",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 0,
+      "an": 3470,
+      "homozygote_count": 0
+     },
+     "genome": {
+      "ac": 1,
+      "an": 151754,
+      "homozygote_count": 0
+     }
+    },
+    {
+     "variant_id": "17-7661944-A-G",
+     "hgvsp": "p.Tyr285His",
+     "transcript_id": "ENST00000413465",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 0,
+      "an": 3674,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7661944-A-T",
+     "hgvsp": "p.Tyr285Asn",
+     "transcript_id": "ENST00000413465",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 0,
+      "an": 3674,
+      "homozygote_count": 0
+     },
+     "genome": null
+    },
+    {
+     "variant_id": "17-7661946-A-G",
+     "hgvsp": "p.Leu284Pro",
+     "transcript_id": "ENST00000413465",
+     "consequence_in_canonical_transcript": null,
+     "exome": {
+      "ac": 0,
+      "an": 3884,
+      "homozygote_count": 0
+     },
+     "genome": null
+    }
+   ]
+  }
+ }
+}

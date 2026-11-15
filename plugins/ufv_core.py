@@ -862,6 +862,201 @@ def _extract_variants(variation, am_map):
     return out
 
 
+# ---- gnomAD v4 allele counts (data.js mergeGnomad / api.js getGnomadCounts) -------------------------
+# GRCh38 / gnomad_r4. One gene query per protein, on demand, cached per session, at most one request per
+# GNOMAD_MIN_GAP_S. Rows are kept only for the gene's canonical transcript: variants[].hgvsp is the change on
+# that row's own transcript, so alternative-transcript rows would read as a (false) residue mismatch.
+GNOMAD_URL = "https://gnomad.broadinstitute.org/api"
+GNOMAD_MIN_GAP_S = 6.0
+GNOMAD_MIN_AGREEMENT = 0.98
+GNOMAD_QUERY = ("query($g:String!){gene(gene_symbol:$g, reference_genome: GRCh38){canonical_transcript_id "
+                "variants(dataset: gnomad_r4){variant_id hgvsp transcript_id exome{ac an homozygote_count} "
+                "genome{ac an homozygote_count}}}}")
+_GNOMAD_AA3 = {"Ala": "A", "Arg": "R", "Asn": "N", "Asp": "D", "Cys": "C", "Gln": "Q", "Glu": "E", "Gly": "G", "His": "H",
+        "Ile": "I", "Leu": "L", "Lys": "K", "Met": "M", "Phe": "F", "Pro": "P", "Ser": "S", "Thr": "T", "Trp": "W",
+        "Tyr": "Y", "Val": "V"}
+_RE_HGVSP = re.compile(r"^p\.([A-Z][a-z]{2})(\d+)([A-Z][a-z]{2})$")
+
+
+class _GnomadHttp(Exception):
+    def __init__(self, status):
+        Exception.__init__(self, "HTTP %s" % status)
+        self.status = status
+
+
+def _gnomad_post(payload):
+    """POST the GraphQL body -> parsed JSON; raises _GnomadHttp on an HTTP error status, OSError on network trouble."""
+    if _OFFLINE:
+        raise OSError("offline (UFV_OFFLINE=1)")
+    ureq = _urlreq()
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    req = ureq.Request(GNOMAD_URL, data=body, headers={
+        "User-Agent": _USER_AGENT, "Content-Type": "application/json", "Accept": "application/json"})
+    try:
+        try:
+            r = ureq.urlopen(req, timeout=60, context=_ssl_default())
+        except Exception as exc:
+            if isinstance(exc, ureq.HTTPError) or not _is_cert_error(exc) or not _ssl_fallback_context():
+                raise
+            r = ureq.urlopen(req, timeout=60, context=_ssl_fallback_context())
+        with r:
+            return json.loads(r.read().decode("utf-8"))
+    except ureq.HTTPError as exc:
+        raise _GnomadHttp(exc.code)
+
+
+_GNOMAD_HOOKS = {"post": _gnomad_post, "now": time.monotonic, "sleep": time.sleep}
+_GNOMAD = {"cache": {}, "last": None}
+_GNOMAD_LOCK = threading.Lock()
+
+
+def _gnomad_reset():
+    with _GNOMAD_LOCK:
+        _GNOMAD["cache"].clear()
+        _GNOMAD["last"] = None
+    _GNOMAD_HOOKS.update(post=_gnomad_post, now=time.monotonic, sleep=time.sleep)
+
+
+def _gnomad_parse_hgvsp(h):
+    """'p.Arg273His' -> ['R', 273, 'H'] ('Ter' -> '*'); None for synonymous (=, same residue), fs, del, ins, ext, ?."""
+    m = _RE_HGVSP.match(h or "")
+    if not m:
+        return None
+    wt = _GNOMAD_AA3.get(m.group(1))
+    mt = "*" if m.group(3) == "Ter" else _GNOMAD_AA3.get(m.group(3))
+    if not wt or not mt or wt == mt:
+        return None
+    return [wt, int(m.group(2)), mt]
+
+
+def fetch_gnomad_counts(gene):
+    """api.js getGnomadCounts: {version:'gnomad_r4', variants:[{variant_id, hgvsp, exome, genome}]} or
+    {error: 'not_found'|'rate_limited'|'network'}. Never raises. Cached per gene for the session (errors that
+    may be transient are not cached); serialised and spaced >= GNOMAD_MIN_GAP_S apart."""
+    key = str(gene or "").strip().upper()
+    if not key:
+        return {"error": "not_found"}
+    with _GNOMAD_LOCK:                      # the lock also serialises requests (the throttle is per client)
+        if key in _GNOMAD["cache"]:
+            return _GNOMAD["cache"][key]
+        h = _GNOMAD_HOOKS
+        if _GNOMAD["last"] is not None:
+            wait = _GNOMAD["last"] + GNOMAD_MIN_GAP_S - h["now"]()
+            if wait > 0:
+                h["sleep"](wait)
+        _GNOMAD["last"] = h["now"]()
+        try:
+            j = h["post"]({"query": GNOMAD_QUERY, "variables": {"g": key}})
+        except _GnomadHttp as exc:
+            return {"error": "rate_limited" if exc.status == 429 else "network"}
+        except Exception:
+            return {"error": "network"}
+        if not isinstance(j, dict):
+            return {"error": "network"}
+        g = (j.get("data") or {}).get("gene")
+        if not g:
+            errs = j.get("errors") or []
+            if errs and not any("not found" in str((e or {}).get("message") or "").lower() for e in errs):
+                return {"error": "network"}
+            res = {"error": "not_found"}
+        else:
+            canon = g.get("canonical_transcript_id")
+            rows = [v for v in (g.get("variants") or []) if not canon or not v.get("transcript_id")
+                    or v.get("transcript_id") == canon]
+            res = {"version": "gnomad_r4",
+                   "variants": [{"variant_id": v.get("variant_id"), "hgvsp": v.get("hgvsp"),
+                                 "exome": v.get("exome") or None, "genome": v.get("genome") or None} for v in rows]}
+        _GNOMAD["cache"][key] = res
+        return res
+
+
+def merge_gnomad(variants, gnomad, sequence):
+    """data.js mergeGnomad: sets v['gnomadCounts'] = {ac, an, af, hom, exomeAc, genomeAc, version} on matched variants
+    (and v['gnomad'] / v['afBin'] from the counts' AF). Several gnomAD nucleotide changes giving one protein change
+    are summed (AC, hom; AN = the largest per-allele AN). Merges only when the gnomAD residues agree with `sequence`
+    at >= GNOMAD_MIN_AGREEMENT of the distinct missense (position, wt) pairs; out-of-range positions disagree.
+    -> {merged, agreement, status: ok|transcript_mismatch|not_found|rate_limited|network}"""
+    if not gnomad or gnomad.get("error"):
+        return {"merged": 0, "agreement": 0, "status": (gnomad or {}).get("error") or "not_found"}
+
+    def n(o, k):
+        x = (o or {}).get(k)
+        return x if isinstance(x, (int, float)) and not isinstance(x, bool) and x == x else 0
+    by_key, sites = {}, set()
+    for g in gnomad.get("variants") or []:
+        p = _gnomad_parse_hgvsp(g.get("hgvsp"))
+        if not p:
+            continue
+        wt, pos, mt = p
+        if mt != "*":
+            sites.add((pos, wt))
+        e = by_key.setdefault((pos, wt, mt), {"ac": 0, "an": 0, "hom": 0, "exomeAc": 0, "genomeAc": 0})
+        ex, ge = g.get("exome"), g.get("genome")
+        e["ac"] += n(ex, "ac") + n(ge, "ac")
+        e["hom"] += n(ex, "homozygote_count") + n(ge, "homozygote_count")
+        e["exomeAc"] += n(ex, "ac")
+        e["genomeAc"] += n(ge, "ac")
+        e["an"] = max(e["an"], n(ex, "an") + n(ge, "an"))
+    if not sites:
+        return {"merged": 0, "agreement": 0, "status": "not_found"}
+    seq = sequence or ""
+    agree = sum(1 for pos, wt in sites if 1 <= pos <= len(seq) and seq[pos - 1] == wt)
+    agreement = agree / len(sites)
+    if agreement < GNOMAD_MIN_AGREEMENT:
+        return {"merged": 0, "agreement": agreement, "status": "transcript_mismatch"}
+    merged = 0
+    for v in variants or []:
+        e = by_key.get((v.get("position"), v.get("wildType"), v.get("mutant")))
+        if not e:
+            continue
+        af = e["ac"] / e["an"] if e["an"] > 0 else None
+        v["gnomadCounts"] = {"ac": e["ac"], "an": e["an"], "af": af, "hom": e["hom"], "exomeAc": e["exomeAc"],
+                             "genomeAc": e["genomeAc"], "version": gnomad.get("version") or "gnomad_r4"}
+        if af is not None:
+            v["gnomad"] = af
+            v["afBin"] = _classify_af(af)
+        merged += 1
+    return {"merged": merged, "agreement": agreement, "status": "ok"}
+
+
+GNOMAD_STATUS_TEXT = {"transcript_mismatch": "gnomAD transcript \u2260 UniProt canonical",
+                      "not_found": "gene not found in gnomAD", "rate_limited": "gnomAD rate limit - try again shortly",
+                      "network": "gnomAD request failed"}
+
+
+def _gnomad_counts_text(g):
+    """data.js gnomadText: 'gnomAD v4: AC 3 / AN 1,461,874 (AF 2.1e-6), 0 hom \u00b7 exomes 3, genomes 0'."""
+    if not g:
+        return ""
+    af = g.get("af")
+    if af is None:
+        afs = "n/a"
+    elif af == 0:
+        afs = "0"
+    elif af < 0.001:
+        mant, ex = ("%.1e" % af).split("e")
+        afs = "%se%s%d" % (mant, "+" if int(ex) >= 0 else "-", abs(int(ex)))
+    else:
+        afs = "%.4f" % af
+    return "gnomAD v4: AC %s / AN %s (AF %s), %s hom \u00b7 exomes %s, genomes %s" % (
+        format(g["ac"], ","), format(g["an"], ","), afs, g["hom"], g["exomeAc"], g["genomeAc"])
+
+
+def gnomad_merge_for(uid):
+    """Fetch (cached) + merge gnomAD counts into the cached annotations of `uid` -> {status, merged, agreement, gene}.
+    Idempotent; a second call re-uses the session cache (no request)."""
+    ann = fetch_annotations(uid)
+    gene = ann.get("gene") or ""
+    if not gene:
+        return {"status": "not_found", "merged": 0, "agreement": 0, "gene": ""}
+    out = merge_gnomad(ann["variants"], fetch_gnomad_counts(gene), ann["sequence"])
+    out["gene"] = gene
+    if out["status"] == "ok":
+        _VMD_ANN_MEMO.pop(ann.get("uid"), None)
+        _invalidate_uid(ann.get("uid"))
+    return out
+
+
 def _compute_disease_colors(variants):
     """data.js computeDiseaseColors / getDiseaseSummary: one DISEASE_PALETTE colour per disease label in
     order of first appearance; each variant's diseaseColor = its FIRST disease's colour (grey if none).
@@ -2396,6 +2591,16 @@ def tanimoto(a, b):
 # ----------------------------------------------------------------------------------------------
 # Fetch orchestration
 # ----------------------------------------------------------------------------------------------
+def _gene_symbol(uniprot):
+    """UniProt entry genes[0].geneName.value ('' when the entry has none)."""
+    for g in (uniprot or {}).get("genes") or []:
+        v = ((g or {}).get("geneName") or {}).get("value")
+        if v:
+            return v
+        break
+    return ""
+
+
 def fetch_annotations(uid, force=False):
     """Fetch and cache every annotation layer for a UniProt accession."""
     uid = uid.strip().upper()
@@ -2446,6 +2651,7 @@ def fetch_annotations(uid, force=False):
         "protnlm": _extract_protnlm(uniprot),
         "mutagenesis": _extract_mutagenesis(uniprot),
         "function": _extract_function(uniprot),
+        "gene": _gene_symbol(uniprot),
     }
     ann["burden"] = _compute_burden(ann["variants"])
     # Precompute per-position lookups once (residue_report reuses them on every click instead of
@@ -4633,7 +4839,7 @@ def _residue_csv_text(ann, obj=None, protvar_by_pos=None, chains=(), hot=None, h
     am_map = ann.get("amMap") or {}
 
     ptm_by_pos, disease_by_pos, site_by_pos = {}, {}, {}
-    nvar, npath, gnomad, cvstars = {}, {}, {}, {}
+    nvar, npath, gnomad, cvstars, gcounts = {}, {}, {}, {}, {}
     for p in ann["ptms"]:
         for pos in (p["position"], p.get("endPosition")):
             if pos:
@@ -4648,6 +4854,12 @@ def _residue_csv_text(ann, obj=None, protvar_by_pos=None, chains=(), hot=None, h
         af = v.get("gnomad")
         if isinstance(af, (int, float)) and af == af and abs(af) != float("inf"):
             gnomad[pos] = max(gnomad.get(pos, 0.0), af)
+        gc = v.get("gnomadCounts")
+        if gc:          # per position: AC and hom summed over its variants, AN the largest
+            c = gcounts.setdefault(pos, [0, 0, 0])
+            c[0] += gc["ac"]
+            c[1] = max(c[1], gc["an"])
+            c[2] += gc["hom"]
         ds = disease_by_pos.setdefault(pos, set())
         for p in v.get("diseasePairs") or []:
             if p.get("label"):
@@ -4693,7 +4905,8 @@ def _residue_csv_text(ann, obj=None, protvar_by_pos=None, chains=(), hot=None, h
     prox_headers = ["ptm_variant_tier", "nearest_variant_to_ptm", "ptm_variant_distance_A",
                     "nearby_variant_count_8A", "nearby_pathogenic_count_8A"]
     feat_headers = ["site", "site_active", "site_binding", "site_metal", "mutagenesis",
-                    "n_variants", "n_pathogenic", "gnomad_max_af", "clinvar_stars"]
+                    "n_variants", "n_pathogenic", "gnomad_max_af", "clinvar_stars",
+                    "gnomad_ac", "gnomad_an", "gnomad_hom"]
     head = (["ptm_" + safe(c) for c in ptm_cats] + ["disease_" + safe(d) for d in diseases]
             + feat_headers + pv_headers + ["am_avg_score", "am_max_score", "am_n_subs"])
     if multi:
@@ -4740,11 +4953,11 @@ def _residue_csv_text(ann, obj=None, protvar_by_pos=None, chains=(), hot=None, h
             parts.append(onehot(ptm_cats, ptm_by_pos.get(pos), zero_ptm))
         if diseases:
             parts.append(onehot(diseases, disease_by_pos.get(pos), zero_dis))
-        parts.append("%d,%d,%d,%d,%d,%d,%d,%s,%s" % (
+        parts.append("%d,%d,%d,%d,%d,%d,%d,%s,%s,%s" % (
             1 if sc else 0, 1 if sc and "active" in sc else 0, 1 if sc and "binding" in sc else 0,
             1 if sc and "metal" in sc else 0, 1 if pos in mut_pos else 0,
             nvar.get(pos, 0), npath.get(pos, 0), _js_exp3(af) if af is not None else "",
-            cvstars.get(pos, "")))
+            cvstars.get(pos, ""), ",".join(str(x) for x in gcounts[pos]) if pos in gcounts else ",,"))
         if protvar_by_pos:
             parts.append(",".join(str(x) for x in pv_cols(pos)))
         parts.append(am_csv.get(pos) or ",,")
@@ -4859,7 +5072,7 @@ def format_report_html(rep, expanded=False, protvar="off"):
     if rep["variants"]:
         hdr("Variants", "#c62828")
         has_evidence = any(v.get("clinVar") or v.get("clinVarReview") or v.get("rsIds")
-                           or v.get("genomic") or v.get("diseases") for v in rep["variants"])
+                           or v.get("genomic") or v.get("diseases") or v.get("gnomadCounts") for v in rep["variants"])
         for v in rep["variants"]:
             mut = "%s%d%s" % (esc(v.get("wildType", "")), rep["pos"], esc(v.get("mutant", "")))
             c = v.get("consequenceColor", "#9e9e9e")
@@ -4883,6 +5096,8 @@ def format_report_html(rep, expanded=False, protvar="off"):
                     row("Review", esc(_stars_text(v.get("clinvarStars"), v["clinVarReview"])))
                 if v.get("rsIds"):
                     row("dbSNP", esc(", ".join(v["rsIds"])))
+                if v.get("gnomadCounts"):
+                    row("gnomAD v4", esc(_gnomad_counts_text(v["gnomadCounts"]).replace("gnomAD v4: ", "", 1)))
                 if v.get("genomic"):
                     row("Genomic", '<span style="font-family:monospace; font-size:11px;">%s</span>' % esc(v["genomic"]))
                 if v.get("diseases"):
@@ -7082,6 +7297,20 @@ def _op_binding(a):
     lt, nl, it, ni = _kb_residue(fetch_pdbekb(uid), int(a.get("pos")))
     return {"ligands": lt, "nLigands": nl, "interfaces": it, "nInterfaces": ni,
             "url": "https://www.ebi.ac.uk/pdbe/pdbe-kb/proteins/%s" % _canon_acc(uid)}
+
+
+@_serve_op("gnomad")
+def _op_gnomad(a):
+    """ufv_gnomad: fetch (cached, throttled) + merge gnomAD v4 counts into the cached annotations.
+    {status, merged, agreement, gene, text, variants} - variants: [{pos, wt, mut, text}] for the merged ones."""
+    uid = _arg_uid(a)
+    out = gnomad_merge_for(uid)
+    out["text"] = "" if out["status"] == "ok" else GNOMAD_STATUS_TEXT.get(out["status"], out["status"])
+    ann = fetch_annotations(uid)
+    out["variants"] = ([{"pos": v["position"], "wt": v["wildType"], "mut": v["mutant"],
+                         "text": _gnomad_counts_text(v["gnomadCounts"])}
+                        for v in ann["variants"] if v.get("gnomadCounts")] if out["status"] == "ok" else [])
+    return out
 
 
 @_serve_op("tractability")

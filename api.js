@@ -832,7 +832,8 @@ const UFVApi = (() => {
         const protnlm = DataProcessor.extractProtNLM(uniprotData);
         const mutagenesis = DataProcessor.extractMutagenesis(uniprotData);
         const functionContext = DataProcessor.extractFunction(uniprotData);
-        return { featuresData, variationData, proteomicsPtmData, uniprotData, ptms, variants, sites, topology, domains, sequence, amMap, protnlm, mutagenesis, functionContext };
+        return { featuresData, variationData, proteomicsPtmData, uniprotData, ptms, variants, sites, topology, domains, sequence, amMap, protnlm, mutagenesis, functionContext,
+            gene: (uniprotData && uniprotData.genes && uniprotData.genes[0] && uniprotData.genes[0].geneName && uniprotData.genes[0].geneName.value) || '' };
     }
 
     /**
@@ -1259,7 +1260,60 @@ const UFVApi = (() => {
         return p;
     }
 
+    // ---- gnomAD v4 allele counts (on demand, one gene query per protein) ---------------------------
+    // GRCh38 / gnomad_r4. Cached per session; at most one request per GNOMAD_MIN_GAP_MS from this client.
+    // variants[].hgvsp is the protein change on that row's own transcript, so only rows on the gene's
+    // canonical transcript are kept (otherwise alternative-transcript changes read as a mismatch).
+    const GNOMAD_URL = 'https://gnomad.broadinstitute.org/api';
+    const GNOMAD_MIN_GAP_MS = 6000;
+    const GNOMAD_QUERY = 'query($g:String!){gene(gene_symbol:$g, reference_genome: GRCh38){canonical_transcript_id ' +
+        'variants(dataset: gnomad_r4){variant_id hgvsp transcript_id exome{ac an homozygote_count} genome{ac an homozygote_count}}}}';
+    const _gnomadHooks = {
+        now: () => Date.now(),
+        sleep: ms => new Promise(r => setTimeout(r, ms)),
+        cache: new Map(), last: null, chain: Promise.resolve(),
+        reset() { this.cache.clear(); this.last = null; this.chain = Promise.resolve(); },
+    };
+    async function _gnomadRequest(gene) {
+        const h = _gnomadHooks;
+        if (h.last !== null) {
+            const wait = h.last + GNOMAD_MIN_GAP_MS - h.now();
+            if (wait > 0) await h.sleep(wait);
+        }
+        h.last = h.now();
+        let res;
+        try {
+            res = await fetch(GNOMAD_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                body: JSON.stringify({ query: GNOMAD_QUERY, variables: { g: gene } }),
+            });
+        } catch (_) { return { error: 'network' }; }
+        if (res.status === 429) return { error: 'rate_limited' };
+        if (!res.ok) return { error: 'network' };
+        let j;
+        try { j = await res.json(); } catch (_) { return { error: 'network' }; }
+        const errs = (j && j.errors) || [];
+        const g = j && j.data && j.data.gene;
+        if (!g) return errs.length && !errs.some(e => /not found/i.test((e && e.message) || '')) ? { error: 'network' } : { error: 'not_found' };
+        const canon = g.canonical_transcript_id;
+        const rows = (g.variants || []).filter(v => !canon || !v.transcript_id || v.transcript_id === canon);
+        return { version: 'gnomad_r4', variants: rows.map(v => ({ variant_id: v.variant_id, hgvsp: v.hgvsp, exome: v.exome || null, genome: v.genome || null })) };
+    }
+    function getGnomadCounts(gene) {
+        const key = String(gene || '').trim().toUpperCase();
+        if (!key) return Promise.resolve({ error: 'not_found' });
+        const cache = _gnomadHooks.cache;
+        if (cache.has(key)) return cache.get(key);
+        const p = (_gnomadHooks.chain = _gnomadHooks.chain.then(() => _gnomadRequest(key))).then(r => {
+            if (r.error === 'network' || r.error === 'rate_limited') cache.delete(key); // retry later
+            return r;
+        });
+        cache.set(key, p);
+        return p;
+    }
+
     // getPrimaryStructure: just the canonical AlphaFold model, fetched fast so the viewer can paint
     // immediately while getStructures streams in the experimental/isoform/computed list behind it.
-    return { loadFeatureData, getStructures, getPrimaryStructure: getAlphaFoldStructure, fetchText, loadPartnerClassified, loadPartnerAnnotations, fetchPocketLabelIds, fetchProtVarPocket, fetchAllProtVarPockets, protVarPocketUrl, getPaeMatrix, getLigandInfo, getLigandFingerprint, pubchemUrl, pubchemCid, pubchemSimilarity2dUrl, pubchemSimilarity3dUrl, pubchemSimilarity2dByKey, pubchemSimilarity3dByKey, getSimilarLigands, chemblCompoundUrl, chemblSearchUrl, getAlphaFillTransplants, fetchProtVar, fetchProtVarAll, fetchOpenTargets, fetchPdbeKbContext };
+    return { loadFeatureData, getStructures, getPrimaryStructure: getAlphaFoldStructure, fetchText, loadPartnerClassified, loadPartnerAnnotations, fetchPocketLabelIds, fetchProtVarPocket, fetchAllProtVarPockets, protVarPocketUrl, getPaeMatrix, getLigandInfo, getLigandFingerprint, pubchemUrl, pubchemCid, pubchemSimilarity2dUrl, pubchemSimilarity3dUrl, pubchemSimilarity2dByKey, pubchemSimilarity3dByKey, getSimilarLigands, chemblCompoundUrl, chemblSearchUrl, getAlphaFillTransplants, fetchProtVar, fetchProtVarAll, fetchOpenTargets, fetchPdbeKbContext, getGnomadCounts, _gnomadHooks };
 })();

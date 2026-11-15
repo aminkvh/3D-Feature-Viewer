@@ -16,9 +16,12 @@ PARITY = [
     ("AF_CATEGORIES", "AF_COLORS"),
     ("SUBST_CATEGORIES", "SUBST_COLORS"),
     ("CLINVAR_CATEGORIES", "CV_COLORS"),
+    ("GNOMAD_STATUS_TEXT", "GNOMAD_STATUS_TEXT"),
+    ("GNOMAD_MIN_AGREEMENT", "GNOMAD_MIN_AGREEMENT"),
 ]
 # (classifier key in dump_js.js output, function in ufv_core.py)
-CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars")]
+CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"),
+               ("gnomadHgvsp", "_gnomad_parse_hgvsp"), ("gnomadText", "_gnomad_counts_text")]
 # (key in ::ufv::gui::FACTOK, name in ufv_core.py)
 TOKEN_LISTS = [("af", "ANN_AF_TOKENS"), ("sub", "ANN_SUB_TOKENS"), ("cv", "ANN_CV_TOKENS")]
 
@@ -47,7 +50,9 @@ def tcl_token_list(tcl, key):
 def main():
     js, core, errors = dump_js(), load_core(), []
     for js_name, py_name in PARITY:
-        j, p = list(js[js_name].items()), list(getattr(core, py_name).items())
+        j, p = js[js_name], getattr(core, py_name)
+        if isinstance(j, dict):     # (ordered tables compare as item lists; scalars as themselves)
+            j, p = list(j.items()), list(p.items())
         if j != p:
             errors.append("%s vs %s differ:\n  js: %s\n  py: %s" % (js_name, py_name, j, p))
     for key, fn in CLASSIFIERS:

@@ -2117,6 +2117,24 @@ def ufv_tractability(uid=None):
     return ot
 
 
+def ufv_gnomad(uid=None):
+    """ufv_gnomad [uniprot_id] — fetch gnomAD v4 allele counts (GRCh38; one gene query, on request) and merge them
+    into the annotations: counts then show in ufv_report and the ufv_csv gnomad_ac / gnomad_an / gnomad_hom
+    columns. Merges only when gnomAD's canonical-transcript residues agree with the UniProt sequence (>= 98%)."""
+    uid = _resolve_uid(uid)
+    out = gnomad_merge_for(uid)
+    if out["status"] != "ok":
+        print("[UFV] %s: gnomAD counts not merged (%s)." % (uid, GNOMAD_STATUS_TEXT.get(out["status"], out["status"])))
+        return out
+    print("[UFV] %s (%s): merged gnomAD v4 counts into %d variant(s); residue agreement %.1f%%."
+          % (uid, out["gene"], out["merged"], 100.0 * out["agreement"]))
+    ann = fetch_annotations(uid)
+    shown = sorted((v for v in ann["variants"] if v.get("gnomadCounts")), key=lambda v: -v["gnomadCounts"]["ac"])
+    for v in shown[:10]:
+        print("  %s%d%s  %s" % (v["wildType"], v["position"], v["mutant"], _gnomad_counts_text(v["gnomadCounts"])))
+    return out
+
+
 def _transplant_chains(obj):
     """viewer-molstar.js _focusNeighbourhood: chains carrying a non-water HETATM that are NOT the main
     (largest) chain = AlphaFill transplant chains (incl. donor binding-site PEPTIDES). AlphaFold-based
@@ -3191,6 +3209,7 @@ if _HAS_PYMOL:
         ("ufv_csv", ufv_csv),
         ("ufv_ligand_identity", ufv_ligand_identity), ("ufv_pockets_all", ufv_pockets_all),
         ("ufv_binding", ufv_binding), ("ufv_pdbekb", ufv_pdbekb), ("ufv_tractability", ufv_tractability),
+        ("ufv_gnomad", ufv_gnomad),
         ("ufv_motif_search", ufv_motif_search), ("ufv_nearby", ufv_nearby),
         ("ufv_save_bfactor", ufv_save_bfactor), ("ufv_select", ufv_select),
         ("ufv_reset_annotations", ufv_reset_annotations), ("ufv_show_annotations", ufv_show_annotations),

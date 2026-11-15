@@ -31,6 +31,8 @@ const UFVState = (() => {
         sitesVisible: false, // "Site" annotation spheres — off by default (opt-in overlay)
         topology: [],        // membrane topology segments (TOPO_DOM / TRANSMEM / INTRAMEM)
         sequence: '',
+        gene: '',            // UniProt genes[0].geneName.value (gnomAD query key)
+        gnomadStatus: null,  // null until requested, then ok | transcript_mismatch | not_found | rate_limited | network
         structures: [],
         selectedStructureIndex: 0,
         activeConsequences: new Set(),
@@ -69,6 +71,8 @@ const UFVState = (() => {
         state.domains = [];
         state.featDiseases = new Set(); // diseases selected in the secondary "Disease variants" group
         state.sequence = '';
+        state.gene = '';
+        state.gnomadStatus = null;
         state.structures = [];
         state.selectedStructureIndex = 0;
         state.activeConsequences = new Set();

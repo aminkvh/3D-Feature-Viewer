@@ -22,6 +22,7 @@ More commands (all take an optional object / accession; the panel has the same c
 | `ufv_motif_search obj, pocket=67` | RCSB Structure Motif Search for a pocket (PDB entries and AlphaFold/AlphaFill models) |
 | `ufv_binding 108` / `ufv_pdbekb` | PDBe-KB experimental ligands / PPI interfaces at a residue / as a sphere layer |
 | `ufv_tractability` | Open Targets tractability (small molecule, antibody, PROTAC) |
+| `ufv_gnomad` | gnomAD v4 allele counts for the protein's gene (on request, merged only if residues agree >= 98%); adds gnomad_ac / gnomad_an / gnomad_hom to the CSV |
 | `ufv_ligand_identity 50` | AlphaFill: show transplants with ≥ 50 % donor identity (presets 25–70) |
 | `ufv_save_bfactor out.pdb, obj, hotspots` | PDB with an analysis in the B-factor column (`alphamissense`, `hotspots`, `hubs`, `burden`, `pocket`, `plddt`, `selected`) |
 | `ufv_select` | PyMOL selection of the residues shown in 3D |

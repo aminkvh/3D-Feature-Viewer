@@ -82,6 +82,26 @@ proc ::ufv::mol_uid {mol} {
     return $u
 }
 
+# ufv_gnomad ?uid?  - fetch gnomAD v4 allele counts (GRCh38; one gene query, on request, >= 6 s between requests)
+# and merge them into the backend's annotations (counts then appear in ufv_csv: gnomad_ac / gnomad_an / gnomad_hom).
+# Merged only when gnomAD's canonical-transcript residues agree with the UniProt sequence (>= 98%).
+# Returns {status merged agreement gene text variants {{pos wt mut text} ..}}.
+proc ufv_gnomad {{uid ""}} {
+    set uid [::ufv::need $uid]
+    set r [::ufv::backend::call gnomad [dict create uid $uid]]
+    if {[dict get $r status] ne "ok"} {
+        ::ufv::status "$uid: gnomAD counts not merged ([dict get $r text])."
+        return $r
+    }
+    puts [format "\[UFV\] %s (%s): merged gnomAD v4 counts into %d variant(s); residue agreement %.1f%%."         $uid [dict get $r gene] [dict get $r merged] [expr {100.0 * [dict get $r agreement]}]]
+    set n 0
+    foreach v [dict get $r variants] {
+        if {[incr n] > 10} break
+        puts [format "  %s%d%s  %s" [dict get $v wt] [dict get $v pos] [dict get $v mut] [dict get $v text]]
+    }
+    return $r
+}
+
 # ufv_structures ?uid?  - list the structures of an accession (AlphaFold, isoforms, PDB entries with their chains
 # merged, 3D-Beacons computed models incl. SWISS-MODEL / ModelArchive / AlphaFill). Returns the list of dicts.
 proc ufv_structures {{uid ""}} {

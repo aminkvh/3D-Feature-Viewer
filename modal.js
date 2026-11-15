@@ -2867,6 +2867,7 @@ const UFVModal = (() => {
 
     // Session-persistent toggle for sphere visibility in focus mode.
     let _showOtherSpheres = true;
+    let _gnomadOn = false;          // persistent: "gnomAD counts" switch (fetches on first use, then shows counts)
     let _showVarEvidence = false;   // persistent: show Review/dbSNP/gnomAD/Genomic in the variant blocks
     let _colorProfile = 'consequence'; // radio-button color prioritization
     let _domainCartoon = false; // C on Family & Domains → colour the backbone by domain in any window
@@ -3007,6 +3008,50 @@ const UFVModal = (() => {
             varToggle.innerHTML = `<span class="ufv-am-hdr-left">Variants</span>`;
             const varBody = document.createElement('div');
             varBody.className = 'ufv-am-body';
+            // gnomAD v4 allele counts: on demand (one gene query, session-cached, >= 6 s apart). The switch row is
+            // an evidence row; counts appear in every variant block of the panel once merged.
+            const gBlocks = [];
+            const gStatusText = () => {
+                if (s.gnomadStatus === 'ok') return '';
+                return s.gnomadStatus ? DataProcessor.GNOMAD_STATUS_TEXT[s.gnomadStatus] || s.gnomadStatus : '';
+            };
+            const gRefresh = () => {
+                const body = byId('ufv-details-body');
+                (body || document).querySelectorAll('.ufv-var-gnomad').forEach(r => r.remove());
+                gBlocks.forEach(({ v, vblock }) => {
+                    if (!_gnomadOn || !v.gnomad) return;
+                    const r = row('gnomAD v4', DataProcessor.gnomadText(v).replace(/^gnomAD v4: /, ''));
+                    r.classList.add('ufv-var-evidence', 'ufv-var-gnomad');
+                    if (!_showVarEvidence) r.style.display = 'none';
+                    vblock.appendChild(r);
+                });
+                (body || document).querySelectorAll('.ufv-gnomad-status').forEach(t => { t.textContent = _gnomadOn ? gStatusText() : ''; });
+            };
+            {
+                const gRow = row('gnomAD counts', '');
+                gRow.classList.add('ufv-var-evidence');
+                if (!_showVarEvidence) gRow.style.display = 'none';
+                const { lbl, chk } = makeToggle(_gnomadOn, 'Fetch gnomAD v4 allele counts for this gene (on request; GRCh38)');
+                chk.classList.add('ufv-gnomad-chk');
+                const st = document.createElement('span');
+                st.className = 'ufv-gnomad-status';
+                st.style.cssText = 'font-size:11px;color:var(--ufv-text-secondary);';
+                gRow.querySelector('.ufv-detail-val').append(lbl, st);
+                chk.addEventListener('change', async () => {
+                    _gnomadOn = chk.checked;
+                    if (_gnomadOn && s.gnomadStatus === null) {
+                        st.textContent = 'loading…';
+                        const res = await UFVApi.getGnomadCounts(s.gene);
+                        const out = DataProcessor.mergeGnomad(s.variants, res, s.sequence);
+                        s.gnomadStatus = (out.status === 'rate_limited' || out.status === 'network') ? null : out.status; // retry later
+                        if (out.status === 'rate_limited' || out.status === 'network') st.dataset.err = out.status;
+                        if (out.status !== 'ok') { gRefresh(); st.textContent = DataProcessor.GNOMAD_STATUS_TEXT[out.status] || out.status; return; }
+                    }
+                    byId('ufv-details-body')?.querySelectorAll('.ufv-gnomad-chk').forEach(c => { c.checked = _gnomadOn; });
+                    gRefresh();
+                });
+                varBody.appendChild(gRow);
+            }
             variants.forEach((v, i) => {
                 if (i > 0) { const d = document.createElement('div'); d.className = 'ufv-variant-divider'; varBody.appendChild(d); }
                 const vblock = document.createElement('div');
@@ -3036,7 +3081,9 @@ const UFVModal = (() => {
                 }
                 if (v.genomicLocation) evi('Genomic', v.genomicLocation);
                 varBody.appendChild(vblock);
+                gBlocks.push({ v, vblock });
             });
+            gRefresh();
             // Header order: [Variants] [details toggle] [count] [arrow] — the evidence toggle sits BEFORE the
             // count. The label and the count+arrow group both collapse; the toggle is independent.
             const varRight = document.createElement('button');

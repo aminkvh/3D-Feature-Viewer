@@ -591,6 +591,78 @@ const DataProcessor = {
         return Object.keys(this.CLINVAR_CATEGORIES)[stars === null || stars === undefined ? 5 : 4 - stars];
     },
 
+    // ---- gnomAD v4 allele counts (merged on demand; see api.js getGnomadCounts) ---------------
+    GNOMAD_MIN_AGREEMENT: 0.98,
+    _AA3: { Ala: 'A', Arg: 'R', Asn: 'N', Asp: 'D', Cys: 'C', Gln: 'Q', Glu: 'E', Gly: 'G', His: 'H', Ile: 'I',
+            Leu: 'L', Lys: 'K', Met: 'M', Phe: 'F', Pro: 'P', Ser: 'S', Thr: 'T', Trp: 'W', Tyr: 'Y', Val: 'V' },
+
+    /** 'p.Arg273His' -> ['R', 273, 'H'] ('Ter' -> '*'); null for synonymous (=, same residue), fs, del, ins, ext, ?. */
+    _parseHgvsp(h) {
+        const m = /^p\.([A-Z][a-z]{2})(\d+)([A-Z][a-z]{2})$/.exec(String(h || ''));
+        if (!m) return null;
+        const wt = this._AA3[m[1]];
+        const mt = m[3] === 'Ter' ? '*' : this._AA3[m[3]];
+        if (!wt || !mt || wt === mt) return null;
+        return [wt, parseInt(m[2], 10), mt];
+    },
+
+    /**
+     * Merge gnomAD counts (from UFVApi.getGnomadCounts) into variants. Several gnomAD nucleotide changes
+     * giving one protein change are summed (AC, hom; AN = the largest per-allele AN). Merged only when the
+     * gnomAD residues agree with `sequence` at >= GNOMAD_MIN_AGREEMENT of the distinct missense positions
+     * (out-of-range positions disagree). -> {merged, agreement, status}
+     */
+    mergeGnomad(variants, gnomad, sequence) {
+        if (!gnomad || gnomad.error) {
+            const st = gnomad && gnomad.error ? gnomad.error : 'not_found';
+            return { merged: 0, agreement: 0, status: st };
+        }
+        const sum = (o, k) => (o && Number.isFinite(o[k]) ? o[k] : 0);
+        const byKey = new Map(), sites = new Map();
+        (gnomad.variants || []).forEach(g => {
+            const p = this._parseHgvsp(g.hgvsp);
+            if (!p) return;
+            const [wt, pos, mt] = p;
+            if (mt !== '*') sites.set(`${pos}|${wt}`, [pos, wt]); // distinct (position, wt) pairs
+            const key = `${pos}|${wt}|${mt}`;
+            const e = byKey.get(key) || { ac: 0, an: 0, hom: 0, exomeAc: 0, genomeAc: 0 };
+            e.ac += sum(g.exome, 'ac') + sum(g.genome, 'ac');
+            e.hom += sum(g.exome, 'homozygote_count') + sum(g.genome, 'homozygote_count');
+            e.exomeAc += sum(g.exome, 'ac');
+            e.genomeAc += sum(g.genome, 'ac');
+            e.an = Math.max(e.an, sum(g.exome, 'an') + sum(g.genome, 'an'));
+            byKey.set(key, e);
+        });
+        if (!sites.size) return { merged: 0, agreement: 0, status: 'not_found' };
+        const seq = String(sequence || '');
+        let agree = 0;
+        sites.forEach(([pos, wt]) => { if (pos >= 1 && pos <= seq.length && seq[pos - 1] === wt) agree++; });
+        const agreement = agree / sites.size;
+        if (agreement < this.GNOMAD_MIN_AGREEMENT) return { merged: 0, agreement, status: 'transcript_mismatch' };
+        let merged = 0;
+        (variants || []).forEach(v => {
+            const e = byKey.get(`${v.position}|${v.wildType}|${v.mutant}`);
+            if (!e) return;
+            const af = e.an > 0 ? e.ac / e.an : null;
+            v.gnomad = { ac: e.ac, an: e.an, af, hom: e.hom, exomeAc: e.exomeAc, genomeAc: e.genomeAc, version: gnomad.version || 'gnomad_r4' };
+            if (af !== null) { v.gnomadAf = af; v.afBin = this._classifyAf(af); }
+            merged++;
+        });
+        return { merged, agreement, status: 'ok' };
+    },
+
+    /** Variant-block line for merged counts (v.gnomad): 'gnomAD v4: AC 3 / AN 1,461,874 (AF 2.1e-6), 0 hom · exomes 3, genomes 0'. */
+    gnomadText(v) {
+        const g = v && v.gnomad;
+        if (!g) return '';
+        const af = g.af === null || g.af === undefined ? 'n/a' : g.af === 0 ? '0' : g.af < 0.001 ? g.af.toExponential(1) : g.af.toFixed(4);
+        const n = x => Number(x).toLocaleString('en-US');
+        return `gnomAD v4: AC ${n(g.ac)} / AN ${n(g.an)} (AF ${af}), ${g.hom} hom · exomes ${g.exomeAc}, genomes ${g.genomeAc}`;
+    },
+
+    GNOMAD_STATUS_TEXT: { transcript_mismatch: 'gnomAD transcript ≠ UniProt canonical', not_found: 'gene not found in gnomAD',
+        rate_limited: 'gnomAD rate limit - try again shortly', network: 'gnomAD request failed' },
+
     // First matching rule wins, ordered by expected structural severity.
     _classifySubstitution(wt, mt) {
         if (mt === '*') return 'Stop gained';
