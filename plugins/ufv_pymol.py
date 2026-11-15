@@ -2274,7 +2274,8 @@ def ufv_pae(obj=None, size=420, path=None):
     uid = _resolve_uid(None) if not (UFV_MAPS.get(obj) or {}).get("uid") else UFV_MAPS[obj]["uid"]
     pae = _pae_for_obj(obj, uid)
     if pae is None:
-        print("[UFV] ufv_pae: %s is not a canonical AlphaFold model with a PAE file (source %s)." % (obj, _obj_source(obj)))
+        print("[UFV] ufv_pae: %s." % ("PAE needs numpy" if _numpy() is None else
+              "%s is not a canonical AlphaFold model with a PAE file (source %s)" % (obj, _obj_source(obj))))
         return None
     size = max(60, min(900, int(size)))
     png = pae_png(pae, size)
@@ -2797,7 +2798,7 @@ def residue_report(obj, uid, uni_pos):
     var_pos = ann["varByPos"]
     # PTM–variant proximity, residue-centric (analysis.js computeResidueProximity): PTMs within the PTM
     # radius and pathogenic variants within the variant radius of THIS residue, nearest first.
-    pae = _pae_for_obj(obj, uid)           # AlphaFold models only; None = no "?" flags (experimental / custom)
+    pae = _pae_for_obj(obj, uid, block=False)   # AlphaFold only; never blocks the UI: not in memory -> background fetch + panel refresh
     rp = _residue_proximity(uni_pos, ann["ptms"], ann["variants"], geom, None, None, pae)
     prox_ptms = [dict({"pos": p["position"], "dist": d, "category": p.get("category"), "color": p.get("color"),
                        "description": p.get("description")}, **_pae_row(pae, uni_pos, p["position"]))
@@ -5318,6 +5319,7 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
 
     class _UFVPanel(QtWidgets.QWidget):
         _layers_changed = QtCore.Signal()      # emitted by the module's layer hook (queued across threads)
+        _pae_landed = QtCore.Signal()          # a background PAE fetch finished (queued across threads)
 
         def __init__(self):
             super(_UFVPanel, self).__init__()
@@ -5680,6 +5682,10 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
             self._layers_changed.connect(self._sched_sync)
             self._layer_listener = self._layers_changed.emit
             _LAYER_LISTENERS.append(self._layer_listener)
+            self._pae_landed.connect(self._on_pae_landed)
+            self._pae_listener = self._pae_landed.emit
+            PAE_LISTENERS.append(self._pae_listener)
+            self.destroyed.connect(lambda *_a, fn=self._pae_listener: fn in PAE_LISTENERS and PAE_LISTENERS.remove(fn))
             self.destroyed.connect(lambda *_a, fn=self._layer_listener:
                                    fn in _LAYER_LISTENERS and _LAYER_LISTENERS.remove(fn))
             self.sync_layers()
@@ -6585,6 +6591,18 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
 
         def on_prox_radius(self, _v=None):
             ufv_prox(self.prox_spin["ptm"].value(), self.prox_spin["var"].value())
+            if self._last_pos is not None and (self._sel or {}).get("kind") == "res":
+                objs, uid = self.target_objs(), self.cur_uid()
+                if objs and uid:
+                    try:
+                        self._last_rep = residue_report(objs[0], uid, self._last_pos)
+                        self.detail.setHtml(format_report_html(self._last_rep, self._show_evidence,
+                                                               self._last_protvar or "off"))
+                    except Exception:
+                        pass
+
+        def _on_pae_landed(self):
+            """The PAE arrived after the report was drawn: rebuild the current residue report (adds the "?" flags)."""
             if self._last_pos is not None and (self._sel or {}).get("kind") == "res":
                 objs, uid = self.target_objs(), self.cur_uid()
                 if objs and uid:

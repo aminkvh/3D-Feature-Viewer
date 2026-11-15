@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import struct
+import threading
 import subprocess
 import unittest
 import zlib
@@ -155,6 +156,83 @@ class PaeTests(unittest.TestCase):
         w, h, px = decode_png(core.heatmap_png(nan_m, core.PAE_RAMP, size=40, nan_color="#e0e0e0", height=24))
         self.assertEqual((w, h), (40, 24))
         self.assertEqual(hashlib.sha256(px).hexdigest(), js["nanHash"])
+
+
+class PaeFetchTests(unittest.TestCase):
+    """Negative cache + non-blocking fetch of the PAE (injected fetcher / clock: no network, no sleeping)."""
+
+    def setUp(self):
+        self._saved = (core._fetch_bytes, core._pae_clock, dict(core._PAE_CACHE))
+        core._PAE_CACHE.clear()
+        core._PAE_FAIL.clear()
+        core._PAE_PENDING.clear()
+        self.now = [1000.0]
+        self.calls = []
+        core._pae_clock = lambda: self.now[0]
+
+    def tearDown(self):
+        core._fetch_bytes, core._pae_clock = self._saved[0], self._saved[1]
+        core._PAE_CACHE.clear()
+        core._PAE_CACHE.update(self._saved[2])
+        core._PAE_FAIL.clear()
+        core._PAE_PENDING.clear()
+        del core.PAE_LISTENERS[:]
+
+    def _failing(self):
+        def f(url, **kw):
+            self.calls.append(url)
+            return None                      # network error
+        core._fetch_bytes = f
+
+    def test_negative_cache(self):
+        if core._numpy() is None:
+            self.skipTest("numpy")
+        self._failing()
+        self.assertIsNone(core._pae_matrix("P99999", 6))
+        n = len(self.calls)
+        self.assertGreater(n, 0)
+        self.assertIsNone(core._pae_matrix("P99999", 6))          # within the TTL: no new request
+        self.assertEqual(len(self.calls), n)
+        self.now[0] += core.PAE_FAIL_TTL + 1                       # TTL over: asked again
+        self.assertIsNone(core._pae_matrix("P99999", 6))
+        self.assertGreater(len(self.calls), n)
+
+    def test_success_clears_failure(self):
+        if core._numpy() is None:
+            self.skipTest("numpy")
+        core._PAE_FAIL["P99998"] = self.now[0]
+        self.now[0] += core.PAE_FAIL_TTL + 1
+        raw = json.dumps([{"predicted_aligned_error": [[0, 1], [1, 0]]}]).encode()
+        core._fetch_bytes = lambda url, **kw: raw
+        self.assertEqual(core._pae_matrix("P99998", 6)["n"], 2)
+        self.assertNotIn("P99998", core._PAE_FAIL)
+
+    def test_prefetch_does_not_block_and_notifies(self):
+        if core._numpy() is None:
+            self.skipTest("numpy")
+        raw = json.dumps([{"predicted_aligned_error": [[0, 1], [1, 0]]}]).encode()
+        gate = threading.Event()
+
+        def slow(url, **kw):
+            gate.wait(5)
+            return raw
+        core._fetch_bytes = slow
+        landed = []
+        core.PAE_LISTENERS.append(lambda: landed.append(1))
+        t = core._pae_prefetch("P99997", 6)
+        self.assertIsNotNone(t)
+        self.assertIsNone(core._pae_peek("P99997", 6))             # caller got no PAE and did not wait
+        self.assertIsNone(core._pae_prefetch("P99997", 6))         # already pending
+        gate.set()
+        t.join(5)
+        self.assertEqual(core._pae_peek("P99997", 6)["n"], 2)
+        self.assertEqual(landed, [1])
+
+    def test_prefetch_skipped_while_failed(self):
+        self._failing()
+        core._PAE_FAIL["P99996"] = self.now[0]
+        self.assertIsNone(core._pae_prefetch("P99996", 6))
+        self.assertEqual(self.calls, [])
 
 
 if __name__ == "__main__":

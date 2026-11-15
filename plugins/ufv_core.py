@@ -2361,9 +2361,12 @@ def _pae_matrix(af_id, version=None):
                 _PAE_CACHE[(key, v)] = _PAE_CACHE.pop((key, v))     # most recently used last
                 return _PAE_CACHE[(key, v)]
             continue
+        if _pae_recently_failed(key):
+            return None                    # short negative cache: the host was unreachable moments ago
         raw = _fetch_bytes(PAE_URL.format(af_id, v), cache=True, cache_404=b"null", validate=_pae_ok)
         if raw is None:
-            continue                       # network error: not memoised, retried next time
+            _PAE_FAIL[key] = _pae_clock()  # network error: not memoised, retried after PAE_FAIL_TTL (no other version tried now)
+            return None
         pae = _parse_pae(raw, np) if raw.strip() != b"null" else None
         del raw
         _PAE_CACHE[(key, v)] = pae
@@ -2373,8 +2376,63 @@ def _pae_matrix(af_id, version=None):
             held = [k for k, m in _PAE_CACHE.items() if m is not None]
             for k in held[:max(0, len(held) - _PAE_CACHE_MAX)]:
                 del _PAE_CACHE[k]
+            _PAE_FAIL.pop(key, None)
             return pae
     return None
+
+
+PAE_FAIL_TTL = 60.0     # s: after a network failure the same accession is not asked again for this long
+_PAE_FAIL = {}          # ID -> clock time of the last network failure
+_pae_clock = time.time  # injectable (tests)
+_PAE_PENDING = set()    # IDs being fetched by a background thread
+PAE_LISTENERS = []      # callables run (from the fetch thread) when a background fetch delivered a PAE
+
+
+def _pae_recently_failed(key):
+    t = _PAE_FAIL.get(key)
+    return t is not None and (_pae_clock() - t) < PAE_FAIL_TTL
+
+
+def _pae_peek(af_id, version=None):
+    """The PAE of AlphaFold model `af_id` if it is already in memory, else None (never touches the network / disk)."""
+    key = str(af_id).upper()
+    for v in (version, 4, 3):
+        try:
+            v = int(v) if v else None
+        except (TypeError, ValueError):
+            v = None
+        if v and _PAE_CACHE.get((key, v)) is not None:
+            return _PAE_CACHE[(key, v)]
+    return None
+
+
+def _pae_prefetch(af_id, version=None, wait=False):
+    """Fetch + parse the PAE in a background thread (once per accession at a time, honouring the negative cache);
+    PAE_LISTENERS run when it lands. wait=True joins the thread (tests). -> the thread or None."""
+    key = str(af_id).upper()
+    if key in _PAE_PENDING or _pae_recently_failed(key):
+        return None
+    _PAE_PENDING.add(key)
+
+    def work():
+        try:
+            pae = _pae_matrix(af_id, version)
+        except Exception:
+            pae = None
+        finally:
+            _PAE_PENDING.discard(key)
+        if pae is not None:
+            for fn in list(PAE_LISTENERS):
+                try:
+                    fn()
+                except Exception:
+                    pass
+
+    t = threading.Thread(target=work, name="ufv-pae", daemon=True)
+    t.start()
+    if wait:
+        t.join()
+    return t
 
 
 def _af_model_info(obj):
@@ -2395,12 +2453,19 @@ def _af_model_info(obj):
     return af_id, ver
 
 
-def _pae_for_obj(obj, uid):
+def _pae_for_obj(obj, uid, block=True):
     """AlphaFold PAE ({"n","data"}) of a canonical AlphaFold model object — None for experimental / custom
-    structures, isoform models (own residue numbering) or when no PAE file exists. Network on the first call."""
+    structures, isoform models (own residue numbering) or when no PAE file exists. block=True may use the network
+    (user-initiated plots, the VMD backend); block=False (the PyMOL UI thread) returns only what is in memory and
+    otherwise starts a background fetch (PAE_LISTENERS fire when it lands) so a click never waits for the network."""
     info = _af_model_info(obj) if obj else None
     if not info or str(info[0]).upper() != str(uid).upper():
         return None
+    if not block:
+        pae = _pae_peek(*info)
+        if pae is None:
+            _pae_prefetch(*info)
+        return pae
     try:
         return _pae_matrix(*info)
     except Exception:
@@ -2427,6 +2492,8 @@ def _pae_nearby(pae, pos, near):
 
 
 PAE_TIP = "AlphaFold is not confident about the relative position of these two residues (PAE %g Å > %g Å)."
+PAE_TIP_A = ("AlphaFold is not confident about the relative position of these two residues (PAE > %g A)."
+             % PAE_UNCERTAIN_DEFAULT)      # ASCII footnote for the VMD panel rows (a "?" row has no per-row tooltip)
 
 
 def _pae_mark(n):
@@ -7882,8 +7949,11 @@ def _vmd_report(a):
     sec("Experimental binding (PDBe-KB)", "#2e7d32", rows)
     rows = []
     if near:
-        rows.append(row("Residues", ", ".join("%s%d" % (seq[p - 1] if 0 < p <= len(seq) else "", p) for p in near),
+        rows.append(row("Residues", ", ".join("%s%d%s" % (seq[p - 1] if 0 < p <= len(seq) else "", p,
+                                                       " ?" if p in (nb.get("pae") or {}) else "") for p in near),
                         positions=near))
+        if nb.get("pae"):
+            rows.append(row("?", PAE_TIP_A))
     if plist:
         rows.append(row("other chains", ", ".join("%s:%s" % (ch, r) for ch, r, _i in plist[:40])
                         + ((" +%d" % (len(plist) - 40)) if len(plist) > 40 else "")))
@@ -7892,11 +7962,13 @@ def _vmd_report(a):
         sec("Nearby ligands (<= 5 A)", "#6d4c41", [row("Ligands", ", ".join(rep["nearbyLigands"]))])
     rows = []
     if prox_ptms:
-        rows.append(row("PTMs <= %g A" % pr, ", ".join("%d (%.1f)" % (n["pos"], n["dist"]) for n in prox_ptms[:24]),
+        rows.append(row("PTMs <= %g A" % pr, ", ".join("%d (%.1f)%s" % (n["pos"], n["dist"], _pae_mark(n)) for n in prox_ptms[:24]),
                         positions=[n["pos"] for n in prox_ptms[:24]]))
     if prox_vars:
-        rows.append(row("Pathogenic <= %g A" % vr, ", ".join("%s (%.1f)" % (n["label"], n["dist"]) for n in prox_vars[:24]),
+        rows.append(row("Pathogenic <= %g A" % vr, ", ".join("%s (%.1f)%s" % (n["label"], n["dist"], _pae_mark(n)) for n in prox_vars[:24]),
                         positions=[n["pos"] for n in prox_vars[:24]]))
+    if any(n.get("paeUncertain") for n in prox_ptms + prox_vars):
+        rows.append(row("?", PAE_TIP_A))
     sec("PTM-variant proximity (residue)", "#37474f", rows)
     # console text: format_report + the services lines of the CLI report
     if pv:
@@ -8983,8 +9055,9 @@ def _op_pae(a):
     vobj = _vmd_vobj(a, uid)
     pae = _pae_for_obj(vobj, uid)
     if pae is None:
-        return {"ok": 0, "n": 0, "path": "", "size": 0, "thr": PAE_UNCERTAIN_DEFAULT,
-                "reason": "not a canonical AlphaFold model with a PAE file (source %s)" % ((a.get("struct") or {}).get("source") or "custom")}
+        return {"ok": 0, "n": 0, "path": "", "size": 0, "thr": PAE_UNCERTAIN_DEFAULT, "max": PAE_RAMP_MAX,
+                "reason": "PAE needs numpy" if _numpy() is None else
+                "not a canonical AlphaFold model with a PAE file (source %s)" % ((a.get("struct") or {}).get("source") or "custom")}
     size = max(60, min(900, int(a.get("size") or 420)))
     path = str(a.get("path") or "")
     if not path:
@@ -8992,7 +9065,7 @@ def _op_pae(a):
         path = os.path.join(tempfile.gettempdir(), "ufv_pae_%s.png" % uid)
     with open(path, "wb") as fh:
         fh.write(pae_png(pae, size))
-    return {"ok": 1, "n": pae["n"], "path": path, "size": size, "thr": PAE_UNCERTAIN_DEFAULT, "reason": ""}
+    return {"ok": 1, "n": pae["n"], "path": path, "size": size, "thr": PAE_UNCERTAIN_DEFAULT, "max": PAE_RAMP_MAX, "reason": ""}
 
 
 @_serve_op("pae_pair")
@@ -9002,7 +9075,8 @@ def _op_pae_pair(a):
     uid = _arg_uid(a)
     pae = _pae_for_obj(_vmd_vobj(a, uid), uid)
     b = pae_between(pae, int(a["i"]), int(a["j"])) if pae is not None else None
-    return {"pae": -1 if b is None else round(b, 1), "uncertain": 1 if (b is not None and b > PAE_UNCERTAIN_DEFAULT) else 0}
+    return {"pae": -1 if b is None else round(b, 1), "uncertain": 1 if (b is not None and b > PAE_UNCERTAIN_DEFAULT) else 0,
+            "thr": PAE_UNCERTAIN_DEFAULT}
 
 
 @_serve_op("custom_load")

@@ -3198,7 +3198,7 @@ proc ::ufv::pae::show {mol r} {
     toplevel $W
     wm title $W "PAE - mol $mol"
     wm resizable $W 0 0
-    label $W.t -text "Predicted aligned error (A): dark = confident, light = uncertain (0 - 30 A)" -anchor w
+    label $W.t -text "Predicted aligned error (A): dark = confident, light = uncertain (0 - [dict get $r max] A)" -anchor w
     canvas $W.c -width $size -height $size -highlightthickness 0 -cursor crosshair
     $W.c create image 0 0 -image $img -anchor nw
     label $W.s -text "$n residues - click a cell to select the pair" -anchor w -justify left -width [expr {$size / 7}]
@@ -3207,7 +3207,7 @@ proc ::ufv::pae::show {mol r} {
     return $W
 }
 
-# Cell under canvas pixel (x, y): residues i (row) and j (column), 1-based; returns {i j pae uncertain}
+# Cell under canvas pixel (x, y): residues i (row) and j (column), 1-based; returns {i j}
 proc ::ufv::pae::cell {n size x y} {
     set i [expr {min($n, int($y) * $n / $size + 1)}]
     set j [expr {min($n, int($x) * $n / $size + 1)}]
@@ -3223,7 +3223,7 @@ proc ::ufv::pae::click {mol n size x y} {
     set r [::ufv::backend::call pae_pair $a]
     select $mol $i $j
     set txt "$i - $j: PAE [dict get $r pae] A"
-    if {[dict get $r uncertain]} { append txt " (uncertain, > 15 A)" }
+    if {[dict get $r uncertain]} { append txt " (uncertain, > [dict get $r thr] A)" }
     if {[winfo exists $W.s]} { $W.s configure -text $txt }
     ::ufv::status "PAE $txt"
     return $r
