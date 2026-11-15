@@ -179,7 +179,8 @@ const MolstarViewer = (() => {
           if (style.cartoon && style.cartoon.color != null && selv.atom == null) {
             cartoonOverrides.push({ chain: selv.chain != null ? selv.chain : null, resi: selv.resi, color: style.cartoon.color }); cartoonDirty = true;
           } else if (style.sphere && style.sphere.color != null) {
-            sphereBuffer.push({ chain: selv.chain != null ? selv.chain : null, resi: selv.resi, color: style.sphere.color, radius: style.sphere.radius || 1.6 }); markersDirty = true;
+            sphereBuffer.push({ chain: selv.chain != null ? selv.chain : null, resi: selv.resi, color: style.sphere.color, radius: style.sphere.radius || 1.6,
+              faded: (liveRef || api)._isFaded(selv.chain != null ? selv.chain : null, selv.resi) }); markersDirty = true;
           }
         },
         setStyle: (selv, style) => {
@@ -450,6 +451,32 @@ const MolstarViewer = (() => {
       });
       return out;
     },
+    // ---- pLDDT confidence fade: markers on low-pLDDT residues of AlphaFold models are drawn faded ----
+    confidence: { enabled: true, thr: 70 },
+    /** pLDDT (CA B-factor) of a residue by PDB author numbering; chain null = any chain. */
+    _plddtAt(chain, resi) {
+      if (this._bAtoms !== atoms) {
+        this._bAtoms = atoms; this._bMap = new Map();
+        for (const a of atoms) if (a.atom === 'CA' && !a.hetflag && typeof a.b === 'number') {
+          const k = a.chain + '|' + a.resi; if (!this._bMap.has(k)) this._bMap.set(k, a.b);
+          if (!this._bMap.has('|' + a.resi)) this._bMap.set('|' + a.resi, a.b);
+        }
+      }
+      const v = this._bMap.get((chain == null ? '' : chain) + '|' + resi);
+      return v === undefined ? null : v;
+    },
+    _isFaded(chain, resi) {
+      const c = this.confidence; const src = this.currentStructure?.source;
+      if (!c || !c.enabled || !src) return false;
+      return DataProcessor.isLowConfidence(this._plddtAt(chain, resi), src, c.thr);
+    },
+    /** pLDDT by UniProt position (AlphaFold models only: the B-factor column is pLDDT there); null otherwise. */
+    plddtByUni() {
+      if (!/^(alphafold|predicted)$/i.test(this.currentStructure?.source || '')) return null;
+      const m = new Map();
+      this.residueGeometry().forEach(g => { if (g.uniPos != null && typeof g.b === 'number' && !m.has(g.uniPos)) m.set(g.uniPos, g.b); });
+      return m;
+    },
     residueGeometry() {
       const model = this.viewer?.getModel?.(); if (!model) return [];
       const s = this.currentStructure;
@@ -561,21 +588,23 @@ const MolstarViewer = (() => {
         const byPos = new Map();
         for (const s of sphereBuffer) byPos.set((s.chain == null ? '' : s.chain) + '|' + s.resi, s);
         const byColor = new Map();
+        const grp = (color, radius) => { const k = color + '|' + radius; if (!byColor.has(k)) byColor.set(k, { color, radius, residues: [] }); return byColor.get(k); };
         for (const s of byPos.values()) {
           const key = (s.chain == null ? '' : s.chain) + '|' + s.resi;
           if (_focusRegion && _focusRegion.has(key)) continue;          // shown as sticks in focus
           // NB: the _showOtherSpheres toggle is NOT applied here. The non-focus spheres are always part
           // of the marker geometry (stable bounds → no camera auto-fit). The toggle hides them via a
           // transparency command (markersHidden) instead, which doesn't change geometry → no flash/bounce.
-          if (!byColor.has(s.color)) byColor.set(s.color, { radius: s.radius, residues: [] }); byColor.get(s.color).residues.push([s.chain, s.resi]);
+          // Low-pLDDT markers (AlphaFold models, see _isFaded) are faded: colour blended 60% toward #d0d0d0, radius x 0.7.
+          const g = s.faded ? grp(DataProcessor.fadeColor(s.color), s.radius * DataProcessor.FADE_RADIUS_SCALE) : grp(s.color, s.radius);
+          g.residues.push([s.chain, s.resi]);
         }
         // Multichain: partner-protein spheres are placed by PDB author residue on the partner chain
         // directly (they don't pass through our UniProt mapping). Same colour grouping.
         for (const ps of _partnerSpheres) {
           const pk = (ps.chain == null ? '' : ps.chain) + '|' + ps.resi;
           if (_focusRegion && _focusRegion.has(pk)) continue;            // partner neighbour shown as a focus stick
-          if (!byColor.has(ps.color)) byColor.set(ps.color, { radius: ps.radius || 1.6, residues: [] });
-          byColor.get(ps.color).residues.push([ps.chain, ps.resi]);
+          grp(ps.color, ps.radius || 1.6).residues.push([ps.chain, ps.resi]);
         }
         // Focused-residue highlight: a green CA sphere marking the clicked residue so it stands out
         // from the surrounding neighbour sticks. Not filtered by _focusRegion — intentionally visible
@@ -583,18 +612,16 @@ const MolstarViewer = (() => {
         if (_focusHighlightResi) {
           const fh = _focusHighlightResi;
           const FH_COLOR = '#48c78e'; // Mol*-ish teal green
-          if (!byColor.has(FH_COLOR)) byColor.set(FH_COLOR, { radius: 0.7, residues: [] });
-          byColor.get(FH_COLOR).residues.push([fh.chain, fh.resi]);
+          grp(FH_COLOR, 0.7).residues.push([fh.chain, fh.resi]);
         }
         // Trailing sphere: previous clicked residue, so the user can track where they navigated from.
         // Amber (#FFB300) is warm/distinct from the cool teal focus and safe for all common colorblindness types.
         if (_prevFocusHighlightResi) {
           const ph = _prevFocusHighlightResi;
           const TRAIL_COLOR = '#FFB300';
-          if (!byColor.has(TRAIL_COLOR)) byColor.set(TRAIL_COLOR, { radius: 0.7, residues: [] });
-          byColor.get(TRAIL_COLOR).residues.push([ph.chain, ph.resi]);
+          grp(TRAIL_COLOR, 0.7).residues.push([ph.chain, ph.resi]);
         }
-        const payload = { groups: [...byColor.entries()].map(([color, g]) => ({ color, radius: g.radius, residues: g.residues })) };
+        const payload = { groups: [...byColor.values()].map(g => ({ color: g.color, radius: g.radius, residues: g.residues })) };
         const j = JSON.stringify(payload);
         if (j !== lastMarkersJSON) { lastMarkersJSON = j; send('setMarkers', { ...payload, skipCamRestore }).catch(() => {}); }
         // Native hover label map: chain|authResi → annotation text (reverse-map each sphere to its uniPos).

@@ -670,6 +670,41 @@ const DataProcessor = {
         return `gnomAD v4: AC ${n(g.ac)} / AN ${n(g.an)} (AF ${af}), ${g.hom} hom · exomes ${g.exomeAc}, genomes ${g.genomeAc}`;
     },
 
+    // ---- pLDDT confidence fade (AlphaFold / predicted models only) --------------------------------
+    PLDDT_FADE_DEFAULT: 70,
+    FADE_BLEND: 0.6, FADE_TARGET: '#d0d0d0', FADE_RADIUS_SCALE: 0.7,
+
+    /** True when a residue of a predicted model has pLDDT < thr. Experimental sources and unknown pLDDT never fade. */
+    isLowConfidence(plddt, source, thr = 70) {
+        const src = String(source || '').toLowerCase();
+        if (src !== 'alphafold' && src !== 'predicted') return false;
+        return typeof plddt === 'number' && Number.isFinite(plddt) && plddt < thr;
+    },
+
+    /** 'plddt:<70' / 'plddt:>=70' (or the bare '<70') -> { op, n }; null when it is not a pLDDT facet. */
+    parsePlddtFacet(text) {
+        const m = /^\s*(?:plddt:)?\s*(<=|>=|<|>)\s*(\d+(?:\.\d+)?)\s*$/i.exec(String(text || ''));
+        return m ? { op: m[1], n: parseFloat(m[2]) } : null;
+    },
+
+    /** Does a residue's pLDDT satisfy the facet? Rows without pLDDT (experimental structures) never match. */
+    plddtFacetMatch(facet, plddt) {
+        if (!facet || typeof plddt !== 'number' || !Number.isFinite(plddt)) return false;
+        return facet.op === '<' ? plddt < facet.n : facet.op === '<=' ? plddt <= facet.n
+            : facet.op === '>' ? plddt > facet.n : plddt >= facet.n;
+    },
+
+    /** Residue-report tag, e.g. 'low confidence (pLDDT 54)'. */
+    confidenceTag(plddt) { return `low confidence (pLDDT ${Math.round(plddt)})`; },
+
+    /** Faded marker colour: `c` blended FADE_BLEND of the way to FADE_TARGET (#rrggbb in, #rrggbb out). */
+    fadeColor(c) {
+        const rgb = h => { const m = /^#?([0-9a-f]{6})$/i.exec(String(h || '')); return m ? [0, 2, 4].map(i => parseInt(m[1].substr(i, 2), 16)) : null; };
+        const a = rgb(c), b = rgb(this.FADE_TARGET);
+        if (!a) return c;
+        return '#' + a.map((x, i) => Math.round(x * (1 - this.FADE_BLEND) + b[i] * this.FADE_BLEND).toString(16).padStart(2, '0')).join('');
+    },
+
     GNOMAD_STATUS_TEXT: { transcript_mismatch: 'gnomAD transcript ≠ UniProt canonical', not_found: 'gene not found in gnomAD',
         rate_limited: 'gnomAD rate limit - try again shortly', network: 'gnomAD request failed' },
 

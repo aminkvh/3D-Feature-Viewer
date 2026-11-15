@@ -8,3 +8,4 @@ Run from the repo root (Windows: `py -3.12`, Node 20 on PATH).
 
 Add new shared tables, classifiers or token lists to the `PARITY`, `CLASSIFIERS` and `TOKEN_LISTS` registries in `tests/parity/check_parity.py`.
 - gnomAD: `node tests/js/gnomad.test.js`
+- Confidence fade: `node tests/js/confidence.test.js` (core side: `tests/py/test_confidence.py`, run by the unittest discover above)

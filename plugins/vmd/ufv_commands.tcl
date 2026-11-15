@@ -82,6 +82,80 @@ proc ::ufv::mol_uid {mol} {
     return $u
 }
 
+# ---- pLDDT confidence fade (core: is_low_confidence / faded_positions; the backend 'confidence' op)
+# Per molecule: mode auto (AlphaFold / predicted source only) | on (treat as predicted: B-factor = pLDDT) | off, and the
+# threshold ("" = 70). Faded markers (low-pLDDT residues) are drawn with the Transparent material (::ufv::layers::markers).
+namespace eval ::ufv::conf {}
+proc ::ufv::conf::get {mol} {
+    return [dict merge [dict create mode auto thr ""] [::ufv::st::get $mol conf [dict create]]]
+}
+proc ::ufv::conf::source {mol} {
+    set s [::ufv::st::get $mol source]
+    return [expr {$s eq "" ? "PDB" : $s}]
+}
+# {faded {pos 1 ...} enabled 0|1 thr N}: backend op (cached per numbering version / mode / threshold / source); it also keeps
+# the molecule's pLDDT map for the search op's plddt: facet.
+proc ::ufv::conf::state {mol} {
+    set c [get $mol]
+    set src [source $mol]
+    set key [string map {{ } _} "conf-[dict get $c mode]-[dict get $c thr]-$src"]
+    return [::ufv::st::cached $mol $key {
+        set a [dict create coords [::ufv::feat::coords $mol] source $src mode [dict get $c mode] thr [dict get $c thr] key "mol$mol"]
+        set r [::ufv::backend::call confidence $a]
+        set f [dict create]
+        foreach p [dict get $r faded] { dict set f $p 1 }
+        dict create faded $f enabled [dict get $r enabled] thr [dict get $r thr]
+    }]
+}
+proc ::ufv::conf::faded {mol} { return [dict get [state $mol] faded] }
+# JSON object of the molecule's settings for the report op
+proc ::ufv::conf::json {mol} {
+    set c [get $mol]
+    return "{\"source\":[::ufv::json::str [source $mol]],\"mode\":[::ufv::json::str [dict get $c mode]],\"thr\":[::ufv::json::str [dict get $c thr]]}"
+}
+# Redraw the drawn marker layers of a molecule (their rebuild scripts go through ::ufv::layers::markers)
+proc ::ufv::conf::redraw {mol} {
+    ::ufv::layers::batch {
+        foreach n [::ufv::layers::names $mol] {
+            if {[::ufv::st::get $mol [list layers $n kind]] ne "marker"} continue
+            set script [::ufv::st::get $mol [list layers $n rebuild] ""]
+            if {$script eq ""} continue
+            set vis [::ufv::layers::visible $mol $n]
+            if {[catch { uplevel #0 $script } err]} {
+                puts "\[UFV\] layer $n not redrawn: $err"
+            } elseif {!$vis} {
+                ::ufv::layers::show $mol $n 0
+            }
+        }
+    }
+}
+
+# ufv_confidence ?on|off ?threshold?? ?molid?  - fade annotation markers on low-pLDDT residues (Transparent material).
+# Default: on, pLDDT < 70, for AlphaFold / predicted models only; experimental structures never fade. On any other structure
+# (a user model, an MD trajectory of an AlphaFold model) `ufv_confidence on` treats it as predicted (B-factor = pLDDT);
+# `on 50` sets the threshold; `off` disables; no argument = status. Returns {enabled thr faded}.
+proc ufv_confidence {{mode ""} {thr ""} {molid ""}} {
+    set mol [::ufv::resolve $molid]
+    set m [string tolower $mode]
+    if {$m ni {"" status on off}} { error "usage: ufv_confidence on|off ?threshold? ?molid?  (e.g. ufv_confidence on 50)" }
+    if {$thr ne "" && (![string is double -strict $thr] || $thr < 0 || $thr > 100)} { error "pLDDT threshold must be between 0 and 100" }
+    if {$m in {on off}} {
+        set c [::ufv::conf::get $mol]
+        dict set c mode $m
+        if {$thr ne ""} { dict set c thr $thr }
+        ::ufv::st::put $mol conf $c
+        ::ufv::conf::redraw $mol
+    }
+    set s [::ufv::conf::state $mol]
+    set n [dict size [dict get $s faded]]
+    if {![dict get $s enabled]} {
+        ::ufv::status "mol $mol: confidence fade off (source [::ufv::conf::source $mol])."
+    } else {
+        ::ufv::status "mol $mol: confidence fade on - markers on residues with pLDDT < [dict get $s thr] are transparent ($n residue(s))."
+    }
+    return [dict create enabled [dict get $s enabled] thr [dict get $s thr] faded $n]
+}
+
 # ufv_gnomad ?uid?  - fetch gnomAD v4 allele counts (GRCh38; one gene query, on request, >= 6 s between requests)
 # and merge them into the backend's annotations (counts then appear in ufv_csv: gnomad_ac / gnomad_an / gnomad_hom).
 # Merged only when gnomAD's canonical-transcript residues agree with the UniProt sequence (>= 98%).
@@ -966,11 +1040,20 @@ proc ::ufv::annot::rows_async {mol cb} {
 proc ::ufv::annot::search_async {mol cat query cb {suggest 1}} {
     set a [dict create uid [_uid $mol] cat $cat query [::ufv::json::raw [::ufv::json::str $query]] \
         extra [::ufv::json::raw [extra_json $mol]] suggest [::ufv::json::raw [expr {$suggest ? "true" : "false"}]]]
+    _plddt_key a $mol $query
     ::ufv::backend::async search $a $cb
+}
+# plddt: facet: the backend keeps the molecule's pLDDT map (primed by the confidence op); none for experimental structures
+proc ::ufv::annot::_plddt_key {var mol query} {
+    upvar 1 $var a
+    if {![string match -nocase *plddt:* $query] || $mol eq "" || ![::ufv::st::has $mol]} return
+    if {[catch { ::ufv::conf::state $mol }]} return
+    dict set a plddt_key "mol$mol"
 }
 proc ::ufv::annot::search {mol cat query} {
     set a [dict create uid [_uid $mol] cat $cat query [::ufv::json::raw [::ufv::json::str $query]] \
         extra [::ufv::json::raw [extra_json $mol]] suggest [::ufv::json::raw false]]
+    _plddt_key a $mol $query
     return [dict get [::ufv::backend::call search $a] ids]
 }
 
@@ -2277,6 +2360,7 @@ proc ::ufv::report_async {mol pos cb {services 1}} {
     dict set a nearby [::ufv::json::raw $nbj]
     dict set a ligands [::ufv::json::raw [::ufv::feat::jstrs $ligs]]
     dict set a ran [join [::ufv::st::get $mol ran {}] " "]
+    dict set a conf [::ufv::json::raw [::ufv::conf::json $mol]]
     set tok [incr ::ufv::feat::seq]
     ::ufv::st::put $mol reportseq $tok
     if {$services} {

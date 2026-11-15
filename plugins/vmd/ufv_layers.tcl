@@ -400,6 +400,7 @@ proc ::ufv::layers::_color {mol idx colour} {
 
 # Create or update a layer in place. groups = list of {colour selection}; options:
 #   -style {VDW 0.6 12}  -material Opaque  -kind marker  -visible 1  -rebuild <script>
+# A group may carry its own style and material: {colour selection ?style? ?material?} (faded markers: Transparent).
 # Existing reps are reused (modselect / modcolor / modstyle) - no rep churn when a layer is rebuilt.
 proc ::ufv::layers::define {mol name groups args} {
     array set o {-style {VDW 0.6 12} -material Opaque -kind marker -visible 1 -rebuild ""}
@@ -411,20 +412,21 @@ proc ::ufv::layers::define {mol name groups args} {
         set keep {}
         set i 0
         foreach g $groups {
-            lassign $g colour seltext gstyle
+            lassign $g colour seltext gstyle gmat
             set style [expr {$gstyle ne "" ? $gstyle : $o(-style)}]
+            set mat [expr {$gmat ne "" ? $gmat : $o(-material)}]
             if {$i < [llength $old]} {
                 set idx [lindex $old $i]
                 mol modstyle $idx $mol {*}$style
                 mol modselect $idx $mol $seltext
                 _color $mol $idx $colour
-                mol modmaterial $idx $mol $o(-material)
+                mol modmaterial $idx $mol $mat
                 lappend keep [lindex $names $i]
             } else {
                 mol representation {*}$style
                 mol selection $seltext
                 if {[string is integer -strict $colour]} { mol color ColorID $colour } else { mol color {*}$colour }
-                mol material $o(-material)
+                mol material $mat
                 mol addrep $mol
                 set idx [expr {[molinfo $mol get numreps] - 1}]
                 lappend keep [mol repname $mol $idx]
@@ -507,10 +509,15 @@ proc ::ufv::layers::markers {mol name hexgroups args} {
     array set o $args
     set groups {}
     set shown 0
+    # markers on low-pLDDT residues (AlphaFold models, ufv_confidence) go in their own Transparent-material groups
+    set faded [expr {[catch { ::ufv::conf::faded $mol } fd] ? [dict create] : $fd}]
     dict for {cid pos} [::ufv::palette::group $hexgroups] {
-        set s [::ufv::map::sel $mol $pos -ca 1]
-        if {$s eq ""} continue
-        lappend groups [list $cid $s]
+        set plain {}; set fade {}
+        foreach p $pos { if {[dict exists $faded $p]} { lappend fade $p } else { lappend plain $p } }
+        set s [::ufv::map::sel $mol $plain -ca 1]
+        if {$s ne ""} { lappend groups [list $cid $s] }
+        set s [::ufv::map::sel $mol $fade -ca 1]
+        if {$s ne ""} { lappend groups [list $cid $s "" Transparent] }
     }
     if {![llength $groups]} {
         if {[exists $mol $name]} { delete $mol $name }

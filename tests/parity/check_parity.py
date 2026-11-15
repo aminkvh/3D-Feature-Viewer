@@ -21,7 +21,8 @@ PARITY = [
 ]
 # (classifier key in dump_js.js output, function in ufv_core.py)
 CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"),
-               ("gnomadHgvsp", "_gnomad_parse_hgvsp"), ("gnomadText", "_gnomad_counts_text")]
+               ("gnomadHgvsp", "_gnomad_parse_hgvsp"), ("gnomadText", "_gnomad_counts_text"),
+               ("isLowConfidence", "is_low_confidence")]
 # (key in ::ufv::gui::FACTOK, name in ufv_core.py)
 TOKEN_LISTS = [("af", "ANN_AF_TOKENS"), ("sub", "ANN_SUB_TOKENS"), ("cv", "ANN_CV_TOKENS")]
 
@@ -57,7 +58,7 @@ def main():
             errors.append("%s vs %s differ:\n  js: %s\n  py: %s" % (js_name, py_name, j, p))
     for key, fn in CLASSIFIERS:
         for x, expected in js["classifiers"][key]:
-            got = getattr(core, fn)(x)
+            got = getattr(core, fn)(*x) if key == "isLowConfidence" else getattr(core, fn)(x)
             if got != expected:
                 errors.append("%s(%r): js=%r py=%r" % (fn, x, expected, got))
     with open(os.path.join(ROOT, "plugins", "vmd", "ufv_gui.tcl"), encoding="utf-8") as fh:

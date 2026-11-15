@@ -23,6 +23,7 @@ More commands (all take an optional object / accession; the panel has the same c
 | `ufv_binding 108` / `ufv_pdbekb` | PDBe-KB experimental ligands / PPI interfaces at a residue / as a sphere layer |
 | `ufv_tractability` | Open Targets tractability (small molecule, antibody, PROTAC) |
 | `ufv_gnomad` | gnomAD v4 allele counts for the protein's gene (on request, merged only if residues agree >= 98%); adds gnomad_ac / gnomad_an / gnomad_hom to the CSV |
+| `ufv_confidence on\|off [thr]` | Fade annotation markers on low-pLDDT residues (translucent spheres in PyMOL and VMD; faded colour/size in the extension). Default: on, pLDDT < 70, for AlphaFold / predicted models only; experimental structures never fade. On a user structure or an MD trajectory (source not AlphaFold) nothing fades until you run `ufv_confidence on`, which then treats it as predicted (its B-factor column is read as pLDDT). `on 50` sets the threshold (it persists until changed), `off` disables. The search box also takes `plddt:<70` / `plddt:>=70` (also `<N`, `>=N`); rows without pLDDT (experimental) never match |
 | `ufv_ligand_identity 50` | AlphaFill: show transplants with ≥ 50 % donor identity (presets 25–70) |
 | `ufv_save_bfactor out.pdb, obj, hotspots` | PDB with an analysis in the B-factor column (`alphamissense`, `hotspots`, `hubs`, `burden`, `pocket`, `plddt`, `selected`) |
 | `ufv_select` | PyMOL selection of the residues shown in 3D |

@@ -14,6 +14,8 @@ const GNOMAD_TEXT_INPUTS = [
     { ac: 3, an: 1461874, af: 3 / 1461874, hom: 0, exomeAc: 3, genomeAc: 0 }, { ac: 0, an: 0, af: null, hom: 0, exomeAc: 0, genomeAc: 0 },
     { ac: 0, an: 152000, af: 0, hom: 0, exomeAc: 0, genomeAc: 0 }, { ac: 18, an: 1613942, af: 18 / 1613942, hom: 1, exomeAc: 15, genomeAc: 3 },
     { ac: 500000, an: 1000000, af: 0.5, hom: 120000, exomeAc: 400000, genomeAc: 100000 }];
+const CONF_INPUTS = [];
+for (const plddt of [null, 54, 69.9, 70, 85]) for (const src of ['AlphaFold', 'alphafold', 'predicted', 'PDB', 'custom']) CONF_INPUTS.push([plddt, src]);
 const colors = cats => Object.fromEntries(Object.entries(cats).map(([k, v]) => [k, v.color]));
 
 console.log(JSON.stringify({
@@ -23,6 +25,7 @@ console.log(JSON.stringify({
     classifiers: { classifyAf: AF_INPUTS.map(x => [x, DP._classifyAf(x)]),
         clinvarStars: CV_INPUTS.map(x => [x, DP._clinvarStars(x)]),
         gnomadHgvsp: HGVSP_INPUTS.map(x => [x, DP._parseHgvsp(x)]),
-        gnomadText: GNOMAD_TEXT_INPUTS.map(x => [x, DP.gnomadText({ gnomad: x })]) },
-    GNOMAD_MIN_AGREEMENT: DP.GNOMAD_MIN_AGREEMENT, GNOMAD_STATUS_TEXT: DP.GNOMAD_STATUS_TEXT,
+        gnomadText: GNOMAD_TEXT_INPUTS.map(x => [x, DP.gnomadText({ gnomad: x })]),
+        isLowConfidence: CONF_INPUTS.map(x => [x, DP.isLowConfidence(x[0], x[1])]) },
+    PLDDT_FADE_DEFAULT: DP.PLDDT_FADE_DEFAULT, GNOMAD_MIN_AGREEMENT: DP.GNOMAD_MIN_AGREEMENT, GNOMAD_STATUS_TEXT: DP.GNOMAD_STATUS_TEXT,
 }));

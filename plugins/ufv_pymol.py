@@ -804,6 +804,38 @@ def _res_key_map(obj, pos_value):
     return m
 
 
+FADED_Q = 2.0                # q value flagging a faded marker on a layer object (shown flag is q > 0.5)
+FADED_TRANSPARENCY = 0.6     # sphere_transparency of faded markers (the extension blends 60% toward #d0d0d0)
+
+
+def _conf_entry(obj):
+    return _CONF.get(obj) or {}
+
+
+def _obj_source(obj):
+    return (_STATE.get("sources") or {}).get(obj, "PDB")
+
+
+def _plddt_map(obj):
+    """{uniPos: pLDDT} from the model's Calpha B-factors when they are pLDDT (AlphaFold / predicted source, or the
+    user ran `ufv_confidence on` on it); None for experimental structures (the plddt: facet matches nothing)."""
+    if not obj or plddt_data_source(_obj_source(obj), _conf_entry(obj)) is None:
+        return None
+    try:
+        return plddt_by_pos(_ca_geometry(obj)) or None
+    except Exception:
+        return None
+
+
+def _faded_set(obj):
+    """UniProt positions whose markers are faded on `obj` (empty unless an AlphaFold / predicted model, or the user
+    ran `ufv_confidence on`; `ufv_confidence off` empties it)."""
+    try:
+        return faded_positions(plddt_by_pos(_ca_geometry(obj)), _obj_source(obj), _conf_entry(obj))
+    except Exception:
+        return set()
+
+
 @_undo_paused
 @_notifies
 def _set_sphere_layer(obj, tag, groups, universe=None):
@@ -826,7 +858,8 @@ def _set_sphere_layer(obj, tag, groups, universe=None):
             cmd.disable(lobj)
         return 0
     allpos = {int(p) for positions in groups.values() for p in positions}
-    if exists and built[tag]["groups"] == groups:      # unchanged: just show it again
+    faded = _faded_set(obj) & allpos                   # low-pLDDT markers (AlphaFold models): drawn translucent
+    if exists and built[tag]["groups"] == groups and built[tag].get("faded") == faded:   # unchanged: show again
         cmd.enable(lobj)
         st[tag] = groups
         return len(allpos)
@@ -852,14 +885,21 @@ def _set_sphere_layer(obj, tag, groups, universe=None):
         for color, positions in groups.items():
             idx = _color_index(_color_name(color))
             for p in positions:
-                pos_val[int(p)] = (idx, 1.0)
+                pos_val[int(p)] = (idx, FADED_Q if int(p) in faded else 1.0)
         cmd.alter(lobj, "color, q = _m.get((chain, resv), (_b, 0.0))",
                   space={"_m": _res_key_map(obj, pos_val), "_b": _color_index("gray80")})
         cmd.hide("spheres", lobj)
         cmd.show("spheres", "(%s) and q > 0.5" % lobj)
+        try:                                           # faded markers (q = FADED_Q): sphere_transparency 0.6
+            cmd.unset("sphere_transparency", "(%s)" % lobj)       # atom-level (a selection), not the object setting
+            if faded:
+                cmd.set("sphere_transparency", FADED_TRANSPARENCY, "(%s) and q > 1.5" % lobj)
+        except Exception:
+            pass
         cmd.recolor(lobj)
         cmd.enable(lobj)
     built[tag]["groups"] = groups
+    built[tag]["faded"] = faded
     st[tag] = groups
     return len(allpos)
 
@@ -1161,7 +1201,7 @@ def ufv_show_annotations(obj=None, category=None, ids="all", mode="set", search=
     rows = annotation_rows(obj, uid, cat)
     spec = str(ids if ids is not None else "all").strip()
     if search not in (None, ""):
-        want = set(ann_search(rows, search))
+        want = set(ann_search(rows, search, _plddt_map(obj)))
     elif spec.lower() in ("", "all"):
         want = {r["id"] for r in rows}
     elif spec.lower() == "none":
@@ -2117,6 +2157,42 @@ def ufv_tractability(uid=None):
     return ot
 
 
+@_undo_paused
+def ufv_confidence(mode=None, thr=None, obj=None):
+    """ufv_confidence [on|off [threshold [, object]]] - fade annotation markers on low-pLDDT residues (translucent
+    spheres, sphere_transparency 0.6). Default: on (pLDDT < 70) for AlphaFold / predicted models, never on
+    experimental structures. `ufv_confidence on` on any other structure (a user model, an MD trajectory of an AlphaFold
+    model) treats it as predicted (B-factor = pLDDT); `on 50` sets the threshold; `off` disables. No argument = status."""
+    parts = str(mode or "").split()       # `ufv_confidence on 50` (space separated) as well as `on, 50`
+    if len(parts) > 1:
+        mode, thr = parts[0], (thr if thr not in (None, "") else parts[1])
+        obj = obj or (parts[2] if len(parts) > 2 else None)
+    obj = _resolve_object(obj)
+    try:
+        on, t = confidence_parse(mode, thr)
+    except ValueError as e:
+        print("[UFV] %s" % e)
+        return None
+    if on is not None:
+        ent = _CONF.setdefault(obj, {"on": None, "thr": None})
+        ent["on"] = on
+        if t is not None:
+            ent["thr"] = t
+        for tag, groups in list((_SPHERE_STATE.get(obj) or {}).items()):     # redraw the drawn marker layers
+            if groups and tag != "prt":
+                _set_sphere_layer(obj, tag, groups)
+        _notify_layers()
+    src, tt = confidence_effective(_obj_source(obj), _conf_entry(obj))
+    n = len(_faded_set(obj))
+    if src is None:
+        print("[UFV] %s: confidence fade off (source %s%s)." % (
+            obj, _obj_source(obj), "" if _conf_entry(obj).get("on") is False else "; ufv_confidence on to treat it as predicted"))
+    else:
+        print("[UFV] %s: confidence fade on - markers on residues with pLDDT < %g are translucent (%d residue(s))."
+              % (obj, tt, n))
+    return {"enabled": src is not None, "thr": tt, "faded": n}
+
+
 def ufv_gnomad(uid=None):
     """ufv_gnomad [uniprot_id] — fetch gnomAD v4 allele counts (GRCh38; one gene query, on request) and merge them
     into the annotations: counts then show in ufv_report and the ufv_csv gnomad_ac / gnomad_an / gnomad_hom
@@ -2601,6 +2677,15 @@ def ufv_csv(filename=None, obj=None, uid=None, protvar=0):
 
 
 @_undo_paused       # read-only; at top level this also heals lost object names first (_heal_object_names)
+def _conf_tag(obj, uni_pos, geom):
+    """'low confidence (pLDDT 54)' when the residue is below the fade threshold on a predicted model, else ''."""
+    src, thr = confidence_effective(_obj_source(obj), _conf_entry(obj))
+    if src is None:
+        return ""
+    b = plddt_by_pos(geom).get(int(uni_pos))
+    return confidence_tag(b) if is_low_confidence(b, src, thr) else ""
+
+
 def residue_report(obj, uid, uni_pos):
     """Everything the extension's detail panel shows for one residue, as a plain dict."""
     ann = fetch_annotations(uid)
@@ -2656,6 +2741,7 @@ def residue_report(obj, uid, uni_pos):
         "flags": _residue_flags(obj, ann["uid"], uni_pos, ann),
         "pdbekb": _PDBEKB_CACHE.get(_canon_acc(ann["uid"]), "pending"),   # filled by fetch_pdbekb (worker)
         "varColor": var_color,
+        "confTag": _conf_tag(obj, uni_pos, geom),
     }
 
 
@@ -3214,7 +3300,7 @@ if _HAS_PYMOL:
         ("ufv_csv", ufv_csv),
         ("ufv_ligand_identity", ufv_ligand_identity), ("ufv_pockets_all", ufv_pockets_all),
         ("ufv_binding", ufv_binding), ("ufv_pdbekb", ufv_pdbekb), ("ufv_tractability", ufv_tractability),
-        ("ufv_gnomad", ufv_gnomad),
+        ("ufv_gnomad", ufv_gnomad), ("ufv_confidence", ufv_confidence),
         ("ufv_motif_search", ufv_motif_search), ("ufv_nearby", ufv_nearby),
         ("ufv_save_bfactor", ufv_save_bfactor), ("ufv_select", ufv_select),
         ("ufv_reset_annotations", ufv_reset_annotations), ("ufv_show_annotations", ufv_show_annotations),
@@ -5571,7 +5657,7 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
             self._search_timer.stop()
             q = self.ann_search.text()
             if q.strip():
-                ids = ann_search(self._ann_rows, q)
+                ids = ann_search(self._ann_rows, q, _plddt_map(self.obj()))
                 ok = set(ids)
                 self._ann_vis = [r for r in self._ann_rows if r["id"] in ok]
                 self.ann_proxy.set_ok(ok)
@@ -6125,6 +6211,7 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                 except Exception:
                     pass
             (_STATE.get("sources") or {}).pop(name, None)
+            _CONF.pop(name, None)
             (_STATE.get("obj_uid") or {}).pop(name, None)
             pdb_objs = _STATE.get("pdb_objs") or {}
             for k in [k for k, v in pdb_objs.items() if v == name]:

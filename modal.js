@@ -131,6 +131,11 @@ const UFVModal = (() => {
                             </div>
                             <button class="ufv-all-pockets-btn ufv-hidden" id="ufv-all-pockets-btn" title="Compute and display all predicted pockets across the whole protein">All Pockets</button>
                         </div>
+                        <div class="ufv-fade-row ufv-hidden" id="ufv-fade-wrap" title="AlphaFold models only: annotation markers on residues with pLDDT below 70 are drawn faded (smaller, greyed). Type plddt:&lt;70 or plddt:&gt;=70 to show only the variants whose residue matches.">
+                            <label class="ufv-toggle-switch"><input type="checkbox" id="ufv-fade-chk" checked><span class="ufv-toggle-slider"></span></label>
+                            <span class="ufv-fade-lbl">Fade low-confidence (pLDDT &lt; 70)</span>
+                            <input type="text" id="ufv-plddt-facet" class="ufv-fade-facet" placeholder="plddt:&lt;70" spellcheck="false" autocomplete="off">
+                        </div>
                         <div class="ufv-sens-slider ufv-hidden" id="ufv-sens-wrap">
                             <label for="ufv-sens-slider">Sensitivity (FDR q ≤ <span id="ufv-sens-q">0.10</span>)</label>
                             <input type="range" id="ufv-sens-slider" min="1" max="40" value="10">
@@ -376,6 +381,15 @@ const UFVModal = (() => {
             // Update ONLY the annotation spheres — NOT a re-focus. Re-focusing (even rezoom:false) rebuilt
             // the ufv-focus sticks and re-ran setCartoon, causing the green flash + camera twitch.
             if (StructureViewer.currentStructure) StructureViewer.setOtherSpheresVisible(_showOtherSpheres);
+        });
+        byId('ufv-fade-chk').addEventListener('change', e => {
+            StructureViewer.confidence.enabled = e.target.checked;
+            if (StructureViewer.currentStructure) applyMode();
+        });
+        byId('ufv-plddt-facet').addEventListener('input', e => {
+            UFVState.state.plddtFacet = DataProcessor.parsePlddtFacet(e.target.value);
+            e.target.classList.toggle('ufv-fade-bad', !!e.target.value.trim() && !UFVState.state.plddtFacet);
+            if (StructureViewer.currentStructure) applyMode();
         });
         byId('ufv-cs-btn').addEventListener('click', e => { e.stopPropagation(); byId('ufv-cs').classList.toggle('open'); });
         byId('ufv-cm-btn').addEventListener('click', e => { e.stopPropagation(); byId('ufv-cm').classList.toggle('open'); });
@@ -1136,6 +1150,9 @@ const UFVModal = (() => {
         // Show "All Pockets" button only when a structure is loaded
         const apBtn = byId('ufv-all-pockets-btn');
         if (apBtn) apBtn.classList.toggle('ufv-hidden', !st);
+        // pLDDT fade toggle + facet: AlphaFold models only (experimental structures are never faded; no pLDDT to filter on).
+        byId('ufv-fade-wrap')?.classList.toggle('ufv-hidden', !isAlphaFold);
+        StructureViewer.confidence.enabled = byId('ufv-fade-chk') ? byId('ufv-fade-chk').checked : true;
         // Reset panel when structure changes
         const apPanel = byId('ufv-all-pockets-panel');
         if (apPanel) { apPanel.classList.add('ufv-hidden'); apPanel.textContent = ''; delete apPanel.dataset.loaded; }
@@ -1956,7 +1973,11 @@ const UFVModal = (() => {
         const _forced = _forcedVariantKeys.size
             ? s.variants.filter(v => _forcedVariantKeys.has(variantKey(v)) && !_baseKeys.has(variantKey(v)))
             : [];
-        const filteredVariants = _base.concat(_forced).filter(v => !_hiddenVariantKeys.has(variantKey(v)));
+        let filteredVariants = _base.concat(_forced).filter(v => !_hiddenVariantKeys.has(variantKey(v)));
+        if (s.plddtFacet) {     // plddt:<N / plddt:>=N facet: rows without pLDDT (experimental structures) never match
+            const pl = StructureViewer.plddtByUni();
+            filteredVariants = filteredVariants.filter(v => DataProcessor.plddtFacetMatch(s.plddtFacet, pl ? pl.get(v.position) : null));
+        }
         // Cartoon colouring. The Family & Domains window colours by domain ranges; every other
         // window uses the chosen colour mode. defer=true skips the intermediate render.
         if (cm === 'domains' || _domainCartoon) {
@@ -2965,6 +2986,16 @@ const UFVModal = (() => {
             });
             titleEl.appendChild(bulbRow);
             bulbRow.appendChild(makeInfoIcon('Structural-genomics flags', bulbInfo));
+        }
+
+        // ── Confidence tag: low-pLDDT residue of an AlphaFold model (the markers here are faded) ──
+        if (StructureViewer.confidence.enabled) {
+            const _pl = StructureViewer.plddtByUni()?.get(pos);
+            if (DataProcessor.isLowConfidence(_pl, StructureViewer.currentStructure?.source, StructureViewer.confidence.thr)) {
+                const _cr = row('Confidence', DataProcessor.confidenceTag(_pl));
+                _cr.title = 'AlphaFold pLDDT below 70: the local structure is low confidence, so annotation markers here are drawn faded.';
+                body.appendChild(_cr);
+            }
         }
 
         // ── Nearby box (with live distance slider) ──────────────────────────────

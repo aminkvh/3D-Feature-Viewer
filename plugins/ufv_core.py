@@ -5007,6 +5007,8 @@ def format_report(rep):
             extra.append("; ".join(v["diseases"]))
         L.append("  Variant %s%d%s — %s%s" % (v.get("wildType", ""), rep["pos"], v.get("mutant", ""),
                                               v["consequence"], (" [" + " | ".join(extra) + "]") if extra else ""))
+    if rep.get("confTag"):
+        L.append("  " + rep["confTag"])
     if rep["amMean"] is not None:
         L.append("  AlphaMissense (mean): %.3f" % rep["amMean"])
     if rep["amProfile"]:
@@ -5058,6 +5060,8 @@ def format_report_html(rep, expanded=False, protvar="off"):
                     for _k, lbl, col, on in rep.get("flags") or [])
     T.append('<tr><td colspan="2" style="font-size:15px; padding-bottom:2px;">'
              '<b>%s%d</b>%s</td></tr>' % (esc(rep["aa"]), rep["pos"], bulbs))
+    if rep.get("confTag"):
+        T.append('<tr><td colspan="2" style="color:#9e9e9e; font-size:11px;">%s</td></tr>' % esc(rep["confTag"]))
 
     def hdr(title, color):
         # title is a controlled string (may contain a <span title> for a tooltip) — do NOT escape it.
@@ -5507,6 +5511,97 @@ _HIDE_POINT_ALIASES = {"ptms": "ptm", "ptm": "ptm", "variants": "var", "variant"
                        "sites": "site", "site": "site", "mutagenesis": "mutag", "mutag": "mutag",
                        "filtered": "filt", "filt": "filt", "partners": "prt", "partner": "prt", "prt": "prt",
                        "binding": "kb", "pdbekb": "kb", "kb": "kb"}
+
+
+# ---- pLDDT confidence fade (data.js isLowConfidence ...): AlphaFold / predicted models only ----------------
+PLDDT_FADE_DEFAULT = 70
+_PREDICTED_SOURCES = ("alphafold", "predicted")
+
+
+def is_low_confidence(plddt, source, thr=PLDDT_FADE_DEFAULT):
+    """True when a residue of a predicted model (source AlphaFold / predicted, any case) has pLDDT < thr.
+    Experimental / user sources and unknown (None) pLDDT never fade."""
+    if str(source or "").lower() not in _PREDICTED_SOURCES:
+        return False
+    return isinstance(plddt, (int, float)) and not isinstance(plddt, bool) and plddt == plddt and plddt < thr
+
+
+_RE_PLDDT_FACET = re.compile(r"^\s*(?:plddt:)?\s*(<=|>=|<|>)\s*(\d+(?:\.\d+)?)\s*$", re.I)
+
+
+def parse_plddt_facet(text):
+    """'plddt:<70' / 'plddt:>=70' (also '<N', '<=N', '>N', '>=N') -> (op, N); None if it is not a pLDDT facet."""
+    m = _RE_PLDDT_FACET.match(str(text or ""))
+    return (m.group(1), float(m.group(2))) if m else None
+
+
+def plddt_facet_match(facet, plddt):
+    """Does a residue's pLDDT satisfy the facet? No pLDDT (experimental structures) never matches."""
+    if not facet or not isinstance(plddt, (int, float)) or isinstance(plddt, bool) or plddt != plddt:
+        return False
+    op, n = facet
+    return plddt < n if op == "<" else plddt <= n if op == "<=" else plddt > n if op == ">" else plddt >= n
+
+
+def confidence_tag(plddt):
+    """Residue-report tag: 'low confidence (pLDDT 54)'."""
+    return "low confidence (pLDDT %d)" % int(round(plddt))
+
+
+def confidence_parse(mode=None, thr=None):
+    """ufv_confidence arguments -> (on, thr): on = True | False | None (None = status only); thr float or None."""
+    m = str(mode or "").strip().lower()
+    if m in ("", "status"):
+        return None, None
+    if m not in ("on", "off", "1", "0", "true", "false"):
+        raise ValueError("usage: ufv_confidence on|off [threshold]  (e.g. ufv_confidence on 50)")
+    t = None
+    if thr not in (None, ""):
+        t = float(thr)
+        if not 0 <= t <= 100:
+            raise ValueError("pLDDT threshold must be between 0 and 100")
+    return m in ("on", "1", "true"), t
+
+
+def confidence_effective(source, entry=None):
+    """(effective source, thr) for a structure: `entry` = {"on": True|False|None, "thr"} (the user's ufv_confidence).
+    Default (on None): fade AlphaFold / predicted models only. Explicit on: the structure counts as predicted
+    (B-factor = pLDDT). off: (None, thr) - nothing fades. Returns (None, thr) when no fade applies."""
+    entry = entry or {}
+    thr = entry.get("thr")
+    thr = PLDDT_FADE_DEFAULT if thr is None else thr
+    on = entry.get("on")
+    if on is False:
+        return None, thr
+    if on is True:
+        return "predicted", thr
+    return (source, thr) if str(source or "").lower() in _PREDICTED_SOURCES else (None, thr)
+
+
+def plddt_data_source(source, entry=None):
+    """Source whose B-factors are pLDDT for the plddt: facet and report tag, even while the fade is off
+    (AlphaFold / predicted, or a structure the user declared predicted with ufv_confidence on); else None."""
+    if (entry or {}).get("on") is True:
+        return "predicted"
+    return source if str(source or "").lower() in _PREDICTED_SOURCES else None
+
+
+def faded_positions(plddt_by_pos, source, entry=None):
+    """{uniprot position} whose markers are faded: pLDDT below the threshold on a predicted model."""
+    src, thr = confidence_effective(source, entry)
+    if src is None:
+        return set()
+    return {int(p) for p, b in (plddt_by_pos or {}).items() if is_low_confidence(b, src, thr)}
+
+
+def plddt_by_pos(geom):
+    """{uniPos: Calpha B-factor} of a geometry list ([{uniPos, b, ..}])."""
+    return {g["uniPos"]: g["b"] for g in geom or [] if g.get("uniPos") is not None
+            and isinstance(g.get("b"), (int, float))}
+
+
+_PLDDT_STORE = {}       # VMD: key -> {uniPos: pLDDT} for the search op's plddt: facet
+_CONF = {}              # PyMOL: obj -> {"on": True|False|None, "thr": float|None} (ufv_confidence)
 
 
 def _structure_is_predicted(obj):
@@ -7444,6 +7539,14 @@ def _vmd_report(a):
            "amMean": ann["amMean"].get(pos), "amProfile": ann.get("amByPos", {}).get(pos, []),
            "nearbyLigands": sorted(set(str(x) for x in a.get("ligands") or [])), "obj": vobj, "nearby": nb,
            "flags": flags, "varColor": var_color}
+    cf = a.get("conf") or {}
+    if cf:
+        ent = {"on": True if cf.get("mode") == "on" else False if cf.get("mode") == "off" else None,
+               "thr": float(cf["thr"]) if cf.get("thr") not in (None, "") else None}
+        src_, thr_ = confidence_effective(cf.get("source"), ent)
+        b_ = next((g["b"] for g in geom if g.get("uniPos") == pos and g.get("b") is not None), None)
+        if src_ and is_low_confidence(b_, src_, thr_):
+            rep["confTag"] = confidence_tag(b_)
     services = str(a.get("services", 1)) not in ("0", "false", "False", "")
     pv = kb = None
     if services:
@@ -7467,6 +7570,8 @@ def _vmd_report(a):
         d = {"label": label, "value": value, "color": color or ""}
         d.update(kw)
         return d
+    if rep.get("confTag"):
+        sec("Confidence", "#9e9e9e", [row("pLDDT", rep["confTag"], "#9e9e9e")])
     rows = []
     for v in rep["variants"]:
         lab = "%s%d%s" % (v.get("wildType", ""), pos, v.get("mutant", ""))
@@ -8096,6 +8201,7 @@ def _op_sleep(a):
 # position (1378) or range (100-200), a mutation (N1378H, R2K, N1378), a "quoted phrase", or a facet:
 #   cons:pathogenic|deleterious|benign|uncertain   src:uniprot|clinvar|large (src:reviewed = reviewed only)
 #   dis:"Label"|ID      cat:ptm|var|...|<PTM category>      pos:100-200
+#   plddt:<70 | plddt:>=70 (also <N <=N >N >=N)   rows whose residues' model pLDDT matches (predicted models only)
 # '|' separates alternatives inside one term (OR). A facet value 'none' matches nothing (the old filters'
 # empty sets). Serve ops: ann_rows, search, filter_query.
 ANN_CATS = ("ptm", "var", "site", "mutag", "dom", "lig", "prt", "kb", "cus")
@@ -8130,7 +8236,7 @@ _ANN_TOKEN_ALIAS = {"af": {"nognomad": "absent", "ultra-rare": "ultrarare", "ult
 _ANN_FACETS = {"cons": "cons", "consequence": "cons", "src": "src", "source": "src", "prov": "src",
                "provenance": "src", "dis": "dis", "disease": "dis", "cat": "cat", "category": "cat",
                "type": "cat", "pos": "pos", "position": "pos", "af": "af", "freq": "af", "frequency": "af",
-               "sub": "sub", "subst": "sub", "substitution": "sub", "cv": "cv", "stars": "cv"}
+               "sub": "sub", "subst": "sub", "substitution": "sub", "cv": "cv", "stars": "cv", "plddt": "plddt"}
 
 
 def _ann_tok(facet, v):
@@ -8322,7 +8428,7 @@ def _ann_lex(q):
     return terms
 
 
-def _ann_alt(text, qat, facet):
+def _ann_alt(text, qat, facet, plddt=None):
     """One alternative -> predicate(row) (or None for an empty alternative)."""
     i = text.find(":")
     if i > 0 and (qat < 0 or i < qat) and text[:i].lower() in _ANN_FACETS:
@@ -8347,6 +8453,9 @@ def _ann_alt(text, qat, facet):
     if facet == "cv":
         toks = _ann_cv_toks(lv)
         return (lambda r: r["f"].get("cv") in toks), facet
+    if facet == "plddt":
+        fc = parse_plddt_facet(v)
+        return (lambda r: fc is not None and plddt_facet_match(fc, _row_plddt(r, plddt))), facet
     if facet == "cat":
         c = ann_category(lv)
         if c:
@@ -8376,12 +8485,21 @@ def _ann_alt(text, qat, facet):
     return (lambda r: lv in r["hay"]), facet
 
 
-def _ann_compile(q):
+def _row_plddt(r, plddt):
+    """Mean pLDDT over a row's residues (pos..end); None without a pLDDT map (experimental) or residues."""
+    if not plddt or r.get("pos") is None:
+        return None
+    end = r["end"] if r.get("end") is not None else r["pos"]
+    vals = [plddt[p] for p in range(r["pos"], min(end, r["pos"] + 2000) + 1) if p in plddt]
+    return sum(vals) / len(vals) if vals else None
+
+
+def _ann_compile(q, plddt=None):
     terms = []
     for _raw, alts in _ann_lex(q):
         preds, facet = [], None
         for text, qat in alts:
-            p, facet = _ann_alt(text, qat, facet)
+            p, facet = _ann_alt(text, qat, facet, plddt)
             if p is not None:
                 preds.append(p)
         if preds:
@@ -8389,9 +8507,10 @@ def _ann_compile(q):
     return terms
 
 
-def ann_search(rows, query):
-    """Ids of the rows matching `query` (see the section comment), in row order. Empty query = all rows."""
-    terms = _ann_compile(query)
+def ann_search(rows, query, plddt=None):
+    """Ids of the rows matching `query` (see the section comment), in row order. Empty query = all rows.
+    plddt = {uniPos: pLDDT} for the plddt:<N / plddt:>=N facet (None: experimental structure, never matches)."""
+    terms = _ann_compile(query, plddt)
     if not terms:
         return [r["id"] for r in rows]
     if all(len(t) == 1 for t in terms):
@@ -8441,6 +8560,8 @@ def _ann_vocab(rows):
                   "reviewed", "cancer", "population"):
             add(w, 0)
         add("src:reviewed", 0)
+    add("plddt:<70", 0)
+    add("plddt:>=70", 0)
     seen_dis = {}
     for r in rows:
         if r["cat"] == "var":
@@ -8612,11 +8733,32 @@ def _op_search(a):
     suggest = completions for the query's last term (unless suggest=false)."""
     _ann, rows = _ann_op_rows(a)
     q = a.get("query") or ""
-    ids = ann_search(rows, q)
+    ids = ann_search(rows, q, _PLDDT_STORE.get(a.get("plddt_key")) if a.get("plddt_key") else None)
     out = {"ids": ids, "count": len(ids), "total": len(rows)}
     if a.get("suggest", True) not in (False, 0, "0", "false"):
         out["suggest"] = ann_suggest(rows, ann_last_term(q)[1])
     return out
+
+
+@_serve_op("confidence")
+def _op_confidence(a):
+    """ufv_confidence for a VMD molecule: {coords|geom, source, mode: on|off|auto, thr, key?} -> {faded: [uniPos],
+    enabled, thr, source, n}. key stores the pLDDT map for the search op's plddt: facet (nothing stored for
+    experimental structures, so plddt: matches no row)."""
+    geom, _gh = _vmd_geom(a)
+    mode = str(a.get("mode") or "auto").lower()
+    entry = {"on": True if mode == "on" else False if mode == "off" else None,
+             "thr": float(a["thr"]) if a.get("thr") not in (None, "") else None}
+    src = a.get("source") or "PDB"
+    pl = plddt_by_pos(geom)
+    eff, thr = confidence_effective(src, entry)
+    if a.get("key"):
+        if plddt_data_source(src, entry):
+            _PLDDT_STORE[a["key"]] = pl
+        else:
+            _PLDDT_STORE.pop(a["key"], None)
+    faded = sorted(faded_positions(pl, src, entry))
+    return {"faded": faded, "enabled": eff is not None, "thr": thr, "source": eff or "", "n": len(pl)}
 
 
 @_serve_op("custom_load")

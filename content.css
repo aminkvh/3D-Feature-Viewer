@@ -935,6 +935,12 @@
     white-space: nowrap;
 }
 
+/* pLDDT fade toggle + facet (AlphaFold models) */
+.ufv-fade-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.ufv-fade-lbl { font-size: 10.5px; color: var(--ufv-text-secondary); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ufv-fade-facet { width: 84px; font-size: 10.5px; padding: 2px 5px; border: 1px solid var(--ufv-border); border-radius: 4px; background: var(--ufv-bg-tertiary); color: var(--ufv-text-secondary); }
+.ufv-fade-facet.ufv-fade-bad { border-color: #d32f2f; }
+
 /* Sensitivity slider (FDR q-value threshold for the constraint-pocket mode) */
 .ufv-sens-slider {
     display: flex;
