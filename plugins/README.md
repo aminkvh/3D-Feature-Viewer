@@ -14,6 +14,8 @@ If you installed an older single-file `ufv_pymol.py`, uninstall it first (*Insta
 
 ## VMD
 
+Jupyter: `pip install "ufv3d[notebook]"`, then `from ufv3d_widget import FeatureViewer` (see REFERENCE.md, Install options).
+
 Requires VMD 1.9.x or VMD 2, and Python 3.8+ on the system (numpy optional).
 
 Unzip `vmd-plugin-v<version>.zip` and follow **INSTALL.txt** inside it: one command on Windows

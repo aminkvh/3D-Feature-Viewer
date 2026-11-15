@@ -15,12 +15,13 @@ dependencies = []
 
 [project.optional-dependencies]
 numpy = ["numpy"]
+notebook = ["anywidget>=0.9"]
 
 [project.scripts]
 ufv3d = "ufv3d_cli:main"
 
 [tool.setuptools]
-py-modules = ["ufv_core", "ufv3d_cli"]
+py-modules = ["ufv_core", "ufv3d_cli", "ufv3d_widget"]
 
 [tool.setuptools.dynamic]
 version = { attr = "ufv_core.TOOL_VERSION" }

@@ -49,6 +49,7 @@ and clash score). The CSV's `nearby_ligands` column lists ligands within 5 Å of
 ## Install options
 
 - pip from a local checkout: `pip install ./plugins` (extra `[numpy]`); gives `ufv_core` plus `ufv3d --version`, `ufv3d annotate <UniProt> --csv out.csv` (the structure-independent residue CSV, same as VMD `ufv_csv`: no hotspot / hub / pocket / proximity / ligand-contact columns, which need coordinates; line 1 is the provenance header) and `ufv3d serve` (the VMD backend loop). Future: `pip install ufv3d` from PyPI.
+- Jupyter: `pip install "./plugins[notebook]"` (adds anywidget) gives `from ufv3d_widget import FeatureViewer`: `v = FeatureViewer("P04637"); v.filter("cv:2+"); v.show("variants"); v.color("clinvar"); v.focus(175); v.to_state()` (schema v1; `FeatureViewer.from_state(dict_or_ufv_state_file)`). Example: `examples/notebook/P04637.ipynb`.
 - PyMOL: Plugin Manager, Install from URL, with the `pymol-plugin-v<version>.zip` GitHub release asset.
 - VMD: installer unchanged.
 

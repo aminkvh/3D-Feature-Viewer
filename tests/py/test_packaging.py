@@ -98,7 +98,7 @@ class Static(unittest.TestCase):
             self.assertFalse(os.path.exists(out))
 
     def test_python39_syntax(self):
-        for f in ("ufv_core.py", "ufv3d_cli.py"):
+        for f in ("ufv_core.py", "ufv3d_cli.py", "ufv3d_widget.py"):
             src = open(os.path.join(PLUGINS, f), encoding="utf-8").read()
             try:
                 ast.parse(src, feature_version=(3, 9))
@@ -137,6 +137,12 @@ class BuildInstall(unittest.TestCase):
                 self.assertTrue(any(n.endswith("/LICENSE") for n in t.getnames()), t.getnames())
             with zipfile.ZipFile(os.path.join(dist, wheel[0])) as z:
                 self.assertTrue(any(n.endswith("LICENSE") and ".dist-info" in n for n in z.namelist()), z.namelist())
+            with zipfile.ZipFile(os.path.join(dist, wheel[0])) as z:       # the widget and its JS ship in the wheel
+                names = z.namelist()
+                self.assertIn("ufv3d_widget.py", names)
+                self.assertIn("ufv3d_widget.js", names)
+            with tarfile.open(os.path.join(dist, sdist[0])) as t:
+                self.assertTrue(any(n.endswith("/ufv3d_widget.js") for n in t.getnames()))
             # install from the sdist (the pip-from-source route)
             r = self._run([vpy, "-m", "pip", "install", "--quiet", os.path.join(dist, sdist[0])])
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -145,6 +151,10 @@ class BuildInstall(unittest.TestCase):
             self.assertEqual(r.stdout.strip(), "2.3.0", r.stderr)
             r = self._run([vpy, "-c", "import ufv_core; print(ufv_core.TOOL_VERSION)"], cwd=td)
             self.assertEqual(r.stdout.strip(), "2.3.0", r.stderr)
+            r = self._run([vpy, "-c", "import ufv3d_widget as w, os; print(os.path.isfile(w.JS_PATH), "
+                           "'ufv3d_widget.js' in os.listdir(os.path.dirname(w.__file__)), w.JS_PATH, w.HAVE_ANYWIDGET)"], cwd=td)
+            self.assertTrue(r.stdout.startswith("True True"), r.stdout + r.stderr)       # imports without anywidget, finds its JS
+            self.assertIn("site-packages", r.stdout)
             r = self._run([vpy, "-m", "pip", "show", "ufv3d"])
             self.assertIn("Version: 2.3.0", r.stdout)
             r = self._run([exe, "annotate", "NOTANACC", "--csv", os.path.join(td, "x.csv")], cwd=td)
