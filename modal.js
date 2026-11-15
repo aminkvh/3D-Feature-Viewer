@@ -91,6 +91,7 @@ const UFVModal = (() => {
                             <button class="ufv-dl-opt" id="ufv-dl-vmd">VMD session (.vmd)</button>
                             <button class="ufv-dl-opt" id="ufv-dl-pae" style="display:none" title="Predicted aligned error of this AlphaFold model; click a cell to select the two residues">PAE plot (AlphaFold)</button>
                             <button class="ufv-dl-opt" id="ufv-dl-prov" title="Where the data in this view and in the exports comes from: source, version, retrieval date">Data sources</button>
+                            <button class="ufv-dl-opt" id="ufv-dl-link" title="Copy a UniProt link that reopens this view: structure, colouring, layer, filters, focused residue, MaveDB score set">Copy link to this view</button>
                         </div>
                     </div>
                     <button class="ufv-icon-btn" id="ufv-btn-screenshot" title="Screenshot">${ICON_CAMERA}</button>
@@ -298,6 +299,10 @@ const UFVModal = (() => {
         byId('ufv-dl-prov').addEventListener('click', () => {
             byId('ufv-dl-menu').classList.remove('open');
             toggleProvPanel();
+        });
+        byId('ufv-dl-link').addEventListener('click', () => {
+            byId('ufv-dl-menu').classList.remove('open');
+            copyViewLink();
         });
         byId('ufv-dl-pdb').addEventListener('click', () => {
             byId('ufv-dl-menu').classList.remove('open');
@@ -2919,7 +2924,11 @@ const UFVModal = (() => {
         const s = UFVState.state;
         dmsSetMsg(`Loading ${set.urn}...`);
         let cal = set.calibrations;
-        if (!cal) { const info = await UFVApi.getMaveScoreSet(set.urn); cal = info.error ? null : info.calibrations; }   // calibrations are only in the record
+        if (!cal || set.title === undefined) {   // calibrations (and, for a shared link, the title / licence) are only in the record
+            const info = await UFVApi.getMaveScoreSet(set.urn);
+            if (!info.error) { cal = info.calibrations; set = Object.assign({}, info, set, { title: set.title === undefined ? info.title : set.title, license: set.license === undefined ? info.license : set.license, licenseUrl: set.licenseUrl === undefined ? info.licenseUrl : set.licenseUrl, numVariants: set.numVariants === undefined ? info.numVariants : set.numVariants }); }
+            else cal = null;
+        }
         const rows = await UFVApi.getMaveScores(set.urn);                                                              // async + sliced: no freeze
         if (!Array.isArray(rows)) { dmsSetMsg(`MaveDB ${set.urn}: the scores could not be fetched (${rows.error}).`, true); return; }
         const layer = DataProcessor.dmsLayer(set.urn, rows, s.sequence, cal);
@@ -5387,5 +5396,179 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         }
     }
 
-    return { createButton, open, close, prefetchData };
+    // ---- Shareable view links (share.js; schema in doc/state-schema.md) ---------------------------------------------
+    // "Copy link to this view" (download menu) captures the view as a schema-v1 state; a UniProt entry URL carrying
+    // #ufv=<payload> opens the viewer and applies it (injector.js -> openShared). The payload is untrusted: share.js
+    // validates it, and nothing decoded is ever put into the page as HTML (toast / notes use textContent).
+    const SHARE_PROFILE_OF = { disease: 'disease', consequence: 'consequence', provenance: 'provenance', afBin: 'frequency', cvBin: 'clinvar', substClass: 'substitution' };
+    const SHARE_PROFILE_TO = { disease: 'disease', consequence: 'consequence', provenance: 'provenance', frequency: 'afBin', clinvar: 'cvBin', substitution: 'substClass' };
+    const SHARE_LAYER_OF_MODE = { ptm: 'ptm', variant: 'var', sites: 'site', domains: 'dom' };
+    const SHARE_FACETS = [['af', 'afBin'], ['sub', 'substClass'], ['cv', 'cvBin']];
+    const shareClamp = (x, lo, hi) => Math.min(hi, Math.max(lo, Number(x)));
+
+    function shareToast(text) {
+        const el = document.createElement('div');
+        el.className = 'ufv-toast';
+        el.textContent = String(text);
+        document.body.appendChild(el);
+        setTimeout(() => el.remove(), 6000);
+    }
+
+    /** The current view as a schema-v1 state (+ notes about what the schema cannot carry). */
+    function captureShareState() {
+        const s = UFVState.state, st = UFVState.selectedStructure(), notes = [];
+        const mode = getColorMode();
+        let color = 'default';
+        if (mode !== 'default' && UFVShare.COLOURS.includes(mode) && (mode !== 'dms' || s.dms)) color = mode;
+        else if (SHARE_PROFILE_OF[_colorProfile]) color = SHARE_PROFILE_OF[_colorProfile];
+        let structure = { source: 'AlphaFold', id: 'AF-' + s.uniprotId };
+        // AlphaFold: id 'AF-<accession or isoform>'; PDB: the 4-character entry id + its chains (the PyMOL / VMD plugins list PDB entries the same way)
+        if (st && st.source === 'PDB' && st.pdbId) {
+            structure = { source: 'PDB', id: String(st.pdbId).toUpperCase() };
+            if ((st.chainIds || []).length) structure.chains = st.chainIds.map(String);
+        }
+        else if (st && st.id && UFVShare.SOURCES.includes(st.source)) structure = { source: st.source, id: String(st.id) };
+        else if (st) notes.push(`${st.label || 'this structure'} cannot be shared; the link opens the AlphaFold model`);
+        const isoform = st && st.isoform && st.isoform !== s.uniprotId ? String(st.isoform) : null;
+        const sets = {};
+        SHARE_FACETS.forEach(([facet, dim]) => {
+            const ax = VARIANT_AXES[dim], act = s[ax.set];
+            const present = Object.keys(DataProcessor.getCategorySummary(s.variants, dim, ax.cats));
+            sets[facet] = act && present.some(k => !act.has(k)) ? new Set([...act].filter(k => ax.cats[k])) : null;
+        });
+        sets.plddt = s.plddtFacet || null;
+        const isAF = !!st && st.source === 'AlphaFold';
+        const layer = SHARE_LAYER_OF_MODE[s.currentMode];
+        return { notes, state: {
+            v: 1, acc: s.uniprotId, isoform, structure, color,
+            layers: layer ? [layer] : [],
+            query: UFVShare.facetsToQuery(sets, DataProcessor),
+            focus: s.selectedResidue || null,
+            nearby: shareClamp(StructureViewer.nearbyDistance || 5, UFVShare.NEARBY_RANGE[0], UFVShare.NEARBY_RANGE[1]),
+            pocketQ: shareClamp(sensThreshold, UFVShare.POCKETQ_RANGE[0], UFVShare.POCKETQ_RANGE[1]),
+            confidenceFade: isAF && StructureViewer.confidence.enabled ? shareClamp(StructureViewer.confidence.thr, 0, 100) : false,
+            mavedb: s.dms && s.dms.urn ? s.dms.urn : null,
+        } };
+    }
+
+    async function copyViewLink() {
+        let url, notes;
+        try {
+            const cap = captureShareState();
+            notes = cap.notes;
+            url = UFVShare.url(cap.state);
+        } catch (e) { shareToast('Could not build the link: ' + e.message); return; }
+        let ok = false;
+        try { await navigator.clipboard.writeText(url); ok = true; } catch (_) { /* fall back below */ }
+        if (!ok) {
+            const ta = document.createElement('textarea');
+            ta.value = url; ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
+            document.body.appendChild(ta); ta.select();
+            try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+            ta.remove();
+        }
+        shareToast(ok ? 'Link to this view copied' + (notes.length ? ' (' + notes.join('; ') + ')' : '') : 'Could not copy the link; copy it from the address bar after reloading');
+    }
+
+    function shareWaitFor(fn, ms) {
+        return new Promise(res => {
+            const t0 = Date.now();
+            (function tick() {
+                let ok = false;
+                try { ok = !!fn(); } catch (_) { /* not ready */ }
+                if (ok) return res(true);
+                if (Date.now() - t0 > ms) return res(false);
+                setTimeout(tick, 200);
+            })();
+        });
+    }
+
+    // Same steps as picking an entry of the colour menu.
+    function shareSetColourMode(val) {
+        setColorMode(val);
+        deselectDomainsOnColorSwitch();
+        _domainCartoon = false;
+        syncColorProfileButtons();
+        const isPocket = val === 'prism';
+        byId('ufv-sens-wrap').classList.toggle('ufv-hidden', !isPocket);
+        if (isPocket) return ensurePocketAnalysis().then(() => applyMode());
+        applyMode();
+        return null;
+    }
+
+    /** Apply a validated state to the open viewer. Moves the camera only for `focus` (focusing a residue is a view action). */
+    async function applyShareState(st, mySeq) {
+        const s = UFVState.state, notes = [];
+        const idle = () => byId('ufv-loading')?.classList.contains('hidden');
+        const ready = await shareWaitFor(() => _openSeq === mySeq && s.annotationsLoaded && s.loaded && StructureViewer.currentStructure && idle(), 120000);
+        if (_openSeq !== mySeq) return;
+        if (!ready) { shareToast('The shared view could not be restored: the structure did not load.'); return; }
+        // structure
+        const want = st.structure, cur = UFVState.selectedStructure();
+        const isWanted = x => x.source === want.source && (want.source === 'PDB' ? String(x.pdbId).toUpperCase() === want.id : String(x.id) === want.id);
+        if (!cur || !isWanted(cur)) {
+            await shareWaitFor(() => s.structures.some(isWanted), 60000);
+            const i = s.structures.findIndex(isWanted);
+            if (i >= 0) {
+                s.selectedStructureIndex = i;
+                renderStructureSelector();
+                await loadSelectedStructure();
+                await shareWaitFor(idle, 60000);
+            } else {
+                notes.push(want.source === 'ProtVar-complex' ? 'ProtVar complexes are not supported yet' : `structure ${want.id} is not available`);
+            }
+            if (_openSeq !== mySeq) return;
+        }
+        // pLDDT fade, Nearby radius, constraint-pocket sensitivity
+        const fade = st.confidenceFade !== false;
+        const chk = byId('ufv-fade-chk');
+        if (chk) chk.checked = fade;
+        StructureViewer.confidence.enabled = fade;
+        if (fade) StructureViewer.confidence.thr = st.confidenceFade;
+        StructureViewer.nearbyDistance = st.nearby;
+        sensThreshold = st.pocketQ;
+        const sl = byId('ufv-sens-slider'); if (sl) sl.value = String(Math.round(st.pocketQ * 100));
+        const sq = byId('ufv-sens-q'); if (sq) sq.textContent = st.pocketQ.toFixed(2);
+        // filters: the query's af: / sub: / cv: / plddt: terms drive the checkbox facets
+        const f = UFVShare.queryToFacets(st.query, DataProcessor);
+        if (f.ignored.length) notes.push('filter terms not available in the browser: ' + f.ignored.join(' '));
+        SHARE_FACETS.forEach(([facet, dim]) => { if (f[facet]) s[VARIANT_AXES[dim].set] = f[facet]; });
+        const fi = byId('ufv-plddt-facet');
+        if (f.plddt && fi && !fi.disabled) { fi.value = 'plddt:' + f.plddt.op + f.plddt.n; s.plddtFacet = f.plddt; }
+        else if (f.plddt) notes.push('plddt: filter needs an AlphaFold model');
+        if (s.currentMode === 'variant') buildVariantFilters();
+        // MaveDB layer (loads the scores; refused with a message when the sequence does not match), then the colouring
+        if (st.mavedb) await dmsApply({ urn: st.mavedb });
+        if (st.color === 'dms') {
+            if (!st.mavedb) notes.push('DMS colouring needs a MaveDB score set');
+            else if (!s.dms) notes.push(`MaveDB ${st.mavedb} could not be applied`);
+        } else if (SHARE_PROFILE_TO[st.color]) {
+            if (getColorMode() === 'dms') setColorMode(windowDefaultColorMode());
+            setColorProfile(SHARE_PROFILE_TO[st.color]);
+        } else {
+            await shareSetColourMode(st.color);
+        }
+        applyMode();
+        // focus last: it is the one view action
+        if (st.focus) onClick({ position: st.focus, variants: s.variants.filter(v => v.position === st.focus) }, 'sequence', null);
+        const lost = st.layers.filter(l => !Object.values(SHARE_LAYER_OF_MODE).includes(l));
+        if (lost.length) notes.push('layers not available in the browser: ' + lost.join(', '));
+        if (st.layers.length > 1) notes.push('the browser shows one layer window at a time: ' + st.layers[0] + ' is open');
+        if (notes.length) shareToast('Shared view restored; ' + notes.join('; '));
+    }
+
+    /** Open the viewer in a shared state (`payload` = the #ufv= value). Refuses links for another entry. */
+    async function openShared(payload) {
+        let st;
+        try { st = UFVShare.decode(payload); } catch (e) { shareToast('3D Feature Viewer: this link cannot be opened (' + e.message + ')'); return false; }
+        const chk = UFVShare.checkPage(st, UFVState.state.uniprotId);
+        if (!chk.ok) { shareToast('3D Feature Viewer: ' + chk.message); return false; }
+        const layer = ['var', 'ptm', 'site', 'dom'].find(l => st.layers.includes(l));
+        const mode = { var: 'variant', ptm: 'ptm', site: 'sites', dom: 'domains' }[layer] || 'structure';
+        await open(mode);
+        await applyShareState(st, _openSeq);
+        return true;
+    }
+
+    return { createButton, open, close, prefetchData, openShared, captureShareState };
 })();

@@ -13,7 +13,7 @@ $root = $PSScriptRoot
 $version = (Get-Content (Join-Path $root 'manifest.json') | ConvertFrom-Json).version
 
 $files = @(
-  'data.js', 'api.js', 'state.js', 'export.js', 'analysis.js', 'heatmap.js', 'algorithms.js',
+  'data.js', 'api.js', 'state.js', 'export.js', 'analysis.js', 'heatmap.js', 'share.js', 'algorithms.js',
   'viewer-molstar.js', 'modal.js', 'injector.js', 'content.js',
   'content.css', 'viewer-frame.html', 'viewer-frame.js', 'pocket-worker.js',
   'options.html', 'options.js', 'LICENSE'

@@ -1221,6 +1221,8 @@ def ufv_show_annotations(obj=None, category=None, ids="all", mode="set", search=
                 print("[UFV] no row '%s' in %s." % (t, cat))
     mode = (mode or "set").lower()
     cats = ANN_CATS if cat == "all" else (cat,)
+    if cat in ("all", "var"):
+        _SHARE_QUERY[obj] = str(search or "").strip() if search not in (None, "") else ""      # ufv_state save records it
     for c in cats:
         sub = {i for i in want if i.split(":", 1)[0] == c}
         if mode == "set":
@@ -2395,6 +2397,163 @@ def ufv_mavedb(action="list", urn="", obj=None, uid=None):
     return res
 
 
+# ---- shareable view state: ufv_state save | load | url (schema v1: ufv_core.state_validate, doc/state-schema.md) ----
+_SHARE_QUERY = {}       # obj -> the search text last applied to the variant rows (ufv_show_annotations search=...)
+_STATE_CARTOON_INV = {v: k for k, v in STATE_CARTOON.items()}
+
+
+def state_capture(obj=None, uid=None, notes=None):
+    """The current view of `obj` as a (validated) schema-v1 state: structure, colouring, layers, variant query, focused
+    residue, Nearby radius, constraint-pocket q, pLDDT fade, MaveDB layer. Notes (what the schema cannot carry) go to `notes`."""
+    obj = _resolve_object(obj)
+    if not obj:
+        raise ValueError("no structure loaded: ufv_load <accession> first")
+    uid = (_resolve_uid(uid, obj) or "").upper()
+    acc = _canon_acc(uid)
+    notes = notes if notes is not None else []
+    struct = (_STATE.get("obj_struct") or {}).get(obj) or {}
+    source = struct.get("source") or _obj_source(obj)
+    structure = {"source": "AlphaFold", "id": "AF-%s" % acc}
+    isoform = None
+    if source == "AlphaFold":
+        iso = struct.get("isoform")
+        if iso and iso != acc:
+            structure["id"], isoform = "AF-%s" % iso, iso
+    elif source == "PDB" and struct.get("pdbId"):
+        structure = {"source": "PDB", "id": str(struct["pdbId"]).upper()}
+        if struct.get("chainIds"):
+            structure["chains"] = [str(c) for c in struct["chainIds"]]
+    elif source == "ProtVar-complex" and struct.get("key"):
+        structure = {"source": "ProtVar-complex", "id": str(struct["key"])}
+    else:
+        notes.append("%s (%s) cannot be shared; the state opens the AlphaFold model" % (obj, source))
+    prof = _ann_style(obj).get("color") or "consequence"
+    color = _STATE_CARTOON_INV.get(_CARTOON_LAYER.get(obj)) or (prof if prof != "consequence" else "default")
+    counts = ann_counts(obj, uid)
+    src, thr = confidence_effective(_obj_source(obj), _conf_entry(obj))
+    focus = (_FOCUS_SHOWN.get(obj) or {}).get("pos")
+    lay = dms_active(uid)
+    return state_validate({
+        "v": STATE_VERSION, "acc": acc, "isoform": isoform, "structure": structure, "color": color,
+        "layers": [c for c in STATE_LAYERS if counts.get(c)], "query": _SHARE_QUERY.get(obj, ""),
+        "focus": int(focus) if focus else None,
+        "nearby": min(STATE_NEARBY_RANGE[1], max(STATE_NEARBY_RANGE[0], NEARBY_SETTINGS["dist"])),
+        "pocketQ": POCKET_SETTINGS["q"], "confidenceFade": thr if src else False,
+        "mavedb": (lay or {}).get("urn")}, note=notes.append)
+
+
+def _state_object(st, notes):
+    """Load the state's structure (fetching it) unless an object of that structure is already loaded -> object name."""
+    acc, want = st["acc"], st["structure"]
+    uid = st["isoform"] or acc
+    fetch_annotations(acc)
+    structs = list_structures(acc)
+    _STATE["structures"], _STATE["structures_uid"] = structs, acc
+    match = next((s for s in structs if s["source"] == want["source"] and s["key"].upper() == want["id"].upper()), None)
+    if match is None:
+        notes.append("ProtVar complexes are not supported yet" if want["source"] == "ProtVar-complex"
+                     else "structure %s is not available for %s" % (want["id"], acc))
+        match = next((s for s in structs if s["source"] == "AlphaFold" and not s.get("isoform")), None)
+        if match is None:
+            raise ValueError("no AlphaFold model for %s" % acc)
+    name = _struct_obj_name(match)
+    if name in cmd.get_object_list() and (_STATE.get("obj_uid") or {}).get(name) == acc:
+        return name
+    return _load_structure(match, acc, name=name)
+
+
+@_undo_paused
+def state_apply(st, obj=None):
+    """Apply a validated state: fetch accession + structure, then colour, layers, variant query, pLDDT fade, Nearby,
+    pocket q, MaveDB and (last) the focused residue. Returns {obj, notes}."""
+    notes = []
+    obj = obj or _state_object(st, notes)
+    if not obj:
+        raise ValueError("the structure of %s could not be loaded" % st["acc"])
+    acc = st["acc"]
+    uid = (_resolve_uid(None, obj) or acc).upper()
+    fetch_annotations(acc)
+    ufv_reset_annotations(obj)
+    fade = st["confidenceFade"]
+    if fade is False:
+        ufv_confidence("off", None, obj)
+    elif str(_obj_source(obj)).lower() in ("alphafold", "predicted"):
+        ufv_confidence("on", fade, obj)
+    ufv_nearby(st["nearby"], obj)
+    _set_pocket_q(st["pocketQ"])
+    if st["mavedb"]:
+        res = ufv_mavedb("load", st["mavedb"], obj)
+        if isinstance(res, dict) and not res.get("ok"):
+            notes.append(res.get("message") or "MaveDB %s could not be applied" % st["mavedb"])
+    col = st["color"]
+    sty = _ann_style(obj)
+    if col in STATE_VARIANT_PROFILES:
+        sty["color"] = col
+        if _CARTOON_LAYER.get(obj) == "dms":
+            _reset_cartoon(obj)
+    elif col == "dms":
+        if not st["mavedb"]:
+            notes.append("DMS colouring needs a MaveDB score set")
+    else:
+        sty["color"] = "consequence"
+        cart = STATE_CARTOON.get(col)
+        fn = {"plddt": ufv_plddt, "bfactor": ufv_bfactor, "topology": ufv_topology, "hotspots": ufv_hotspots,
+              "contacthubs": ufv_contacthubs, "alphamissense": ufv_alphamissense, "burden": ufv_burden,
+              "pockets": ufv_pockets}.get(cart)
+        if fn:
+            fn(obj)
+        elif _CARTOON_LAYER.get(obj) == "dms":
+            _reset_cartoon(obj)
+    _SHARE_QUERY[obj] = st["query"]
+    for lay in st["layers"]:
+        ufv_show_annotations(obj, lay, "all", search=(st["query"] or None) if lay == "var" else None, uid=uid)
+    if st["focus"]:
+        ufv_focus(obj, st["focus"], uid)
+    print("[UFV] %s: state applied (%s, %s colouring, layers %s%s%s)." % (
+        obj, st["structure"]["id"], col, ",".join(st["layers"]) or "none",
+        ("; query " + st["query"]) if st["query"] else "", ("; focus %d" % st["focus"]) if st["focus"] else ""))
+    for n in notes:
+        print("[UFV] state: " + n)
+    return {"obj": obj, "notes": notes}
+
+
+def ufv_state(action="", arg="", obj=None):
+    """ufv_state save <file.json> | load <file.json | link> | url [, object] — the shareable view state (schema v1, the same
+    one the browser extension's "Copy link to this view" and the VMD plugin use). save: write the current view (structure,
+    colouring, layers, variant query, focused residue, Nearby, pocket q, pLDDT fade, MaveDB set) to a JSON file. load:
+    read a file (or paste a link: the part after #ufv= is enough), fetch the accession + structure and apply it. url:
+    print the UniProt link that opens the same view in the browser. A file or link is validated: a bad key raises an error
+    that names it."""
+    parts = str(action or "").split(None, 1)
+    action = parts[0].lower() if parts else ""
+    if len(parts) > 1 and not arg:
+        arg = parts[1].strip()
+    arg = str(arg or "").strip().strip('"')
+    if action == "save" and arg:
+        notes = []
+        st = state_capture(obj, notes=notes)
+        state_save_file(arg, st)
+        print("[UFV] state saved to %s (%s, %s)." % (arg, st["acc"], st["structure"]["id"]))
+        for n in notes:
+            print("[UFV] state: " + n)
+        return st
+    if action == "load" and arg:
+        if "ufv=" in arg or arg.startswith("http"):
+            st = state_decode(arg.split("#", 1)[-1] if "#" in arg else arg)
+        else:
+            st = state_load_file(arg)
+        return state_apply(st, obj)
+    if action == "url":
+        notes = []
+        url = state_url(state_capture(obj, notes=notes))
+        print(url)
+        for n in notes:
+            print("[UFV] state: " + n)
+        return url
+    print("[UFV] usage: ufv_state save <file.json> | load <file.json | link> | url")
+    return None
+
+
 def _transplant_chains(obj):
     """viewer-molstar.js _focusNeighbourhood: chains carrying a non-water HETATM that are NOT the main
     (largest) chain = AlphaFill transplant chains (incl. donor binding-site PEPTIDES). AlphaFold-based
@@ -3490,7 +3649,7 @@ if _HAS_PYMOL:
         ("ufv_ligands", ufv_ligands), ("ufv_ligands_hide", ufv_ligands_hide),
         ("ufv_ligand_focus", ufv_ligand_focus), ("ufv_show_pocket", ufv_show_pocket),
         ("ufv_hide", ufv_hide), ("ufv_clear", ufv_clear), ("ufv_info", ufv_info),
-        ("ufv_csv", ufv_csv), ("ufv_provenance", ufv_provenance),
+        ("ufv_csv", ufv_csv), ("ufv_provenance", ufv_provenance), ("ufv_state", ufv_state),
         ("ufv_ligand_identity", ufv_ligand_identity), ("ufv_pockets_all", ufv_pockets_all),
         ("ufv_binding", ufv_binding), ("ufv_pdbekb", ufv_pdbekb), ("ufv_tractability", ufv_tractability),
         ("ufv_gnomad", ufv_gnomad), ("ufv_mavedb", ufv_mavedb), ("ufv_confidence", ufv_confidence), ("ufv_pae", ufv_pae),

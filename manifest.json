@@ -38,6 +38,7 @@
         "export.js",
         "analysis.js",
         "heatmap.js",
+        "share.js",
         "algorithms.js",
         "viewer-molstar.js",
         "modal.js",

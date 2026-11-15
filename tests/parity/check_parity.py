@@ -28,13 +28,23 @@ PARITY = [
     ("DMS_CALIBRATED_LABEL", "DMS_CALIBRATED_LABEL"),
     ("TOOL_VERSION", "TOOL_VERSION"),
     ("PROVENANCE_SOURCES", "PROVENANCE_SOURCES"),
+    ("STATE_LAYERS", "STATE_LAYERS"),
+    ("STATE_SOURCES", "STATE_SOURCES"),
+    ("STATE_COLOURS", "STATE_COLOURS"),
+    ("STATE_MAX_PAYLOAD", "STATE_MAX_PAYLOAD"),
+    ("STATE_NEARBY_RANGE", "STATE_NEARBY_RANGE"),
+    ("STATE_POCKETQ_RANGE", "STATE_POCKETQ_RANGE"),
+    ("ANN_AF_TOKENS", "ANN_AF_TOKENS"),         # share.js facet tokens (the query <-> checkbox conversion)
+    ("ANN_SUB_TOKENS", "ANN_SUB_TOKENS"),
+    ("ANN_CV_TOKENS", "ANN_CV_TOKENS"),
 ]
 # (classifier key in dump_js.js output, function in ufv_core.py)
 CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"),
                ("gnomadHgvsp", "_gnomad_parse_hgvsp"), ("gnomadText", "_gnomad_counts_text"),
                ("isLowConfidence", "is_low_confidence"), ("paeBetween", "pae_between"), ("paeUnit", "pae_unit"),
                ("rampRgb", "ramp_rgb"), ("maveOffset", "mave_offset"), ("dmsSummary", "dms_summary"),
-               ("provenanceHeader", "provenance_header_text"), ("provenanceUsed", "provenance_used")]
+               ("provenanceHeader", "provenance_header_text"), ("provenanceUsed", "provenance_used"),
+               ("stateUrl", "state_url_or_error")]
 MULTI_ARG = {"isLowConfidence", "paeBetween", "rampRgb", "maveOffset", "dmsSummary", "provenanceHeader", "provenanceUsed"}      # classifiers called with the input list spread as arguments
 # (key in ::ufv::gui::FACTOK, name in ufv_core.py)
 TOKEN_LISTS = [("af", "ANN_AF_TOKENS"), ("sub", "ANN_SUB_TOKENS"), ("cv", "ANN_CV_TOKENS")]
@@ -65,6 +75,8 @@ def main():
     js, core, errors = dump_js(), load_core(), []
     for js_name, py_name in PARITY:
         j, p = js[js_name], getattr(core, py_name)
+        if isinstance(p, tuple):
+            p = list(p)
         if isinstance(j, dict):     # (ordered tables compare as item lists; scalars as themselves)
             j, p = list(j.items()), list(p.items())
         if j != p:

@@ -43,4 +43,10 @@ function loadHeatmap() {
     return UFVHeatmap;
 }
 
-module.exports = { loadDataProcessor, loadApi, loadAnalysis, loadHeatmap, loadExport };
+function loadShare() {
+    let UFVShare;
+    eval(loadGlobal('share.js', 'UFVShare', c => c)); // eslint-disable-line no-eval
+    return UFVShare;
+}
+
+module.exports = { loadDataProcessor, loadApi, loadAnalysis, loadHeatmap, loadExport, loadShare };

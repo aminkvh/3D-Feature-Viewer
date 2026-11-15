@@ -1532,6 +1532,7 @@ proc ufv_show_annotations {args} {
     set cat [expr {[string tolower $category] eq "all" ? "all" : [::ufv::annot::cat_of $category]}]
     if {$cat eq ""} { error "unknown annotation category '$category' (ptms variants sites mutagenesis domains ligands partners pdbekb all)" }
     set cats [expr {$cat eq "all" ? $::ufv::annot::cats : [list $cat]}]
+    if {$cat in {var all}} { set ::ufv::share::query($mol) [string trim $search] }   ;# ufv_state save records it
     set known [dict create]
     foreach c $cats { foreach id [::ufv::annot::all_ids $mol $c] { dict set known $id 1 } }
     set spec [string trim $ids]
@@ -2578,4 +2579,192 @@ proc ufv_open_uniprot {{uid ""}} {
     if {$uid eq ""} { set uid $::ufv::uid }
     if {$uid eq ""} { error "no accession" }
     ::ufv::open_url "https://www.uniprot.org/uniprotkb/$uid/entry"
+}
+
+# ---------------------------------------------------------------------------------------------
+# ufv_state save <file.json> | load <file.json | link> | url ?molid?   - the shareable view state (schema v1; one definition in
+# ufv_core.state_validate, doc/state-schema.md; the PyMOL plugin and the browser extension's "Copy link to this view" use the
+# same one). save: the current view (structure, colouring, layers, variant query, focused residue, Nearby, pocket q, pLDDT
+# fade, MaveDB set) as canonical JSON. load: a file or a pasted link (the part after #ufv= is enough): fetches the accession +
+# structure and applies colour, layers, query, focus, fade, Nearby, pocket q and the MaveDB layer. url: print the UniProt link
+# that opens the same view in the browser. A bad key raises an error that names it.
+# ---------------------------------------------------------------------------------------------
+namespace eval ::ufv::share {
+    variable query    ;# mol -> search text last applied to the variant rows (ufv_show_annotations -search)
+    variable cached ""
+    array set query {}
+}
+proc ::ufv::share::tables {} {
+    variable cached
+    if {$cached eq ""} { set cached [::ufv::backend::call state_info [dict create]] }
+    return $cached
+}
+proc ::ufv::share::_s {v} { return [::ufv::json::raw [::ufv::json::str $v]] }
+proc ::ufv::share::_n {v} { return [::ufv::json::raw $v] }
+# panel / ufv_variants colour word (prefix / alias) -> canonical profile (ufv_core.variant_colour_profile)
+proc ::ufv::share::profile {col} {
+    set c [string tolower $col]
+    foreach {pre p} {dis disease pro provenance fre frequency af frequency cli clinvar cv clinvar rev clinvar star clinvar sub substitution} {
+        if {[string first $pre $c] == 0} { return $p }
+    }
+    return consequence
+}
+# -> {json notes} of the molecule's current view
+proc ::ufv::share::capture {mol} {
+    set uid [::ufv::mol_uid $mol]
+    set acc [string toupper [regsub {\-[0-9]+$} $uid ""]]
+    set tb [tables]
+    set notes {}
+    set s [::ufv::st::get $mol struct ""]
+    set source [expr {$s ne "" && [dict exists $s source] ? [dict get $s source] : [::ufv::conf::source $mol]}]
+    set sid "AF-$acc"
+    set iso ""
+    set chains {}
+    set src AlphaFold
+    if {$source eq "AlphaFold"} {
+        if {$s ne "" && [dict exists $s isoform] && [dict get $s isoform] ne "" && [dict get $s isoform] ne $acc} {
+            set iso [dict get $s isoform]
+            set sid "AF-$iso"
+        }
+    } elseif {$source eq "PDB" && $s ne "" && [dict exists $s pdbId] && [dict get $s pdbId] ne ""} {
+        set src PDB
+        set sid [string toupper [dict get $s pdbId]]
+        if {[dict exists $s chainIds]} { set chains [dict get $s chainIds] }
+    } elseif {$source eq "ProtVar-complex" && $s ne ""} {
+        set src ProtVar-complex
+        set sid [dict get $s key]
+    } else {
+        lappend notes "mol $mol ($source) cannot be shared; the state opens the AlphaFold model"
+    }
+    set st [dict create source [_s $src] id [_s $sid]]
+    if {[llength $chains]} { dict set st chains [::ufv::json::raw [::ufv::json::arr [lmap c $chains { _s $c }]]] }
+    # colouring: the cartoon mode, else the variant colour profile
+    set mode [::ufv::cartoon::mode $mol]
+    if {$mode eq "hubs"} { set mode contacthubs }
+    set color default
+    dict for {sname cname} [dict get $tb cartoon] { if {$cname eq $mode} { set color $sname } }
+    if {$color eq "default"} {
+        set vc [::ufv::st::get $mol [list annvc $uid] [dict create color consequence]]
+        set p [profile [expr {[dict exists $vc color] ? [dict get $vc color] : "consequence"}]]
+        if {$p ne "consequence"} { set color $p }
+    }
+    set layers {}
+    foreach c [dict get $tb layers] { if {[::ufv::annot::count $mol $c]} { lappend layers $c } }
+    set q [expr {[info exists ::ufv::share::query($mol)] ? $::ufv::share::query($mol) : ""}]
+    set f [::ufv::st::get $mol focus ""]
+    set focus null
+    if {$f ne "" && [dict get $f kind] eq "residue"} { set focus [dict get $f pos] }
+    set cs [::ufv::conf::state $mol]
+    set fade [expr {[dict get $cs enabled] ? [dict get $cs thr] : "false"}]
+    set mv null
+    set r [::ufv::backend::call mavedb_active [dict create uid $uid]]
+    if {[dict get $r urn] ne ""} { set mv [_s [dict get $r urn]] }
+    set nb [expr {min(15.0, max(3.0, double($::ufv::nearby)))}]
+    set d [dict create v 1 acc [_s $acc] isoform [expr {$iso eq "" ? [_n null] : [_s $iso]}] \
+        structure [::ufv::json::raw [::ufv::json::obj $st]] color [_s $color] \
+        layers [::ufv::json::raw [::ufv::json::arr [lmap l $layers { _s $l }]]] query [_s $q] focus [_n $focus] \
+        nearby [_n $nb] pocketQ [_n $::ufv::pocket_q] confidenceFade [_n $fade] mavedb [expr {$mv eq "null" ? [_n null] : $mv}]]
+    return [list [::ufv::json::obj $d] $notes]
+}
+proc ::ufv::share::_notes {notes} { foreach n $notes { puts "\[UFV\] state: $n" } }
+
+# Apply a state view (the backend's state_load / state_decode result).
+proc ::ufv::share::apply {view} {
+    set st [dict get $view state]
+    set acc [dict get $st acc]
+    set want [dict get $st structure]
+    set notes {}
+    ufv_fetch $acc
+    if {![info exists ::ufv::structs($acc)]} {
+        set ::ufv::structs($acc) [::ufv::backend::call structures [dict create uid $acc]]
+    }
+    set match ""
+    foreach s $::ufv::structs($acc) {
+        if {[dict get $s source] eq [dict get $want source] && [string equal -nocase [dict get $s key] [dict get $want id]]} { set match $s; break }
+    }
+    if {$match eq ""} {
+        lappend notes [expr {[dict get $want source] eq "ProtVar-complex" ? "ProtVar complexes are not supported yet" : "structure [dict get $want id] is not available for $acc"}]
+        foreach s $::ufv::structs($acc) { if {[dict get $s source] eq "AlphaFold" && [dict get $s isoform] eq ""} { set match $s; break } }
+        if {$match eq ""} { error "no AlphaFold model for $acc" }
+    }
+    # reuse a molecule that already is this structure, else download + load it
+    set mol ""
+    foreach m [molinfo list] {
+        if {[::ufv::st::has $m] && [::ufv::st::get $m uid] eq $acc && [dict exists [::ufv::st::get $m struct [dict create]] key] \
+            && [string equal -nocase [dict get [::ufv::st::get $m struct] key] [dict get $match key]]} { set mol $m; break }
+    }
+    if {$mol eq ""} {
+        set mol [expr {[dict get $match key] eq "AF-$acc" ? [ufv_load $acc] : [ufv_load_structure [dict get $match key] $acc]}]
+    }
+    set uid [::ufv::mol_uid $mol]
+    ufv_hide all $mol
+    # pLDDT fade, Nearby, pocket q
+    if {![dict get $view fadeOn]} {
+        ufv_confidence off "" $mol
+    } elseif {[string tolower [::ufv::conf::source $mol]] in {alphafold predicted}} {
+        ufv_confidence on [dict get $view fadeThr] $mol
+    }
+    ufv_nearby [dict get $st nearby] $mol
+    ::ufv::pocket_q_set [dict get $st pocketQ] $mol
+    # MaveDB layer, then the colouring
+    if {[dict get $st mavedb] ne ""} {
+        set r [ufv_mavedb load [dict get $st mavedb] $mol]
+        if {[dict exists $r ok] && ![dict get $r ok]} { lappend notes [dict get $r message] }
+    }
+    set col [dict get $st color]
+    set tb [tables]
+    if {$col in [dict get $tb profiles]} {
+        if {[::ufv::cartoon::mode $mol] eq "dms"} { ::ufv::cartoon::plain $mol }
+    } elseif {$col eq "dms"} {
+        if {[dict get $st mavedb] eq ""} { lappend notes "DMS colouring needs a MaveDB score set" }
+    } else {
+        set cart [dict get $view cartoon]
+        if {$cart ne ""} { ufv_cartoon $cart $mol } elseif {[::ufv::cartoon::mode $mol] eq "dms"} { ::ufv::cartoon::plain $mol }
+    }
+    ::ufv::annot::var_color $mol [dict get $view variantColor]
+    # layers (the query filters the variant rows) and the focused residue
+    set q [dict get $st query]
+    set ::ufv::share::query($mol) $q
+    foreach l [dict get $st layers] {
+        if {$l eq "var" && $q ne ""} { ufv_show_annotations $mol $l all set -search $q } else { ufv_show_annotations $mol $l all set }
+    }
+    if {[dict get $st focus] ne ""} { ufv_focus [dict get $st focus] $mol }
+    ::ufv::status "mol $mol: state applied ([dict get $match key], $col colouring, layers [expr {[llength [dict get $st layers]] ? [join [dict get $st layers] ,] : {none}}]\
+        [expr {$q ne {} ? "; query $q" : {}}][expr {[dict get $st focus] ne {} ? "; focus [dict get $st focus]" : {}}])."
+    ::ufv::share::_notes $notes
+    return $mol
+}
+
+proc ufv_state {{action ""} {arg ""} {molid ""}} {
+    switch -- [string tolower $action] {
+        save {
+            if {$arg eq ""} { error "usage: ufv_state save <file.json>" }
+            set mol [::ufv::resolve $molid]
+            lassign [::ufv::share::capture $mol] json notes
+            set path [file normalize $arg]
+            set r [::ufv::backend::call state_save [dict create path $path state [::ufv::json::raw $json]]]
+            ::ufv::status "state saved to $path."
+            ::ufv::share::_notes $notes
+            return $path
+        }
+        load {
+            if {$arg eq ""} { error "usage: ufv_state load <file.json | link>" }
+            if {[string first "ufv=" $arg] >= 0 || [string match -nocase http* $arg]} {
+                set p [expr {[string first # $arg] >= 0 ? [string range $arg [expr {[string first # $arg] + 1}] end] : $arg}]
+                set view [::ufv::backend::call state_decode [dict create payload $p]]
+            } else {
+                set view [::ufv::backend::call state_load [dict create path [file normalize $arg]]]
+            }
+            return [::ufv::share::apply $view]
+        }
+        url {
+            set mol [::ufv::resolve [expr {$arg ne "" ? $arg : $molid}]]
+            lassign [::ufv::share::capture $mol] json notes
+            set r [::ufv::backend::call state_url [dict create state [::ufv::json::raw $json]]]
+            puts [dict get $r url]
+            ::ufv::share::_notes $notes
+            return [dict get $r url]
+        }
+        default { error "usage: ufv_state save <file.json> | load <file.json | link> | url" }
+    }
 }

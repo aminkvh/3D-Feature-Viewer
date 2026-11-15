@@ -323,6 +323,16 @@ const UFVInjector = (() => {
         runtime.urlPoll = runtime.urlPoll || setInterval(onUrlChange, 1000);
     }
 
+    // "Copy link to this view" links: <entry URL>#ufv=<payload> opens the viewer in that state (share.js, modal.js openShared).
+    // Only on entry pages; modal.js refuses a link made for another accession. The payload is validated in share.js.
+    function checkShareHash(first) {
+        if (typeof UFVShare === 'undefined' || isVariantViewerPage() || isFeatureViewerPage() || !getUniProtId()) return;
+        const payload = UFVShare.fromHash(window.location.hash) || (first ? UFVShare.fromHash(runtime.initialHash) : null);
+        if (!payload || payload === runtime.lastSharePayload) return;
+        runtime.lastSharePayload = payload;
+        UFVModal.openShared(payload);
+    }
+
     function onUrlChange() {
         if (window.location.href === runtime.lastUrl) return;
         const prevPath = runtime.lastUrl.split('#')[0];
@@ -330,13 +340,15 @@ const UFVInjector = (() => {
         runtime.lastUrl = window.location.href;
         // Ignore hash-only changes (sidebar anchor links) — they don't switch pages
         // and firing handlePageType() would race with UniProt's sidebar indicator updates.
-        if (prevPath === newPath) return;
+        if (prevPath === newPath) { checkShareHash(false); return; }
         runtime.injectedIds.clear(); // new page/protein → forget which buttons we'd placed
         handlePageType();
+        checkShareHash(false);
     }
 
     function boot() {
         runtime.lastUrl = window.location.href;
+        if (runtime.initialHash === undefined) runtime.initialHash = window.location.hash;   // the SPA router may drop the hash
         // Patch history FIRST and unconditionally. The content script now loads across /uniprotkb* (incl.
         // the search/listing pages and the bare /uniprotkb/<id> URL). The user often lands on one of those
         // and then client-side-navigates into an entry; without an early history patch that SPA navigation
@@ -346,6 +358,7 @@ const UFVInjector = (() => {
         if (!id) return;
         if (!UFVState.state.uniprotId) UFVState.resetForProtein(id);
         handlePageType();
+        checkShareHash(true);
         // Restored from the back/forward (bfcache) cache: the content script doesn't re-run
         // and the injection timers may have been frozen, so re-arm injection on pageshow.
         if (!runtime.pageshowBound) {

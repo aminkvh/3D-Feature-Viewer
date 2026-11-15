@@ -1,10 +1,11 @@
 // Prints the data.js tables and classifier outputs that plugins/ufv_core.py must mirror.
 const fs = require('fs');
 const path = require('path');
-const { loadDataProcessor, loadHeatmap } = require('../js/load');
+const { loadDataProcessor, loadHeatmap, loadShare } = require('../js/load');
 
 const DP = loadDataProcessor();
 const HM = loadHeatmap();
+const SH = loadShare();
 const PAE_FX = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'P04637_pae_50.json'), 'utf8'));
 const PAE_BETWEEN_INPUTS = [[PAE_FX, 3, 40], [PAE_FX, 40, 3], [PAE_FX, 1, 1], [PAE_FX, 15, 20], [PAE_FX, 0, 5], [PAE_FX, 5, 51], [PAE_FX, 50, 50], [null, 1, 2], [PAE_FX, 1.5, 2]];
 const PAE_UNIT_INPUTS = [0, 7.5, 15, 22, 30, 31.75, 45, -1, null, NaN];
@@ -50,6 +51,26 @@ const PROV_INPUTS = [
     ['P04637', [PE('UniProt', '2026_04', '2026-11-12')], ['AlphaFold DB']],
     ['P04637', [PE('UniProt', '2026_04', '2026-11-12')], null],
     ['P04637', [PE('RCSB', null, '2026-05-05')]], ['P04637', []], ['Q9Y6K9-2', [PE('UniProt', '2026_04', '2026-11-14'), PE('AlphaMissense', null, '2026-11-14')]]];
+// shareable state: the URL (or the refusal message) for dicts a link / file / front end could hold
+const ST_BASE = { v: 1, acc: 'P04637' };
+const ST_FX = { v: 1, acc: 'P04637', isoform: null, structure: { source: 'AlphaFold', id: 'AF-P04637' }, color: 'dms', layers: ['var'],
+    query: 'cv:2+', focus: 273, nearby: 5, pocketQ: 0.1, confidenceFade: 70, mavedb: 'urn:mavedb:00000068-b-1' };
+const STATE_INPUTS = [ST_FX, ST_BASE, { acc: 'P04637', v: 1, focus: 273, color: 'dms', layers: ['var'], query: 'cv:2+', mavedb: 'urn:mavedb:00000068-b-1' },
+    { v: 1, acc: 'P38398', isoform: 'P38398-2', structure: { source: 'PDB', id: '1TUP_A', chains: ['A', 'B'] }, color: 'clinvar',
+        layers: ['site', 'ptm', 'var', 'dom'], query: 'af:rare|ultrarare sub:stop plddt:<70', focus: 1, nearby: 3.5, pocketQ: 0.4, confidenceFade: false },
+    { v: 1, acc: 'Q9Y6K9', structure: { source: 'ProtVar-complex', id: 'PVC-1' }, color: 'alphaMissense', layers: ['kb', 'prt', 'lig', 'mutag'], confidenceFade: 0, nearby: 15, pocketQ: 0.01 },
+    { v: 1, acc: 'A0A024R161', layers: ['var', 'bogus', 'ptm', 'var'], color: 'rainbow', unknownKey: { a: 1 }, nearby: 7.123456, pocketQ: 0.123456, confidenceFade: 55.5 },
+    { v: 1, acc: 'P04637', query: '  dis:"Li-Fraumeni syndrome" cv:3+  ' },
+    { v: 2, acc: 'P04637' }, { acc: 'P04637' }, { v: 1 }, { v: 1, acc: 'p04637' }, { v: 1, acc: 'not-an-acc' },
+    { v: 1, acc: 'P04637', focus: 0 }, { v: 1, acc: 'P04637', focus: 1.5 }, { v: 1, acc: 'P04637', focus: 100001 },
+    { v: 1, acc: 'P04637', nearby: 2 }, { v: 1, acc: 'P04637', pocketQ: 0.5 }, { v: 1, acc: 'P04637', confidenceFade: true },
+    { v: 1, acc: 'P04637', confidenceFade: 100.5 }, { v: 1, acc: 'P04637', mavedb: 'urn:mavedb:bad' },
+    { v: 1, acc: 'P04637', query: 'caf\u00e9' }, { v: 1, acc: 'P04637', query: 'x'.repeat(201) },
+    { v: 1, acc: 'P04637', layers: 'var' }, { v: 1, acc: 'P04637', layers: [1] }, { v: 1, acc: 'P04637', color: 5 },
+    { v: 1, acc: 'P04637', structure: { source: 'Mystery', id: 'x' } }, { v: 1, acc: 'P04637', structure: { source: 'PDB', id: 'a b' } },
+    { v: 1, acc: 'P04637', structure: { source: 'PDB', id: '1TUP', chains: ['ABCDE'] } }, { v: 1, acc: 'P04637', structure: 'AF' },
+    { v: 1, acc: 'P04637', isoform: 'P38398-2' }, { v: 1, acc: 'P04637', isoform: 'P04637-1234' }, [1, 2], 'text', null];
+const stateUrl = x => { try { return SH.url(x, () => {}); } catch (e) { return 'ERR:' + e.message; } };
 const USED_INPUTS = [0, 1].flatMap(a => [0, 1].flatMap(g => [0, 1].flatMap(d => [0, 1].map(f => [!!a, !!g, !!d, !!f]))));
 const colors = cats => Object.fromEntries(Object.entries(cats).map(([k, v]) => [k, v.color]));
 
@@ -68,7 +89,10 @@ console.log(JSON.stringify({
         maveOffset: MAVE_OFFSET_INPUTS.map(x => [x, DP.maveOffset(...x)]),
         dmsSummary: DMS_SUMMARY_INPUTS.map(x => [x, DP.dmsSummary(...x, HM.rampRgb)]),
         provenanceHeader: PROV_INPUTS.map(x => [x, DP.provenanceHeader(...x)]),
-        provenanceUsed: USED_INPUTS.map(x => [x, DP.provenanceUsed(...x)]) },
+        provenanceUsed: USED_INPUTS.map(x => [x, DP.provenanceUsed(...x)]),
+        stateUrl: STATE_INPUTS.map(x => [x, stateUrl(x)]) },
+    STATE_LAYERS: SH.LAYERS, STATE_SOURCES: SH.SOURCES, STATE_COLOURS: SH.COLOURS, STATE_MAX_PAYLOAD: SH.MAX_PAYLOAD,
+    STATE_NEARBY_RANGE: SH.NEARBY_RANGE, STATE_POCKETQ_RANGE: SH.POCKETQ_RANGE, ANN_AF_TOKENS: SH.AF_TOKENS, ANN_SUB_TOKENS: SH.SUB_TOKENS, ANN_CV_TOKENS: SH.CV_TOKENS,
     PLDDT_FADE_DEFAULT: DP.PLDDT_FADE_DEFAULT, PAE_UNCERTAIN_DEFAULT: DP.PAE_UNCERTAIN_DEFAULT, PAE_RAMP: DP.PAE_RAMP, PAE_RAMP_MAX: DP.PAE_RAMP_MAX, GNOMAD_MIN_AGREEMENT: DP.GNOMAD_MIN_AGREEMENT, GNOMAD_STATUS_TEXT: DP.GNOMAD_STATUS_TEXT,
     DMS_RAMP: DP.DMS_RAMP, DMS_MIN_AGREEMENT: DP.DMS_MIN_AGREEMENT, DMS_UNCALIBRATED_LABEL: DP.DMS_UNCALIBRATED_LABEL, DMS_CALIBRATED_LABEL: DP.DMS_CALIBRATED_LABEL,
     TOOL_VERSION: DP.TOOL_VERSION, PROVENANCE_SOURCES: DP.PROVENANCE_SOURCES,

@@ -9807,6 +9807,279 @@ def _op_filter_query(a):
 # ---- end annotation search (v3) ----
 
 
+# ----------------------------------------------------------------------------------------------
+# Shareable view state (schema v1; browser twin: share.js; schema: doc/state-schema.md).
+# {v, acc, isoform, structure{source,id,chains?}, color, layers[], query, focus, nearby, pocketQ, confidenceFade, mavedb}.
+# A link or file is UNTRUSTED input: size cap, JSON only, every key type-checked, numbers bounded, strings
+# length-capped and character-checked, unknown keys ignored, unknown layer / colour names dropped with a note.
+# The canonical payload (keys sorted, no whitespace, UTF-8, base64url without padding) is byte-identical to share.js.
+# ----------------------------------------------------------------------------------------------
+STATE_VERSION = 1
+STATE_MAX_PAYLOAD = 8192
+STATE_MAX_QUERY = 200
+STATE_MAX_LAYERS = 32
+STATE_MAX_CHAINS = 32
+STATE_FOCUS_MAX = 100000
+STATE_NEARBY_RANGE = (3, 15)
+STATE_POCKETQ_RANGE = (0.01, 0.4)
+STATE_NEARBY_DEFAULT, STATE_POCKETQ_DEFAULT, STATE_FADE_DEFAULT = 5, 0.1, 70
+STATE_URL_BASE = "https://www.uniprot.org/uniprotkb/"
+STATE_LAYERS = ("ptm", "var", "site", "mutag", "dom", "lig", "prt", "kb")
+STATE_SOURCES = ("AlphaFold", "PDB", "ProtVar-complex")
+STATE_COLOURS = ("default", "plddt", "bfactor", "topology", "hotspots", "distantContacts", "alphaMissense", "residueBurden",
+                 "prism", "dms", "consequence", "disease", "provenance", "frequency", "clinvar", "substitution")
+STATE_VARIANT_PROFILES = ("consequence", "disease", "provenance", "frequency", "clinvar", "substitution")
+# state colour name -> the PyMOL / VMD cartoon layer name (the extension uses the state names themselves)
+STATE_CARTOON = {"plddt": "plddt", "bfactor": "bfactor", "topology": "topology", "hotspots": "hotspots",
+                 "distantContacts": "contacthubs", "alphaMissense": "alphamissense", "residueBurden": "burden",
+                 "prism": "pockets", "dms": "dms"}
+_RE_STATE_ACC = re.compile(r"(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})")
+_RE_STATE_ISOFORM = re.compile(r"([A-Z0-9]{6,10})-[0-9]{1,3}")
+_RE_STATE_URN = re.compile(r"urn:mavedb:\d{8}-[A-Za-z0-9]{1,16}-\d{1,6}")
+_RE_STATE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+_RE_STATE_CHAIN = re.compile(r"[A-Za-z0-9]{1,4}")
+_RE_STATE_QUERY = re.compile(r"[\x20-\x7e]*")
+_RE_STATE_B64U = re.compile(r"[A-Za-z0-9_-]*")
+
+
+class UnsupportedStateVersion(ValueError):
+    def __init__(self, v=None):
+        num = isinstance(v, (int, float)) and not isinstance(v, bool)
+        ValueError.__init__(self, "unsupported state version %s (this build reads version %d)"
+                            % (("%g" % v) if num else "(missing)", STATE_VERSION))
+
+
+def _state_fail(key, why):
+    raise ValueError("invalid state: '%s' %s" % (key, why))
+
+
+def _state_num(v, key, lo, hi):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")) or v < lo or v > hi:
+        _state_fail(key, "must be a number %g..%g" % (lo, hi))
+    r = round(float(v), 4)
+    return int(r) if r == int(r) else r
+
+
+def _state_note(msg):
+    print("[UFV] " + msg)
+
+
+def state_validate(d, note=None):
+    """Raw dict (a decoded link / file / a front end's capture) -> normalised state (every key present, layers in
+    canonical order). Raises ValueError naming the bad key (UnsupportedStateVersion for v != 1)."""
+    note = note or _state_note
+    if not isinstance(d, dict):
+        _state_fail("state", "must be an object")
+    v = d.get("v")
+    if "v" not in d or isinstance(v, bool) or not isinstance(v, (int, float)) or v != STATE_VERSION:
+        raise UnsupportedStateVersion(v)
+
+    def get(k):
+        return d.get(k)                 # None = absent for the keys that are not nullable
+    acc = d.get("acc")
+    if not isinstance(acc, str) or not _RE_STATE_ACC.fullmatch(acc):
+        _state_fail("acc", "must be a UniProt accession")
+    out = {"v": STATE_VERSION, "acc": acc}
+    iso = d.get("isoform")
+    if iso is not None:
+        m = _RE_STATE_ISOFORM.fullmatch(iso) if isinstance(iso, str) else None
+        if not m or m.group(1) != acc:
+            _state_fail("isoform", "must be null or <accession>-<n> of the same entry")
+    out["isoform"] = iso
+    st = get("structure")
+    if st is None:
+        out["structure"] = {"source": "AlphaFold", "id": "AF-" + acc}
+    else:
+        if not isinstance(st, dict):
+            _state_fail("structure", "must be an object")
+        if not isinstance(st.get("source"), str) or st["source"] not in STATE_SOURCES:
+            _state_fail("structure.source", "must be one of " + ", ".join(STATE_SOURCES))
+        if not isinstance(st.get("id"), str) or not _RE_STATE_ID.fullmatch(st["id"]):
+            _state_fail("structure.id", "must be 1-64 characters of A-Z a-z 0-9 _ . : -")
+        out["structure"] = {"source": st["source"], "id": st["id"]}
+        ch = st.get("chains")
+        if ch is not None:
+            if (not isinstance(ch, list) or len(ch) > STATE_MAX_CHAINS
+                    or not all(isinstance(c, str) and _RE_STATE_CHAIN.fullmatch(c) for c in ch)):
+                _state_fail("structure.chains", "must be at most %d chain ids of 1-4 letters / digits" % STATE_MAX_CHAINS)
+            out["structure"]["chains"] = list(ch)
+    col = get("color")
+    if col is None:
+        out["color"] = "default"
+    else:
+        if not isinstance(col, str) or len(col) > 64:
+            _state_fail("color", "must be a colour name")
+        if col in STATE_COLOURS:
+            out["color"] = col
+        else:
+            note("state: unknown colour '%s' ignored (default colouring used)" % col[:40])
+            out["color"] = "default"
+    lay = get("layers")
+    if lay is None:
+        out["layers"] = []
+    else:
+        if not isinstance(lay, list) or len(lay) > STATE_MAX_LAYERS:
+            _state_fail("layers", "must be a list of at most %d layer names" % STATE_MAX_LAYERS)
+        want = set()
+        for lname in lay:
+            if not isinstance(lname, str) or len(lname) > 64:
+                _state_fail("layers", "must hold only layer names")
+            if lname in STATE_LAYERS:
+                want.add(lname)
+            else:
+                note("state: unknown layer '%s' ignored" % lname[:40])
+        out["layers"] = [x for x in STATE_LAYERS if x in want]
+    q = get("query")
+    if q is None:
+        out["query"] = ""
+    else:
+        if not isinstance(q, str) or len(q) > STATE_MAX_QUERY or not _RE_STATE_QUERY.fullmatch(q):
+            _state_fail("query", "must be printable ASCII text of at most %d characters" % STATE_MAX_QUERY)
+        out["query"] = q.strip()
+    fo = d.get("focus")
+    if fo is not None:
+        if isinstance(fo, bool) or not isinstance(fo, (int, float)) or fo != fo or fo in (float("inf"), float("-inf")) \
+                or fo != int(fo) or fo < 1 or fo > STATE_FOCUS_MAX:
+            _state_fail("focus", "must be an integer 1..%d" % STATE_FOCUS_MAX)
+        fo = int(fo)
+    out["focus"] = fo
+    nb = get("nearby")
+    out["nearby"] = STATE_NEARBY_DEFAULT if nb is None else _state_num(nb, "nearby", *STATE_NEARBY_RANGE)
+    pq = get("pocketQ")
+    out["pocketQ"] = STATE_POCKETQ_DEFAULT if pq is None else _state_num(pq, "pocketQ", *STATE_POCKETQ_RANGE)
+    cf = get("confidenceFade")
+    out["confidenceFade"] = STATE_FADE_DEFAULT if cf is None else (False if cf is False else _state_num(cf, "confidenceFade", 0, 100))
+    mv = d.get("mavedb")
+    if mv is not None and (not isinstance(mv, str) or len(mv) > 64 or not _RE_STATE_URN.fullmatch(mv)):
+        _state_fail("mavedb", "must be null or a MaveDB score-set URN")
+    out["mavedb"] = mv
+    return out
+
+
+def state_canonical(d, note=None):
+    """The canonical JSON text of a state (validated first): keys sorted, no whitespace, UTF-8."""
+    return json.dumps(state_validate(d, note), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def state_encode(d, note=None):
+    import base64
+    raw = state_canonical(d, note).encode("utf-8")
+    return "ufv=" + base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _state_no_const(c):
+    raise ValueError("invalid state payload: not valid JSON")
+
+
+def state_decode(payload, note=None):
+    """'ufv=<payload>' | '#ufv=<payload>' | '<payload>' -> validated state. ValueError / UnsupportedStateVersion."""
+    import base64
+    p = str(payload if payload is not None else "")
+    if p[:1] == "#":
+        p = p[1:]
+    if p.startswith("ufv="):
+        p = p[4:]
+    if len(p) > STATE_MAX_PAYLOAD:
+        raise ValueError("invalid state payload: larger than %d characters" % STATE_MAX_PAYLOAD)
+    if not p or not _RE_STATE_B64U.fullmatch(p) or len(p) % 4 == 1:
+        raise ValueError("invalid state payload: not base64url")
+    try:
+        obj = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)).decode("utf-8"), parse_constant=_state_no_const)
+    except ValueError:
+        raise ValueError("invalid state payload: not valid UTF-8 JSON")
+    if not isinstance(obj, dict):
+        _state_fail("state", "must be an object")
+    return state_validate(obj, note)
+
+
+def state_url(d, note=None):
+    s = state_validate(d, note)
+    return "%s%s/entry#%s" % (STATE_URL_BASE, s["acc"], state_encode(s, note))
+
+
+def state_url_or_error(d):
+    """state_url, or 'ERR:<message>' (the parity classifier: JS and Python must refuse the same input the same way)."""
+    try:
+        return state_url(d, lambda m: None)
+    except ValueError as e:
+        return "ERR:%s" % e
+
+
+def state_check_page(state, page_acc):
+    """May a state for state['acc'] be applied for the entry `page_acc`? -> (ok, message)."""
+    page = re.sub(r"-\d+$", "", str(page_acc or "").upper())
+    if not page:
+        return False, "open a UniProtKB entry page to use this link"
+    if page == state["acc"]:
+        return True, ""
+    return False, "this link is for %s" % state["acc"]
+
+
+def state_save_file(path, d):
+    """Write a state as canonical JSON (the same bytes the link carries) -> the normalised state."""
+    s = state_validate(d)
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(state_canonical(s) + "\n")
+    return s
+
+
+def state_load_file(path):
+    """Read + validate a state file (<= 64 KB, JSON only) -> the normalised state; ValueError when it is not valid."""
+    if os.path.getsize(path) > 8 * STATE_MAX_PAYLOAD:
+        raise ValueError("invalid state: file is larger than %d bytes" % (8 * STATE_MAX_PAYLOAD))
+    with open(path, encoding="utf-8") as fh:
+        try:
+            obj = json.loads(fh.read(), parse_constant=_state_no_const)
+        except ValueError:
+            raise ValueError("invalid state: %s is not valid JSON" % os.path.basename(path))
+    return state_validate(obj)
+
+
+def state_view(s):
+    """What a front end needs to apply a validated state, flattened for Tcl (None / False are ambiguous there):
+    {state, fadeOn, fadeThr, cartoon (PyMOL / VMD layer name or ''), variantColor (profile), url}."""
+    col = s["color"]
+    return {"state": s, "fadeOn": s["confidenceFade"] is not False,
+            "fadeThr": STATE_FADE_DEFAULT if s["confidenceFade"] is False else s["confidenceFade"],
+            "cartoon": STATE_CARTOON.get(col, ""), "variantColor": col if col in STATE_VARIANT_PROFILES else "consequence",
+            "url": state_url(s, lambda m: None)}
+
+
+@_serve_op("state_info")
+def _op_state_info(a):
+    return {"layers": list(STATE_LAYERS), "colours": list(STATE_COLOURS), "sources": list(STATE_SOURCES),
+            "cartoon": dict(STATE_CARTOON), "profiles": list(STATE_VARIANT_PROFILES)}
+
+
+@_serve_op("state_save")
+def _op_state_save(a):
+    """{path, state} -> {path, url}: validate (ValueError names the bad key), write the canonical JSON."""
+    s = state_save_file(str(a.get("path") or ""), a.get("state"))
+    return {"path": a["path"], "url": state_url(s, lambda m: None)}
+
+
+@_serve_op("state_load")
+def _op_state_load(a):
+    return state_view(state_load_file(str(a.get("path") or "")))
+
+
+@_serve_op("mavedb_active")
+def _op_mavedb_active(a):
+    """The URN of the applied DMS layer ("" when none): ufv_state save."""
+    return {"urn": (dms_active(_arg_uid(a)) or {}).get("urn") or ""}
+
+
+@_serve_op("state_decode")
+def _op_state_decode(a):
+    return state_view(state_decode(str(a.get("payload") or "")))
+
+
+@_serve_op("state_url")
+def _op_state_url(a):
+    return {"url": state_url(a.get("state"))}
+# ---- end shareable state ----
+
+
 def _serve(stdin=None, stdout=None, workers=4):
     """JSON-lines request loop (see the section comment). Ends at stdin EOF or a 'shutdown' op."""
     import traceback

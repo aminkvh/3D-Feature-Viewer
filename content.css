@@ -1142,6 +1142,11 @@
     display: block;
 }
 
+.ufv-toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 2147483647;
+    max-width: min(560px, 90vw); padding: 10px 16px; border-radius: 8px; font: 13px/1.4 system-ui, sans-serif;
+    background: #263238; color: #fff; box-shadow: 0 4px 16px rgba(0, 0, 0, .35); pointer-events: none;
+}
 .ufv-dl-opt {
     display: block;
     width: 100%;
