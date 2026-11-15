@@ -346,6 +346,19 @@ def _is_cert_error(exc):
     return isinstance(r, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(r)
 
 
+_RELEASE_SEEN = {}     # UniProt REST url -> X-UniProt-Release of the live response (data provenance)
+
+
+def _note_release(url, r):
+    try:
+        if urllib.parse.urlparse(url).hostname == "rest.uniprot.org":
+            v = r.headers.get("X-UniProt-Release")
+            if v:
+                _RELEASE_SEEN[url] = v
+    except Exception:
+        pass
+
+
 def _http_get(url):
     if _OFFLINE:
         raise OSError("offline (UFV_OFFLINE=1)")
@@ -355,12 +368,14 @@ def _http_get(url):
     if host not in _SSL_FALLBACK["hosts"]:
         try:
             with ureq.urlopen(req, timeout=60, context=_ssl_default()) as r:
+                _note_release(url, r)
                 return r.read()
         except Exception as exc:
             if not _is_cert_error(exc) or not _ssl_fallback_context():
                 raise
     ctx = _ssl_fallback_context()
     with ureq.urlopen(req, timeout=60, context=ctx) as r:
+        _note_release(url, r)
         data = r.read()
     _SSL_FALLBACK["hosts"].add(host)      # verified with the fallback: use it straight away next time
     return data
@@ -474,6 +489,8 @@ def _fetch_bytes(url, cache=False, refresh=False, validate=None, cache_404=None)
                 validate(raw)
             if len(raw) <= DISK_CACHE_MAX_ITEM:
                 _cache_write(url, raw)
+                if url in _RELEASE_SEEN:      # a later cache hit still knows which UniProt release the body is from
+                    _cache_write(url + "#release", _RELEASE_SEEN[url].encode("utf-8"))
             _RECENT[:] = [e for e in _RECENT if e[0] != url]   # a refresh replaces the old copy
             if len(raw) <= _RECENT_MAX_BYTES:
                 _RECENT.append((url, raw))
@@ -498,11 +515,16 @@ def _get_json_raw(url, cache=True, refresh=False):
     if raw is None:
         return None, None
     if box and box[0] is raw:
+        if box[1] is not None:
+            _prov_note_url(url)
         return raw, box[1]
     try:
-        return raw, json.loads(raw.decode("utf-8"))
+        data = json.loads(raw.decode("utf-8"))
     except Exception:
         return raw, None
+    if data is not None:
+        _prov_note_url(url)
+    return raw, data
 
 
 def _get_json(url, cache=True, refresh=False):
@@ -513,6 +535,7 @@ def _get_text(url, cache=False, refresh=False):
     raw = _fetch_bytes(url, cache, refresh)
     if raw is None:
         return None
+    _prov_note_url(url)
     try:
         return raw.decode("utf-8", "replace")
     except Exception:
@@ -929,13 +952,20 @@ def _gnomad_parse_hgvsp(h):
     return [wt, int(m.group(2)), mt]
 
 
-def fetch_gnomad_counts(gene):
+def fetch_gnomad_counts(gene, uid=None):
     """api.js getGnomadCounts: {version:'gnomad_r4', variants:[{variant_id, hgvsp, exome, genome}]} or
     {error: 'not_found'|'rate_limited'|'network'}. Never raises. Cached per gene for the session (errors that
     may be transient are not cached); serialised and spaced >= GNOMAD_MIN_GAP_S apart."""
     key = str(gene or "").strip().upper()
     if not key:
         return {"error": "not_found"}
+    res = _fetch_gnomad_counts(key)
+    if uid and res.get("version"):                 # `uid`: the accession the counts are used for (provenance)
+        provenance_record(uid, "gnomAD", res["version"], "https://gnomad.broadinstitute.org/api")
+    return res
+
+
+def _fetch_gnomad_counts(key):
     with _GNOMAD_LOCK:                      # the lock also serialises requests (the throttle is per client)
         if key in _GNOMAD["cache"]:
             return _GNOMAD["cache"][key]
@@ -1024,6 +1054,133 @@ GNOMAD_STATUS_TEXT = {"transcript_mismatch": "gnomAD transcript \u2260 UniProt c
                       "network": "gnomAD request failed"}
 
 
+# ---- data provenance -------------------------------------------------------------------------------------------
+# One entry per (accession, source): {source, version, retrieved (local YYYY-MM-DD), url}. A repeated fetch refreshes `retrieved`
+# (and `url`; a known version is kept unless the new one is known too). Later tasks record their fetches with ONE call:
+#     provenance_record(uid, source, version, url)
+# Every _get_json / _get_text / _memo_json read of a known source URL is recorded by _prov_note_url (no per-site code).
+_PROVENANCE = {}      # UID -> {source: entry}
+_PROV_LOCK = threading.Lock()
+_PROV_HOOKS = {"today": lambda: time.strftime("%Y-%m-%d")}
+_PROV_CTX = {"uid": None}     # the protein being viewed / listed: PDBe, RCSB and AlphaFill requests are keyed by PDB id, not accession
+
+
+def provenance_record(uid, source, version=None, url="", retrieved=None):
+    key = str(uid or "").strip().upper()
+    if not key or source not in PROVENANCE_SOURCES:
+        return
+    with _PROV_LOCK:
+        d = _PROVENANCE.setdefault(key, {})
+        old = d.get(source)
+        ver = (str(version) if version not in (None, "") else (old["version"] if old else None))
+        d[source] = {"source": source, "version": ver, "retrieved": retrieved or _PROV_HOOKS["today"](),
+                     "url": url or (old["url"] if old else "")}
+
+
+def provenance(uid):
+    """The recorded entries of `uid`, in PROVENANCE_SOURCES order: [{source, version, retrieved, url}]."""
+    with _PROV_LOCK:
+        d = _PROVENANCE.get(str(uid or "").strip().upper()) or {}
+        return [dict(d[s]) for s in PROVENANCE_SOURCES if s in d]
+
+
+def provenance_header_text(uid, entries):
+    """data.js provenanceHeader: '# 3D Feature Viewer <ver> | <uid> | <Source version> ... | retrieved <latest date>'. Only sources with
+    a version, in PROVENANCE_SOURCES order; the date is the latest `retrieved` among ALL entries (none: no date part)."""
+    by = {e["source"]: e for e in (entries or [])}
+    parts = ["# 3D Feature Viewer " + TOOL_VERSION, str(uid or "").upper()]
+    for s in PROVENANCE_SOURCES:
+        e = by.get(s)
+        if e and e.get("version") not in (None, ""):
+            parts.append("%s %s" % (s, e["version"]))
+    dates = sorted(e["retrieved"] for e in (entries or []) if e.get("retrieved"))
+    if dates:
+        parts.append("retrieved " + dates[-1])
+    return " | ".join(parts)
+
+
+def provenance_header(uid):
+    return provenance_header_text(uid, provenance(uid))
+
+
+def provenance_table(uid):
+    """The `ufv_provenance` text (PyMOL and VMD print the same): one row per recorded source; version '-' = not published."""
+    rows = provenance(uid)
+    out = ["Data sources for %s (3D Feature Viewer %s)" % (str(uid or "").upper(), TOOL_VERSION)]
+    if not rows:
+        return out[0] + "\n  nothing fetched yet."
+    w = max(len(r["source"]) for r in rows)
+    v = max(len(r["version"] or "-") for r in rows)
+    out.append("  %-*s  %-*s  %-10s  %s" % (w, "Source", v, "Version", "Retrieved", "URL"))
+    for r in rows:
+        out.append("  %-*s  %-*s  %-10s  %s" % (w, r["source"], v, r["version"] or "-", r["retrieved"], r["url"]))
+    return "\n".join(out)
+
+
+def _uniprot_release(url):
+    """X-UniProt-Release of the response `url` came from: the live header, else the one stored with the disk-cache copy."""
+    v = _RELEASE_SEEN.get(url)
+    if v:
+        return v
+    raw = _cache_read(url + "#release", stale=True)
+    return raw.decode("utf-8", "replace").strip() or None if raw else None
+
+
+def _prov_date(url):
+    """Local date the (possibly disk-cached) body of `url` was downloaded: the cache file's mtime, else today."""
+    try:
+        if _DISK_CACHE_ON:
+            return time.strftime("%Y-%m-%d", time.localtime(os.path.getmtime(_cache_file(url))))
+    except Exception:
+        pass
+    return _PROV_HOOKS["today"]()
+
+
+_RE_PROV_ACC = r"([A-Za-z0-9]+)(?:-\d+)?"
+
+
+def _prov_source_for_url(url):
+    """(source, accession or None for 'the viewed protein') of a request URL, or None (api.js _provFor)."""
+    m = re.match(r"https://rest\.uniprot\.org/uniprotkb/" + _RE_PROV_ACC, url)
+    if m:
+        return "UniProt", m.group(1)
+    m = re.match(r"https://www\.ebi\.ac\.uk/proteins/api/[a-z-]+/" + _RE_PROV_ACC, url)
+    if m:
+        return "EBI variation", m.group(1)
+    m = re.match(r"https://alphafold\.ebi\.ac\.uk/files/AF-([A-Za-z0-9]+)(?:-\d+)?-F1-aa-substitutions", url)
+    if m:
+        return "AlphaMissense", m.group(1)
+    m = re.match(r"https://alphafold\.ebi\.ac\.uk/(?:api/prediction/|files/AF-)([A-Za-z0-9]+)", url)
+    if m:
+        return "AlphaFold DB", m.group(1)
+    m = re.match(r"https://www\.ebi\.ac\.uk/ProtVar/api/(?:score|prediction/\w+)/" + _RE_PROV_ACC + "/", url) \
+        or re.match(r"https://www\.ebi\.ac\.uk/ProtVar/api/mapping\?q=" + _RE_PROV_ACC, url)
+    if m:
+        return "ProtVar", m.group(1)
+    if url.startswith("https://www.ebi.ac.uk/pdbe/api/"):
+        return "PDBe/SIFTS", None
+    if url.startswith("https://data.rcsb.org/"):
+        return "RCSB", None
+    if url.startswith("https://alphafill.eu/"):
+        return "AlphaFill", None
+    return None
+
+
+def _prov_note_url(url):
+    try:
+        hit = _prov_source_for_url(url)
+        if not hit:
+            return
+        source, acc = hit
+        uid = acc.upper() if acc else (_PROV_CTX["uid"] or _STATE.get("uid"))
+        if not uid:
+            return
+        provenance_record(uid, source, _uniprot_release(url) if source == "UniProt" else None,
+                          url.split("?")[0] if source == "RCSB" else url, _prov_date(url))    # (the RCSB GraphQL query is not part of the address)
+    except Exception:
+        pass
+
+
 def _gnomad_counts_text(g):
     """data.js gnomadText: 'gnomAD v4: AC 3 / AN 1,461,874 (AF 2.1e-6), 0 hom \u00b7 exomes 3, genomes 0'."""
     if not g:
@@ -1049,7 +1206,7 @@ def gnomad_merge_for(uid):
     gene = ann.get("gene") or ""
     if not gene:
         return {"status": "not_found", "merged": 0, "agreement": 0, "gene": ""}
-    out = merge_gnomad(ann["variants"], fetch_gnomad_counts(gene), ann["sequence"])
+    out = merge_gnomad(ann["variants"], fetch_gnomad_counts(gene, uid), ann["sequence"])
     out["gene"] = gene
     if out["status"] == "ok":
         _VMD_ANN_MEMO.pop(ann.get("uid"), None)
@@ -1071,6 +1228,10 @@ DMS_MIN_AGREEMENT = 0.95
 DMS_RAMP = ["#2166ac", "#67a9cf", "#f7f7f7", "#ef8a62", "#b2182b"]       # 0 = normal / low score (blue) .. 1 = abnormal / high (red)
 DMS_UNCALIBRATED_LABEL = "uncalibrated: higher = ? (see assay)"
 DMS_CALIBRATED_LABEL = "calibrated: blue = normal, red = abnormal"
+# Data provenance (data.js TOOL_VERSION / PROVENANCE_SOURCES / provenanceHeader; api.js provenance)
+TOOL_VERSION = "2.3.0"
+PROVENANCE_SOURCES = ["UniProt", "EBI variation", "AlphaFold DB", "AlphaMissense", "ProtVar", "gnomAD", "MaveDB", "ClinVar (NCBI)",
+                      "PDBe/SIFTS", "RCSB", "AlphaFill"]
 _AA1_TO_3 = {v: k for k, v in _GNOMAD_AA3.items()}
 _RE_MAVE_URN = re.compile(r"urn:mavedb:[0-9]{8}-[A-Za-z0-9]+-[0-9]+")
 _RE_MAVE_HGVS = re.compile(r"(?:[A-Za-z0-9_.]+:)?p\.([A-Z][a-z]{2})([0-9]+)(=|[A-Z][a-z]{2})")
@@ -1212,9 +1373,17 @@ def mavedb_set(urn):
     return _mave_cached("sets", str(urn), fetch)
 
 
-def mavedb_scores(urn):
+def mavedb_scores(urn, uid=None):
     """api.js getMaveScores: the scores CSV of a set -> [{hgvsPro, score}] (rows without hgvs_pro dropped; score None
-    when NA); {error} on failure ('format' when the CSV has no hgvs_pro / score column)."""
+    when NA); {error} on failure ('format' when the CSV has no hgvs_pro / score column). `uid`: the accession the set is
+    used for (provenance: MaveDB <urn>)."""
+    rows = _mavedb_scores(urn)
+    if uid and isinstance(rows, list):
+        provenance_record(uid, "MaveDB", urn, "%s/score-sets/%s" % (MAVE_URL, urn))
+    return rows
+
+
+def _mavedb_scores(urn):
     if not _RE_MAVE_URN.fullmatch(str(urn)):
         return {"error": "urn"}
 
@@ -1419,7 +1588,7 @@ def dms_load(ann, urn):
     info = mavedb_set(urn)
     if info.get("error"):
         return {"ok": False, "error": info["error"], "message": "MaveDB %s: the score-set record could not be fetched (%s)." % (urn, info["error"])}
-    rows = mavedb_scores(urn)
+    rows = mavedb_scores(urn, uid)
     if isinstance(rows, dict):
         return {"ok": False, "error": rows["error"], "message": "MaveDB %s: the scores could not be fetched (%s)." % (urn, rows["error"])}
     out = dms_layer(urn, rows, ann.get("sequence") or "", info.get("calibrations"))
@@ -2792,6 +2961,7 @@ def _pae_matrix(af_id, version=None):
         del raw
         _PAE_CACHE[(key, v)] = pae
         if pae is not None:
+            provenance_record(key.split("-")[0], "AlphaFold DB", None, PAE_URL.format(af_id, v))
             # bounded: an n x n float32 matrix is up to 25 MB (2500 residues); keep the most recent few
             # (re-parsed from the disk cache if needed again). Misses (None) are tiny and all kept.
             held = [k for k, m in _PAE_CACHE.items() if m is not None]
@@ -3283,6 +3453,7 @@ def fetch_annotations(uid, force=False):
         _STATE["uid"] = uid          # a cache hit is still "the current accession" for omitted uids
         return _CACHE[uid]
     print("[UFV] fetching annotations for %s ..." % uid)
+    _PROV_CTX["uid"] = uid
     # Fetch the independent endpoints in parallel — the AlphaMissense CSV is large, so doing them
     # concurrently cuts wall time from the sum to the slowest single request. All four go through
     # the on-disk cache (force=True bypasses it for a fresh copy).
@@ -3352,6 +3523,8 @@ def _alphafold_url(uid):
     if isinstance(data, list):
         for e in data:
             if e.get("pdbUrl"):
+                provenance_record(uid, "AlphaFold DB", ("v%s" % e["latestVersion"]) if e.get("latestVersion") else None,
+                                  ALPHAFOLD_API.format(uid))
                 return e["pdbUrl"]
     for ver in (6, 5, 4, 3):
         url = AF_MODEL.format(uid, ver)
@@ -3389,6 +3562,8 @@ def _memo_json(url):
     except Exception:
         return None
     _JSON_MEMO[url] = data
+    if data is not None:
+        _prov_note_url(url)
     return data
 
 
@@ -4052,6 +4227,7 @@ def list_structures(uid, seqlen=0, force=False):
     uid = uid.upper()
     if not force and uid in _STRUCT_CACHE:
         return list(_STRUCT_CACHE[uid])
+    _PROV_CTX["uid"] = uid
     _LIST_NOTICES.pop(uid, None)
     if force:
         _JSON_MEMO.clear()
@@ -5659,7 +5835,7 @@ def _residue_csv_text(ann, obj=None, protvar_by_pos=None, chains=(), hot=None, h
             by_pos.setdefault(it["position"], []).append(_custom_text(it, csv=True))
         rows = [rows[0] + ",custom_annotation"] + [
             r + "," + _csv_quote("; ".join(by_pos.get(int(r.split(",", 1)[0]), ()))) for r in rows[1:]]
-    return "\n".join(rows)
+    return provenance_header(uid) + "\n" + "\n".join(rows)      # line 1: tool version, source versions, retrieval date
 
 
 def format_report(rep):
@@ -7770,6 +7946,13 @@ def _op_tiers(a):
         except Exception as e:
             out["errors"]["pockets"] = str(e)
     return out
+
+
+@_serve_op("provenance")
+def _op_provenance(a):
+    """ufv_provenance / the traj CSV header: {uid, header, rows: [{source, version, retrieved, url}]}."""
+    uid = _arg_uid(a)
+    return {"uid": uid, "header": provenance_header(uid), "text": provenance_table(uid), "rows": provenance(uid)}
 
 
 @_serve_op("csv")

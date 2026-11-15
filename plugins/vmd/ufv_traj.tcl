@@ -1458,8 +1458,12 @@ proc ::ufv::traj::csv {mol prefix} {
             foreach f [dict get $r frames] v $arr { if {$v ne ""} { dict set data "$f\t$c" $v; dict set frs $f 1 } }
         }
     }
+    # line 1 of both files: the provenance header (tool version, source versions, retrieval date) from the backend
+    set header ""
+    catch { set header [dict get [::ufv::backend::call provenance [dict create uid [::ufv::mol_uid $mol]]] header] }
     set f1 "${prefix}_frames.csv"
     set fh [open $f1 w]; fconfigure $fh -encoding utf-8
+    if {$header ne ""} { puts $fh $header }
     puts $fh [_csvrow [concat frame $cols]]
     foreach f [lsort -integer [dict keys $frs]] {
         set row [list $f]
@@ -1504,6 +1508,7 @@ proc ::ufv::traj::csv {mol prefix} {
     set keys [lsort -ascii -index 0 [lsort -integer -index 1 [dict keys $info]]]
     set f2 "${prefix}_residues.csv"
     set fh [open $f2 w]; fconfigure $fh -encoding utf-8
+    if {$header ne ""} { puts $fh $header }
     puts $fh [_csvrow {chain resi resn uniprot_pos rmsf ligand_occupancy partner_occupancy pocket_persistence tags}]
     foreach k $keys {
         lassign [dict get $info $k] c ri rn u

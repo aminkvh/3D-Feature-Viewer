@@ -2757,6 +2757,32 @@ input.ufv-lig-eye[type="checkbox"]:checked::after {
 .ufv-pae-bar { height: 8px; flex: none; border-radius: 2px; }
 .ufv-pae-scale { display: flex; justify-content: space-between; height: 14px; font-size: 10px; opacity: 0.8; }
 .ufv-pae-status { height: 32px; overflow: hidden; font-size: 11px; opacity: 0.9; }
+/* --- Data sources panel (fixed size) --- */
+.ufv-prov-panel {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    z-index: 16;
+    width: 380px;
+    height: 260px;
+    box-sizing: border-box;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    background: var(--ufv-tooltip-bg);
+    border: 1px solid var(--ufv-border);
+    border-radius: 6px;
+    color: var(--ufv-text-primary);
+    font-size: 12px;
+}
+.ufv-prov-hdr { display: flex; align-items: center; justify-content: space-between; height: 20px; flex: none; font-weight: 600; }
+.ufv-prov-close { background: none; border: none; color: inherit; cursor: pointer; font-size: 12px; padding: 0 4px; }
+.ufv-prov-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.ufv-prov-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.ufv-prov-table th { text-align: left; font-weight: 600; padding: 2px 4px; border-bottom: 1px solid var(--ufv-border); }
+.ufv-prov-table td { padding: 2px 4px; white-space: nowrap; }
+.ufv-prov-foot { flex: none; height: 44px; overflow: hidden; font-size: 10px; opacity: 0.8; word-break: break-word; user-select: all; }
 .ufv-pae-badge {
     display: inline-block;
     margin-left: 3px;

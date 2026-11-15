@@ -90,6 +90,9 @@ const UFVExport = (() => {
         }).join('\n');
     }
 
+    // Provenance header (UFVApi.provenanceHeader) as line 1 of an exported CSV; the table below it is unchanged.
+    function withHeader(header, text) { return header ? header + '\n' + text : text; }
+
     function downloadText(filename, text, type = 'chemical/x-pdb') {
         const blob = new Blob([text], { type });
         const url = URL.createObjectURL(blob);
@@ -598,5 +601,5 @@ const UFVExport = (() => {
         return L.join('\n') + '\n';
     }
 
-    return { formatSelection, rewritePdbBeta, buildResidueMatrix, buildPymolSession, buildVmdSession, downloadText, copyText };
+    return { formatSelection, rewritePdbBeta, buildResidueMatrix, buildPymolSession, buildVmdSession, downloadText, copyText, withHeader };
 })();

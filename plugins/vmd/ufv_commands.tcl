@@ -2519,6 +2519,16 @@ proc ::ufv::_csv_done {cb ok res} {
     {*}$cb 1 [dict get $res path]
 }
 
+# ufv_provenance ?uid?  - where the protein's data came from: one row per source (UniProt release, AlphaFold DB version,
+# gnomAD dataset, MaveDB URN, ...) with version, retrieval date and URL (the same text as the PyMOL command). The same
+# sources, versions and date head every CSV (ufv_csv, ufv_traj_csv) as line 1. Returns {uid header text rows}.
+proc ufv_provenance {{uid ""}} {
+    set uid [::ufv::need $uid]
+    set r [::ufv::backend::call provenance [dict create uid $uid]]
+    foreach l [split [dict get $r text] "\n"] { puts "\[UFV\] $l" }
+    return $r
+}
+
 # ufv_csv ?filename? ?molid? ?uid? ?protvar?  - the per-residue matrix (structure tiers when a molecule is loaded;
 # protvar=1 adds ProtVar conservation / EVE / ESM1b / M3D - one request per residue, slow)
 proc ufv_csv {{outfile ""} {molid ""} {uid ""} {protvar 0}} {

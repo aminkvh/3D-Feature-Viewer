@@ -90,6 +90,7 @@ const UFVModal = (() => {
                             <button class="ufv-dl-opt" id="ufv-dl-pymol">PyMOL session (.pml)</button>
                             <button class="ufv-dl-opt" id="ufv-dl-vmd">VMD session (.vmd)</button>
                             <button class="ufv-dl-opt" id="ufv-dl-pae" style="display:none" title="Predicted aligned error of this AlphaFold model; click a cell to select the two residues">PAE plot (AlphaFold)</button>
+                            <button class="ufv-dl-opt" id="ufv-dl-prov" title="Where the data in this view and in the exports comes from: source, version, retrieval date">Data sources</button>
                         </div>
                     </div>
                     <button class="ufv-icon-btn" id="ufv-btn-screenshot" title="Screenshot">${ICON_CAMERA}</button>
@@ -293,6 +294,10 @@ const UFVModal = (() => {
         byId('ufv-dl-pae').addEventListener('click', () => {
             byId('ufv-dl-menu').classList.remove('open');
             togglePaePanel();
+        });
+        byId('ufv-dl-prov').addEventListener('click', () => {
+            byId('ufv-dl-menu').classList.remove('open');
+            toggleProvPanel();
         });
         byId('ufv-dl-pdb').addEventListener('click', () => {
             byId('ufv-dl-menu').classList.remove('open');
@@ -2197,6 +2202,27 @@ const UFVModal = (() => {
         el.title = `AlphaFold is not confident about the relative position of these two residues (PAE ${Math.round(pb)} Å > ${thr} Å).`;
         return el;
     }
+    // "Data sources": a fixed-size table of every source this protein's data came from (UFVApi.provenance), the same
+    // entries the export header and `ufv_provenance` (PyMOL / VMD) use. Version "-" = the source does not publish one.
+    function toggleProvPanel() {
+        const old = byId('ufv-prov-panel');
+        if (old) { old.remove(); return; }
+        const wrap = overlayEl.querySelector('.ufv-viewer-wrap');
+        if (!wrap) return;
+        const esc = t => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const uid = UFVState.state.uniprotId;
+        const rows = UFVApi.provenance.list(uid);
+        const panel = document.createElement('div');
+        panel.id = 'ufv-prov-panel'; panel.className = 'ufv-prov-panel';
+        panel.innerHTML = '<div class="ufv-prov-hdr"><span>Data sources</span><button type="button" class="ufv-prov-close" title="Close">&#10005;</button></div>'
+            + '<div class="ufv-prov-scroll"><table class="ufv-prov-table"><thead><tr><th>Source</th><th>Version</th><th>Retrieved</th></tr></thead><tbody>'
+            + (rows.length ? rows.map(r => `<tr title="${esc(r.url)}"><td>${esc(r.source)}</td><td>${esc(r.version == null ? '-' : r.version)}</td><td>${esc(r.retrieved)}</td></tr>`).join('')
+                           : '<tr><td colspan="3">Nothing fetched yet.</td></tr>')
+            + '</tbody></table></div>'
+            + `<div class="ufv-prov-foot">${esc(UFVApi.provenanceHeader(uid))}</div>`;
+        panel.querySelector('.ufv-prov-close').addEventListener('click', toggleProvPanel);
+        wrap.appendChild(panel);
+    }
     function togglePaePanel() {
         const old = byId('ufv-pae-panel');
         if (old) { old._hm?.destroy(); old.remove(); StructureViewer.selectResidues?.([]); return; }
@@ -2894,7 +2920,7 @@ const UFVModal = (() => {
         dmsSetMsg(`Loading ${set.urn}...`);
         let cal = set.calibrations;
         if (!cal) { const info = await UFVApi.getMaveScoreSet(set.urn); cal = info.error ? null : info.calibrations; }   // calibrations are only in the record
-        const rows = await UFVApi.getMaveScores(set.urn);                                                              // async + sliced: no freeze
+        const rows = await UFVApi.getMaveScores(set.urn, s.uniprotId);                                                              // async + sliced: no freeze
         if (!Array.isArray(rows)) { dmsSetMsg(`MaveDB ${set.urn}: the scores could not be fetched (${rows.error}).`, true); return; }
         const layer = DataProcessor.dmsLayer(set.urn, rows, s.sequence, cal);
         if (!layer.ok) { dmsSetMsg(layer.message, true); return; }                                                     // refused: nothing coloured
@@ -3279,7 +3305,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
                     _gnomadOn = chk.checked;
                     if (_gnomadOn && s.gnomadStatus === null) {
                         st.textContent = 'loading…';
-                        const res = await UFVApi.getGnomadCounts(s.gene);
+                        const res = await UFVApi.getGnomadCounts(s.gene, s.uniprotId);
                         const oldBins = new Map(s.variants.map(v => [v, v.afBin]));
                         const out = DataProcessor.mergeGnomad(s.variants, res, s.sequence);
                         if (out.status === 'ok') { // merged AF re-bins variants: keep the AF filter state consistent
@@ -5179,6 +5205,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
             const q = v => /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
             text = text.split('\n').map((l, i) => i === 0 ? `${l},custom_annotation` : l ? `${l},${q(customAnnotationText(parseInt(l, 10)))}` : l).join('\n');
         }
+        text = UFVExport.withHeader(UFVApi.provenanceHeader(s.uniprotId), text);   // line 1: tool version, source versions, retrieval date
         UFVExport.downloadText(`${s.uniprotId}_residue_annotations${withProtVar ? '_protvar' : ''}.csv`, text, 'text/csv');
     }
 

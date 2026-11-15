@@ -79,10 +79,60 @@ const UFVApi = (() => {
         'https://data.rcsb.org/graphql?query=' + encodeURIComponent(
             `{entry(entry_id:"${pdbId.toUpperCase()}"){polymer_entities{polymer_entity_instances{rcsb_polymer_entity_instance_container_identifiers{auth_asym_id}rcsb_polymer_instance_info{modeled_residue_count}}}}}`);
 
+    // ---- Data provenance: which source / version / date every export is built from ------------------------------
+    // One entry per (accession, source): {source, version, retrieved (local YYYY-MM-DD), url}. A repeated fetch refreshes
+    // `retrieved` (and `url`; a known version is kept unless the new one is known too). Sources: DataProcessor.PROVENANCE_SOURCES.
+    // Later tasks record their fetches with ONE call: UFVApi.provenance.record(uid, source, version, url).
+    const _pad2 = n => String(n).padStart(2, '0');
+    const _provHooks = { today: () => { const d = new Date(); return `${d.getFullYear()}-${_pad2(d.getMonth() + 1)}-${_pad2(d.getDate())}`; } };
+    const _provStore = new Map();      // UID -> Map(source -> entry)
+    let _provUid = null;               // the protein being viewed: PDBe / RCSB / AlphaFill requests are keyed by PDB id, not by accession
+    const provenance = {
+        _hooks: _provHooks,
+        record(uid, source, version, url) {
+            const key = String(uid || '').toUpperCase();
+            if (!key || !DataProcessor.PROVENANCE_SOURCES.includes(source)) return;
+            if (!_provStore.has(key)) _provStore.set(key, new Map());
+            const old = _provStore.get(key).get(source);
+            const ver = version == null || version === '' ? (old ? old.version : null) : String(version);
+            _provStore.get(key).set(source, { source, version: ver, retrieved: _provHooks.today(), url: url || (old ? old.url : '') });
+        },
+        list(uid) {
+            const m = _provStore.get(String(uid || '').toUpperCase());
+            return m ? DataProcessor.PROVENANCE_SOURCES.filter(s => m.has(s)).map(s => ({ ...m.get(s) })) : [];
+        },
+        header(uid) { return DataProcessor.provenanceHeader(uid, this.list(uid)); },
+        reset() { _provStore.clear(); _provUid = null; },
+    };
+    // URL -> {source, uid, release} for every request the viewer makes to a provenance source (api.js fetchJson/fetchOptionalText).
+    const _baseAcc = a => String(a || '').toUpperCase().replace(/-\d+$/, '');
+    function _provFor(url) {
+        let m;
+        if ((m = /^https:\/\/rest\.uniprot\.org\/uniprotkb\/([A-Za-z0-9-]+)/.exec(url))) return { source: 'UniProt', uid: _baseAcc(m[1]), release: true };
+        if ((m = /^https:\/\/www\.ebi\.ac\.uk\/proteins\/api\/[a-z-]+\/([A-Za-z0-9-]+)/.exec(url))) return { source: 'EBI variation', uid: _baseAcc(m[1]) };
+        if ((m = /^https:\/\/alphafold\.ebi\.ac\.uk\/files\/AF-([A-Za-z0-9-]+?)-F1-aa-substitutions/.exec(url))) return { source: 'AlphaMissense', uid: _baseAcc(m[1]) };
+        if ((m = /^https:\/\/alphafold\.ebi\.ac\.uk\/(?:api\/prediction\/|files\/AF-)([A-Za-z0-9-]+?)(?:-F1|$)/.exec(url))) return { source: 'AlphaFold DB', uid: _baseAcc(m[1]) };
+        if ((m = /^https:\/\/www\.ebi\.ac\.uk\/ProtVar\/api\/(?:score|prediction\/\w+)\/([A-Za-z0-9-]+)\//.exec(url)) || (m = /^https:\/\/www\.ebi\.ac\.uk\/ProtVar\/api\/mapping\?q=([A-Za-z0-9-]+)/.exec(url))) return { source: 'ProtVar', uid: _baseAcc(m[1]) };
+        if (/^https:\/\/www\.ebi\.ac\.uk\/pdbe\/api\//.test(url)) return { source: 'PDBe/SIFTS', uid: _provUid };
+        if (/^https:\/\/data\.rcsb\.org\//.test(url)) return { source: 'RCSB', uid: _provUid };
+        if (/^https:\/\/alphafill\.eu\//.test(url)) return { source: 'AlphaFill', uid: _provUid };
+        return null;
+    }
+    // X-UniProt-Release is exposed to extension pages (Access-Control-Expose-Headers); when a browser hides it the version stays null.
+    function _provNote(url, res) {
+        const p = _provFor(url);
+        if (!p || !p.uid) return;
+        let rel = null;
+        if (p.release) { try { rel = res.headers && res.headers.get('x-uniprot-release'); } catch (_) { rel = null; } }
+        provenance.record(p.uid, p.source, rel, p.source === 'RCSB' ? url.split('?')[0] : url);   // (the RCSB GraphQL query is not part of the address)
+    }
+
     async function fetchJson(url, options = {}) {
         const res = await fetch(url, { headers: { Accept: 'application/json' }, ...options });
         if (!res.ok) throw new Error(`${url} failed: ${res.status}`);
-        return res.json();
+        const j = await res.json();
+        if (j !== null) _provNote(url, res);
+        return j;
     }
 
     async function fetchOptionalJson(url) {
@@ -97,6 +147,7 @@ const UFVApi = (() => {
         try {
             const res = await fetch(url);
             if (!res.ok) return null;
+            _provNote(url, res);
             return res.text();
         } catch (_) {
             return null;
@@ -152,6 +203,8 @@ const UFVApi = (() => {
             }
         }
         if (!entry?.pdbUrl) return null;
+        _provUid = String(id).toUpperCase();
+        provenance.record(id, 'AlphaFold DB', entry.latestVersion ? `v${entry.latestVersion}` : null, ALPHAFOLD_API(id));
         return {
             id: `AF-${id}`,
             label: `AlphaFold ${id}`,
@@ -572,6 +625,7 @@ const UFVApi = (() => {
     }
 
     async function getExperimentalStructures(id, sequenceLength) {
+        _provUid = String(id).toUpperCase();
         const data = await fetchOptionalJson(PDBe_BEST(id));
         const list = data?.[id] || data?.[id.toUpperCase()] || [];
         // Deduplicate same (pdbId, chainId) entries from multiple assemblies first
@@ -799,6 +853,7 @@ const UFVApi = (() => {
     }
 
     async function loadFeatureData(id) {
+        _provUid = String(id).toUpperCase();
         const [featuresData, variationData, proteomicsPtmData, uniprotData, amCsvText] = await Promise.all([
             fetchOptionalJson(FEATURES_URL(id)),
             fetchOptionalJson(VARIATION_URL(id)),
@@ -878,7 +933,7 @@ const UFVApi = (() => {
             const versions = [version, 4, 3].filter((v, i, a) => v && a.indexOf(v) === i);
             for (const ver of versions) {
                 const parsed = parsePae(await fetchOptionalJson(PAE_URL(id, ver)));
-                if (parsed) return parsed;
+                if (parsed) { provenance.record(_baseAcc(id), 'AlphaFold DB', null, PAE_URL(id, ver)); return parsed; }
             }
             return null;
         })();
@@ -1300,17 +1355,19 @@ const UFVApi = (() => {
         const rows = (g.variants || []).filter(v => !canon || !v.transcript_id || v.transcript_id === canon);
         return { version: 'gnomad_r4', variants: rows.map(v => ({ variant_id: v.variant_id, hgvsp: v.hgvsp, exome: v.exome || null, genome: v.genome || null })) };
     }
-    function getGnomadCounts(gene) {
+    // `uid` (optional): the accession the counts are used for - the gnomAD source is recorded for it (provenance).
+    function getGnomadCounts(gene, uid) {
         const key = String(gene || '').trim().toUpperCase();
         if (!key) return Promise.resolve({ error: 'not_found' });
         const cache = _gnomadHooks.cache;
-        if (cache.has(key)) return cache.get(key);
-        const p = (_gnomadHooks.chain = _gnomadHooks.chain.then(() => _gnomadRequest(key))).then(r => {
-            if (r.error === 'network' || r.error === 'rate_limited') cache.delete(key); // retry later
-            return r;
-        });
-        cache.set(key, p);
-        return p;
+        if (!cache.has(key)) {
+            const p = (_gnomadHooks.chain = _gnomadHooks.chain.then(() => _gnomadRequest(key))).then(r => {
+                if (r.error === 'network' || r.error === 'rate_limited') cache.delete(key); // retry later
+                return r;
+            });
+            cache.set(key, p);
+        }
+        return cache.get(key).then(r => { if (uid && r && r.version) provenance.record(uid, 'gnomAD', r.version, GNOMAD_URL); return r; });
     }
 
     // ---- MaveDB deep mutational scanning (score sets of one gene; on demand, cached per session) ----------------
@@ -1401,9 +1458,9 @@ const UFVApi = (() => {
     }
     /** Scores of a set (CSV from the scores endpoint) -> [{hgvsPro, score}] (rows without hgvs_pro dropped; score null
      *  when NA). Parsed in slices so a very large set does not freeze the page. | {error} */
-    function getMaveScores(urn) {
+    function getMaveScores(urn, uid) {
         if (!MAVE_URN.test(String(urn))) return Promise.resolve({ error: 'urn' });
-        return _maveCached(_maveHooks.scores, urn, async () => {
+        const cached = _maveCached(_maveHooks.scores, urn, async () => {
             const f = await _maveFetch(`${MAVE_URL}/score-sets/${urn}/scores`, { headers: { Accept: 'text/csv' } });
             if (f.error) return f;
             let text;
@@ -1424,9 +1481,10 @@ const UFVApi = (() => {
             }
             return rows;
         });
+        return cached.then(r => { if (uid && Array.isArray(r)) provenance.record(uid, 'MaveDB', urn, `${MAVE_URL}/score-sets/${urn}`); return r; });
     }
 
     // getPrimaryStructure: just the canonical AlphaFold model, fetched fast so the viewer can paint
     // immediately while getStructures streams in the experimental/isoform/computed list behind it.
-    return { loadFeatureData, getStructures, getPrimaryStructure: getAlphaFoldStructure, fetchText, loadPartnerClassified, loadPartnerAnnotations, fetchPocketLabelIds, fetchProtVarPocket, fetchAllProtVarPockets, protVarPocketUrl, getPaeMatrix, paeBetween: DataProcessor.paeBetween, getLigandInfo, getLigandFingerprint, pubchemUrl, pubchemCid, pubchemSimilarity2dUrl, pubchemSimilarity3dUrl, pubchemSimilarity2dByKey, pubchemSimilarity3dByKey, getSimilarLigands, chemblCompoundUrl, chemblSearchUrl, getAlphaFillTransplants, fetchProtVar, fetchProtVarAll, fetchOpenTargets, fetchPdbeKbContext, getGnomadCounts, _gnomadHooks, searchMaveScoreSets, getMaveScoreSet, getMaveScores, _maveHooks };
+    return { loadFeatureData, getStructures, getPrimaryStructure: getAlphaFoldStructure, fetchText, loadPartnerClassified, loadPartnerAnnotations, fetchPocketLabelIds, fetchProtVarPocket, fetchAllProtVarPockets, protVarPocketUrl, getPaeMatrix, paeBetween: DataProcessor.paeBetween, getLigandInfo, getLigandFingerprint, pubchemUrl, pubchemCid, pubchemSimilarity2dUrl, pubchemSimilarity3dUrl, pubchemSimilarity2dByKey, pubchemSimilarity3dByKey, getSimilarLigands, chemblCompoundUrl, chemblSearchUrl, getAlphaFillTransplants, fetchProtVar, fetchProtVarAll, fetchOpenTargets, fetchPdbeKbContext, getGnomadCounts, _gnomadHooks, searchMaveScoreSets, getMaveScoreSet, getMaveScores, _maveHooks, provenance, provenanceHeader: uid => provenance.header(uid) };
 })();

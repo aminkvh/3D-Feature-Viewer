@@ -36,6 +36,14 @@ const NOISY = [{ hgvsPro: 'p.Arg273His', score: 2 }, { hgvsPro: 'p.Arg273Trp', s
     { hgvsPro: 'p.Arg273=', score: 7 }, { hgvsPro: 'p.Arg273Ter', score: 8 }, { hgvsPro: 'p.Arg273Ala', score: 4 }, { hgvsPro: 'p.Lys10Glu', score: 4 }];
 const MAVE_OFFSET_INPUTS = [[R68, SEQ_TP53], [R97, SEQ_BRCA1], [R68, SEQ_BRCA1], [[], SEQ_TP53], [NOISY, SEQ_TP53]];
 const DMS_SUMMARY_INPUTS = [[R68, 0, CAL68], [R68, 0, null], [R97, 0, []], [R97, 3, null], [R68, 0, CAL_REVERSED], [NOISY, 0, null]];
+// provenance header: [uid, entries] (scrambled order, null versions, a later date on a null-version source, empty)
+const PE = (source, version, retrieved) => ({ source, version, retrieved, url: '' });
+const PROV_INPUTS = [
+    ['P04637', [PE('gnomAD', 'gnomad_r4', '2026-11-13'), PE('PDBe/SIFTS', null, '2026-11-14'), PE('UniProt', '2026_04', '2026-11-12'),
+        PE('AlphaFold DB', 'v6', '2026-11-14'), PE('RCSB', null, '2026-11-14'), PE('EBI variation', null, '2026-11-10')]],
+    ['P38398', [PE('MaveDB', 'urn:mavedb:00000097-a-1', '2026-01-02'), PE('UniProt', '2026_04', '2026-01-01'), PE('ClinVar (NCBI)', null, '2025-12-31'),
+        PE('ProtVar', null, '2026-01-02'), PE('AlphaFill', null, '2026-01-03')]],
+    ['P04637', [PE('RCSB', null, '2026-05-05')]], ['P04637', []], ['Q9Y6K9-2', [PE('UniProt', '2026_04', '2026-11-14'), PE('AlphaMissense', null, '2026-11-14')]]];
 const colors = cats => Object.fromEntries(Object.entries(cats).map(([k, v]) => [k, v.color]));
 
 console.log(JSON.stringify({
@@ -51,7 +59,9 @@ console.log(JSON.stringify({
         paeUnit: PAE_UNIT_INPUTS.map(x => [x, DP.paeUnit(x)]),
         rampRgb: RAMP_INPUTS.map(x => [x, HM.rampRgb(...x)]),
         maveOffset: MAVE_OFFSET_INPUTS.map(x => [x, DP.maveOffset(...x)]),
-        dmsSummary: DMS_SUMMARY_INPUTS.map(x => [x, DP.dmsSummary(...x, HM.rampRgb)]) },
+        dmsSummary: DMS_SUMMARY_INPUTS.map(x => [x, DP.dmsSummary(...x, HM.rampRgb)]),
+        provenanceHeader: PROV_INPUTS.map(x => [x, DP.provenanceHeader(...x)]) },
     PLDDT_FADE_DEFAULT: DP.PLDDT_FADE_DEFAULT, PAE_UNCERTAIN_DEFAULT: DP.PAE_UNCERTAIN_DEFAULT, PAE_RAMP: DP.PAE_RAMP, PAE_RAMP_MAX: DP.PAE_RAMP_MAX, GNOMAD_MIN_AGREEMENT: DP.GNOMAD_MIN_AGREEMENT, GNOMAD_STATUS_TEXT: DP.GNOMAD_STATUS_TEXT,
     DMS_RAMP: DP.DMS_RAMP, DMS_MIN_AGREEMENT: DP.DMS_MIN_AGREEMENT, DMS_UNCALIBRATED_LABEL: DP.DMS_UNCALIBRATED_LABEL, DMS_CALIBRATED_LABEL: DP.DMS_CALIBRATED_LABEL,
+    TOOL_VERSION: DP.TOOL_VERSION, PROVENANCE_SOURCES: DP.PROVENANCE_SOURCES,
 }));

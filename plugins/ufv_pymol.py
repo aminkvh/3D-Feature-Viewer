@@ -2855,6 +2855,15 @@ def ufv_csv(filename=None, obj=None, uid=None, protvar=0):
     return filename
 
 
+def ufv_provenance(uid=None):
+    """ufv_provenance [uniprot_id] — print where this protein's data came from: one row per source (UniProt release, AlphaFold DB
+    version, gnomAD dataset, MaveDB URN, ...) with its version, retrieval date and URL. The same sources, versions and date head
+    every CSV (ufv_csv, ufv_traj_csv) as line 1. Returns the rows [{source, version, retrieved, url}]."""
+    uid = _resolve_uid(uid)
+    print("[UFV] " + provenance_table(uid).replace("\n", "\n[UFV] "))
+    return provenance(uid)
+
+
 def _conf_tag(obj, uni_pos, geom):
     """'low confidence (pLDDT 54)' when the residue is below the fade threshold on a predicted model, else ''."""
     src, thr = confidence_effective(_obj_source(obj), _conf_entry(obj))
@@ -3481,7 +3490,7 @@ if _HAS_PYMOL:
         ("ufv_ligands", ufv_ligands), ("ufv_ligands_hide", ufv_ligands_hide),
         ("ufv_ligand_focus", ufv_ligand_focus), ("ufv_show_pocket", ufv_show_pocket),
         ("ufv_hide", ufv_hide), ("ufv_clear", ufv_clear), ("ufv_info", ufv_info),
-        ("ufv_csv", ufv_csv),
+        ("ufv_csv", ufv_csv), ("ufv_provenance", ufv_provenance),
         ("ufv_ligand_identity", ufv_ligand_identity), ("ufv_pockets_all", ufv_pockets_all),
         ("ufv_binding", ufv_binding), ("ufv_pdbekb", ufv_pdbekb), ("ufv_tractability", ufv_tractability),
         ("ufv_gnomad", ufv_gnomad), ("ufv_mavedb", ufv_mavedb), ("ufv_confidence", ufv_confidence), ("ufv_pae", ufv_pae),
@@ -4358,8 +4367,10 @@ def ufv_traj_csv(prefix=None, obj=None):
             for f, v in zip(r["frames"], arr):
                 data[(f, c)] = float(v)
                 frames.add(f)
+    header = provenance_header(_resolve_uid(None, obj))      # line 1 of both files (same text as ufv_csv)
     f1 = prefix + "_frames.csv"
     with open(f1, "w", newline="", encoding="utf-8") as fh:
+        fh.write(header + "\r\n")
         w = csv.writer(fh)
         w.writerow(["state"] + cols)
         for f in sorted(frames):
@@ -4385,6 +4396,7 @@ def ufv_traj_csv(prefix=None, obj=None):
                 info[k] = (k[0], str(k[1]), "", _resi_to_uni(obj, k[0], k[1]))
     f2 = prefix + "_residues.csv"
     with open(f2, "w", newline="", encoding="utf-8") as fh:
+        fh.write(header + "\r\n")
         w = csv.writer(fh)
         w.writerow(["chain", "resi", "resn", "uniprot_pos", "rmsf", "ligand_occupancy", "partner_occupancy",
                     "pocket_persistence", "tags"])

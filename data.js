@@ -739,6 +739,9 @@ const DataProcessor = {
     DMS_RAMP: ['#2166ac', '#67a9cf', '#f7f7f7', '#ef8a62', '#b2182b'],
     DMS_UNCALIBRATED_LABEL: 'uncalibrated: higher = ? (see assay)',
     DMS_CALIBRATED_LABEL: 'calibrated: blue = normal, red = abnormal',
+    // Data provenance: the tool version written to every export header and the sources in canonical order.
+    TOOL_VERSION: '2.3.0',
+    PROVENANCE_SOURCES: ['UniProt', 'EBI variation', 'AlphaFold DB', 'AlphaMissense', 'ProtVar', 'gnomAD', 'MaveDB', 'ClinVar (NCBI)', 'PDBe/SIFTS', 'RCSB', 'AlphaFill'],
     _AA1_TO_3: { A: 'Ala', R: 'Arg', N: 'Asn', D: 'Asp', C: 'Cys', Q: 'Gln', E: 'Glu', G: 'Gly', H: 'His', I: 'Ile',
                  L: 'Leu', K: 'Lys', M: 'Met', F: 'Phe', P: 'Pro', S: 'Ser', T: 'Thr', W: 'Trp', Y: 'Tyr', V: 'Val' },
 
@@ -862,6 +865,16 @@ const DataProcessor = {
 
     dmsSubScore(agg, pos, mt) { const v = agg && agg.bySub.get(pos + ':' + mt); return v === undefined ? null : v; },
     dmsCsvColumn(urn) { return 'dms_' + String(urn).replace(/[^A-Za-z0-9_]/g, '_').replace(/_+/g, '_'); },
+    /** Export header line: '# 3D Feature Viewer <ver> | <uid> | <Source version> ... | retrieved <latest date>'. Only sources with a
+     *  version, in PROVENANCE_SOURCES order; the date is the latest `retrieved` among ALL entries (none: no date part). */
+    provenanceHeader(uid, entries) {
+        const by = new Map((entries || []).map(e => [e.source, e]));
+        const parts = ['# 3D Feature Viewer ' + this.TOOL_VERSION, String(uid || '').toUpperCase()];
+        for (const s of this.PROVENANCE_SOURCES) { const e = by.get(s); if (e && e.version != null && e.version !== '') parts.push(s + ' ' + e.version); }
+        const dates = (entries || []).map(e => e.retrieved).filter(Boolean).sort();
+        if (dates.length) parts.push('retrieved ' + dates[dates.length - 1]);
+        return parts.join(' | ');
+    },
     dmsLegendLabel(mode) { return mode === 'calibrated' ? this.DMS_CALIBRATED_LABEL : this.DMS_UNCALIBRATED_LABEL; },
 
     /** Offset check + aggregation for one score set. Refused (nothing to colour) below DMS_MIN_AGREEMENT:

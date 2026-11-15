@@ -323,13 +323,13 @@ class MavedbCsv(unittest.TestCase):
         ann = {"uid": "P04637", "sequence": "MEEPQSDPSVEPPL", "ptms": [], "variants": [], "sites": [], "mutagenesis": [], "burden": set(),
                "amMap": {}, "gene": "TP53"}
         base = core._residue_csv_text(ann)
-        self.assertNotIn("dms_", base.splitlines()[0])
+        self.assertNotIn("dms_", [l for l in base.splitlines() if not l.startswith("#")][0])   # line 1 is the provenance comment
         core._DMS_ACTIVE["P04637"] = {"urn": URN68, "agg": {"byPos": {3: {"median": 1.23456, "min": 1, "max": 2, "n": 4}}}}
         try:
             text = core._residue_csv_text(ann)
         finally:
             core._DMS_ACTIVE.pop("P04637", None)
-        lines = text.splitlines()
+        lines = [l for l in text.splitlines() if not l.startswith("#")]
         self.assertTrue(lines[0].endswith(",dms_urn_mavedb_00000068_b_1"))
         self.assertTrue(lines[3].endswith(",1.2346"))        # position 3
         self.assertTrue(lines[1].endswith(","))              # position 1: no DMS value
