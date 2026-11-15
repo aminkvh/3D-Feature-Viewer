@@ -2920,10 +2920,11 @@ const UFVModal = (() => {
         dmsSetMsg(`Loading ${set.urn}...`);
         let cal = set.calibrations;
         if (!cal) { const info = await UFVApi.getMaveScoreSet(set.urn); cal = info.error ? null : info.calibrations; }   // calibrations are only in the record
-        const rows = await UFVApi.getMaveScores(set.urn, s.uniprotId);                                                              // async + sliced: no freeze
+        const rows = await UFVApi.getMaveScores(set.urn);                                                              // async + sliced: no freeze
         if (!Array.isArray(rows)) { dmsSetMsg(`MaveDB ${set.urn}: the scores could not be fetched (${rows.error}).`, true); return; }
         const layer = DataProcessor.dmsLayer(set.urn, rows, s.sequence, cal);
         if (!layer.ok) { dmsSetMsg(layer.message, true); return; }                                                     // refused: nothing coloured
+        UFVApi.provenance.noteDmsApplied(s.uniprotId, set.urn);                                                        // recorded only once applied
         s.dms = Object.assign({}, layer, { title: set.title, license: set.license, licenseUrl: set.licenseUrl, numVariants: set.numVariants,
             colours: DataProcessor.dmsColours(layer.agg, UFVHeatmap.rampRgb) });
         dmsSetMsg('');
@@ -3305,9 +3306,10 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
                     _gnomadOn = chk.checked;
                     if (_gnomadOn && s.gnomadStatus === null) {
                         st.textContent = 'loading…';
-                        const res = await UFVApi.getGnomadCounts(s.gene, s.uniprotId);
+                        const res = await UFVApi.getGnomadCounts(s.gene);
                         const oldBins = new Map(s.variants.map(v => [v, v.afBin]));
                         const out = DataProcessor.mergeGnomad(s.variants, res, s.sequence);
+                        UFVApi.provenance.noteGnomadMerge(s.uniprotId, out.status, res && res.version);     // recorded only after a successful merge
                         if (out.status === 'ok') { // merged AF re-bins variants: keep the AF filter state consistent
                             DataProcessor.reconcileAfBins(s.variants, oldBins, s.activeAfBins);
                             syncVariantFilterChecks();
@@ -5205,7 +5207,11 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
             const q = v => /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
             text = text.split('\n').map((l, i) => i === 0 ? `${l},custom_annotation` : l ? `${l},${q(customAnnotationText(parseInt(l, 10)))}` : l).join('\n');
         }
-        text = UFVExport.withHeader(UFVApi.provenanceHeader(s.uniprotId), text);   // line 1: tool version, source versions, retrieval date
+        // line 1: tool version + the sources whose data is IN this file (version, retrieval date); the AlphaFold DB version is resolved first
+        const af = isAlphaFoldBased(UFVState.selectedStructure());
+        if (af) { try { await UFVApi.ensureAlphaFoldVersion(s.uniprotId); } catch (_) {} }
+        const used = DataProcessor.provenanceUsed(!!(s.amMap && s.amMap.size), s.variants.some(v => v.gnomadCounts), !!s.dms, af);
+        text = UFVExport.withHeader(UFVApi.provenanceHeader(s.uniprotId, used), text);
         UFVExport.downloadText(`${s.uniprotId}_residue_annotations${withProtVar ? '_protvar' : ''}.csv`, text, 'text/csv');
     }
 

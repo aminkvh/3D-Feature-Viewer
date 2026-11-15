@@ -867,13 +867,24 @@ const DataProcessor = {
     dmsCsvColumn(urn) { return 'dms_' + String(urn).replace(/[^A-Za-z0-9_]/g, '_').replace(/_+/g, '_'); },
     /** Export header line: '# 3D Feature Viewer <ver> | <uid> | <Source version> ... | retrieved <latest date>'. Only sources with a
      *  version, in PROVENANCE_SOURCES order; the date is the latest `retrieved` among ALL entries (none: no date part). */
-    provenanceHeader(uid, entries) {
+    provenanceHeader(uid, entries, used) {
+        if (used) entries = (entries || []).filter(e => used.includes(e.source));   // `used`: only the sources whose data is IN the export
         const by = new Map((entries || []).map(e => [e.source, e]));
         const parts = ['# 3D Feature Viewer ' + this.TOOL_VERSION, String(uid || '').toUpperCase()];
         for (const s of this.PROVENANCE_SOURCES) { const e = by.get(s); if (e && e.version != null && e.version !== '') parts.push(s + ' ' + e.version); }
         const dates = (entries || []).map(e => e.retrieved).filter(Boolean).sort();
         if (dates.length) parts.push('retrieved ' + dates[dates.length - 1]);
         return parts.join(' | ');
+    },
+    /** Sources whose data is present in a CSV export (argument of provenanceHeader): UniProt always; AlphaMissense with AM values;
+     *  AlphaFold DB when the exported structure is an AlphaFold-based model; gnomAD with merged counts; MaveDB with a dms_ column. */
+    provenanceUsed(hasAm, hasGnomad, hasDms, alphafold) {
+        const u = ['UniProt'];
+        if (hasAm) u.push('AlphaMissense');
+        if (alphafold) u.push('AlphaFold DB');
+        if (hasGnomad) u.push('gnomAD');
+        if (hasDms) u.push('MaveDB');
+        return u;
     },
     dmsLegendLabel(mode) { return mode === 'calibrated' ? this.DMS_CALIBRATED_LABEL : this.DMS_UNCALIBRATED_LABEL; },
 

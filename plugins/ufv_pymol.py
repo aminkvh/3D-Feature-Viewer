@@ -4367,7 +4367,7 @@ def ufv_traj_csv(prefix=None, obj=None):
             for f, v in zip(r["frames"], arr):
                 data[(f, c)] = float(v)
                 frames.add(f)
-    header = provenance_header(_resolve_uid(None, obj))      # line 1 of both files (same text as ufv_csv)
+    header = provenance_export_header(_resolve_uid(None, obj), alphafold=_is_af_based(obj))   # line 1 of both files (same rule as ufv_csv)
     f1 = prefix + "_frames.csv"
     with open(f1, "w", newline="", encoding="utf-8") as fh:
         fh.write(header + "\r\n")

@@ -1460,7 +1460,7 @@ proc ::ufv::traj::csv {mol prefix} {
     }
     # line 1 of both files: the provenance header (tool version, source versions, retrieval date) from the backend
     set header ""
-    catch { set header [dict get [::ufv::backend::call provenance [dict create uid [::ufv::mol_uid $mol]]] header] }
+    catch { set header [dict get [::ufv::backend::call provenance [dict create uid [::ufv::mol_uid $mol] af [::ufv::feat::af_based $mol]]] header] }
     set f1 "${prefix}_frames.csv"
     set fh [open $f1 w]; fconfigure $fh -encoding utf-8
     if {$header ne ""} { puts $fh $header }

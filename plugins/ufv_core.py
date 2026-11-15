@@ -359,6 +359,13 @@ def _note_release(url, r):
         pass
 
 
+def _release_unknown(url):
+    """True for a UniProt REST url whose X-UniProt-Release is not known (not seen live, no stored side file)."""
+    if _OFFLINE or url in _RELEASE_SEEN or urllib.parse.urlparse(url).hostname != "rest.uniprot.org":
+        return False
+    return _cache_read(url + "#release", stale=True) is None
+
+
 def _http_get(url):
     if _OFFLINE:
         raise OSError("offline (UFV_OFFLINE=1)")
@@ -470,6 +477,8 @@ def _fetch_bytes(url, cache=False, refresh=False, validate=None, cache_404=None)
                 if u == url:
                     return raw
             raw = _cache_read(url)
+            if raw is not None and _release_unknown(url):
+                raw = None            # a UniProt body cached before its release was stored: fetch it once more (provenance)
             if raw is not None:
                 try:
                     if validate:
@@ -952,20 +961,13 @@ def _gnomad_parse_hgvsp(h):
     return [wt, int(m.group(2)), mt]
 
 
-def fetch_gnomad_counts(gene, uid=None):
+def fetch_gnomad_counts(gene):
     """api.js getGnomadCounts: {version:'gnomad_r4', variants:[{variant_id, hgvsp, exome, genome}]} or
     {error: 'not_found'|'rate_limited'|'network'}. Never raises. Cached per gene for the session (errors that
     may be transient are not cached); serialised and spaced >= GNOMAD_MIN_GAP_S apart."""
     key = str(gene or "").strip().upper()
     if not key:
         return {"error": "not_found"}
-    res = _fetch_gnomad_counts(key)
-    if uid and res.get("version"):                 # `uid`: the accession the counts are used for (provenance)
-        provenance_record(uid, "gnomAD", res["version"], "https://gnomad.broadinstitute.org/api")
-    return res
-
-
-def _fetch_gnomad_counts(key):
     with _GNOMAD_LOCK:                      # the lock also serialises requests (the throttle is per client)
         if key in _GNOMAD["cache"]:
             return _GNOMAD["cache"][key]
@@ -1073,8 +1075,10 @@ def provenance_record(uid, source, version=None, url="", retrieved=None):
         d = _PROVENANCE.setdefault(key, {})
         old = d.get(source)
         ver = (str(version) if version not in (None, "") else (old["version"] if old else None))
-        d[source] = {"source": source, "version": ver, "retrieved": retrieved or _PROV_HOOKS["today"](),
-                     "url": url or (old["url"] if old else "")}
+        day = retrieved or _PROV_HOOKS["today"]()
+        if old and old["retrieved"] > day:
+            day = old["retrieved"]                  # latest date wins
+        d[source] = {"source": source, "version": ver, "retrieved": day, "url": url or (old["url"] if old else "")}
 
 
 def provenance(uid):
@@ -1084,9 +1088,11 @@ def provenance(uid):
         return [dict(d[s]) for s in PROVENANCE_SOURCES if s in d]
 
 
-def provenance_header_text(uid, entries):
+def provenance_header_text(uid, entries, used=None):
     """data.js provenanceHeader: '# 3D Feature Viewer <ver> | <uid> | <Source version> ... | retrieved <latest date>'. Only sources with
     a version, in PROVENANCE_SOURCES order; the date is the latest `retrieved` among ALL entries (none: no date part)."""
+    if used is not None:                            # `used`: only the sources whose data is IN the export
+        entries = [e for e in (entries or []) if e["source"] in used]
     by = {e["source"]: e for e in (entries or [])}
     parts = ["# 3D Feature Viewer " + TOOL_VERSION, str(uid or "").upper()]
     for s in PROVENANCE_SOURCES:
@@ -1099,8 +1105,47 @@ def provenance_header_text(uid, entries):
     return " | ".join(parts)
 
 
-def provenance_header(uid):
-    return provenance_header_text(uid, provenance(uid))
+def provenance_header(uid, used=None):
+    return provenance_header_text(uid, provenance(uid), used)
+
+
+def provenance_used(has_am, has_gnomad, has_dms, alphafold):
+    """data.js provenanceUsed: the sources whose data is present in a CSV export (UniProt always; AlphaMissense with AM values;
+    AlphaFold DB for an AlphaFold-based model; gnomAD with merged counts; MaveDB with a dms_ column)."""
+    u = ["UniProt"]
+    if has_am:
+        u.append("AlphaMissense")
+    if alphafold:
+        u.append("AlphaFold DB")
+    if has_gnomad:
+        u.append("gnomAD")
+    if has_dms:
+        u.append("MaveDB")
+    return u
+
+
+def ensure_alphafold_version(uid):
+    """api.js ensureAlphaFoldVersion: the AlphaFold DB version of `uid` (prediction lookup, disk-cached; no model download),
+    recorded when not yet known. Exports built on an AlphaFold model call this first. -> 'v6' | None"""
+    base = str(uid or "").strip().upper().split("-")[0]
+    for r in provenance(base):
+        if r["source"] == "AlphaFold DB" and r["version"]:
+            return r["version"]
+    _alphafold_url(base)                 # the same lookup the viewer uses (prediction API, else version probe); records the version
+    for r in provenance(base):
+        if r["source"] == "AlphaFold DB" and r["version"]:
+            return r["version"]
+    return None
+
+
+def provenance_export_header(uid, has_am=False, has_gnomad=False, has_dms=False, alphafold=False):
+    """Line 1 of an exported CSV: the header over the sources whose data is in the file (AlphaFold DB version resolved first)."""
+    if alphafold:
+        try:
+            ensure_alphafold_version(uid)
+        except Exception:
+            pass
+    return provenance_header(uid, provenance_used(has_am, has_gnomad, has_dms, alphafold))
 
 
 def provenance_table(uid):
@@ -1206,9 +1251,10 @@ def gnomad_merge_for(uid):
     gene = ann.get("gene") or ""
     if not gene:
         return {"status": "not_found", "merged": 0, "agreement": 0, "gene": ""}
-    out = merge_gnomad(ann["variants"], fetch_gnomad_counts(gene, uid), ann["sequence"])
+    out = merge_gnomad(ann["variants"], fetch_gnomad_counts(gene), ann["sequence"])
     out["gene"] = gene
     if out["status"] == "ok":
+        provenance_record(uid, "gnomAD", "gnomad_r4", "https://gnomad.broadinstitute.org/api")   # only once the counts are merged
         _VMD_ANN_MEMO.pop(ann.get("uid"), None)
         for k in [k for k in _ANN_ROWS_MEMO if k[0] == id(ann)]:    # rows carry the AF facet / colour
             _ANN_ROWS_MEMO.pop(k, None)
@@ -1373,17 +1419,9 @@ def mavedb_set(urn):
     return _mave_cached("sets", str(urn), fetch)
 
 
-def mavedb_scores(urn, uid=None):
+def mavedb_scores(urn):
     """api.js getMaveScores: the scores CSV of a set -> [{hgvsPro, score}] (rows without hgvs_pro dropped; score None
-    when NA); {error} on failure ('format' when the CSV has no hgvs_pro / score column). `uid`: the accession the set is
-    used for (provenance: MaveDB <urn>)."""
-    rows = _mavedb_scores(urn)
-    if uid and isinstance(rows, list):
-        provenance_record(uid, "MaveDB", urn, "%s/score-sets/%s" % (MAVE_URL, urn))
-    return rows
-
-
-def _mavedb_scores(urn):
+    when NA); {error} on failure ('format' when the CSV has no hgvs_pro / score column)."""
     if not _RE_MAVE_URN.fullmatch(str(urn)):
         return {"error": "urn"}
 
@@ -1588,7 +1626,7 @@ def dms_load(ann, urn):
     info = mavedb_set(urn)
     if info.get("error"):
         return {"ok": False, "error": info["error"], "message": "MaveDB %s: the score-set record could not be fetched (%s)." % (urn, info["error"])}
-    rows = mavedb_scores(urn, uid)
+    rows = mavedb_scores(urn)
     if isinstance(rows, dict):
         return {"ok": False, "error": rows["error"], "message": "MaveDB %s: the scores could not be fetched (%s)." % (urn, rows["error"])}
     out = dms_layer(urn, rows, ann.get("sequence") or "", info.get("calibrations"))
@@ -1603,6 +1641,7 @@ def dms_load(ann, urn):
              "numVariants": info.get("numVariants"), "offset": out["offset"], "agreement": out["agreement"], "n": out["n"],
              "agg": out["agg"], "mode": out["mode"], "label": out["label"], "colours": dms_colours(out["agg"])}
     _DMS_ACTIVE[uid] = layer
+    provenance_record(uid, "MaveDB", urn, "%s/score-sets/%s" % (MAVE_URL, urn))     # only once the layer is applied
     return {"ok": True, "urn": urn, "title": layer["title"], "license": layer["license"], "licenseUrl": layer["licenseUrl"],
             "numVariants": layer["numVariants"], "offset": layer["offset"], "agreement": layer["agreement"], "n": layer["n"],
             "mode": layer["mode"], "label": layer["label"], "layer": layer}
@@ -3532,6 +3571,7 @@ def _alphafold_url(uid):
             req = _urlreq().Request(url, method="HEAD", headers={"User-Agent": _USER_AGENT})
             with _urlreq().urlopen(req, timeout=30, context=_ssl_default()) as r:
                 if r.status == 200:
+                    provenance_record(uid, "AlphaFold DB", "v%d" % ver, ALPHAFOLD_API.format(uid))
                     return url
         except Exception:
             continue
@@ -5835,7 +5875,10 @@ def _residue_csv_text(ann, obj=None, protvar_by_pos=None, chains=(), hot=None, h
             by_pos.setdefault(it["position"], []).append(_custom_text(it, csv=True))
         rows = [rows[0] + ",custom_annotation"] + [
             r + "," + _csv_quote("; ".join(by_pos.get(int(r.split(",", 1)[0]), ()))) for r in rows[1:]]
-    return provenance_header(uid) + "\n" + "\n".join(rows)      # line 1: tool version, source versions, retrieval date
+    # line 1: tool version + the sources whose data is IN this file (versions, retrieval date)
+    head = provenance_export_header(uid, bool(am_map), any(v.get("gnomadCounts") for v in ann["variants"]), bool(dms),
+                                    bool(obj) and _is_af_based(obj))
+    return head + "\n" + "\n".join(rows)
 
 
 def format_report(rep):
@@ -7952,7 +7995,8 @@ def _op_tiers(a):
 def _op_provenance(a):
     """ufv_provenance / the traj CSV header: {uid, header, rows: [{source, version, retrieved, url}]}."""
     uid = _arg_uid(a)
-    return {"uid": uid, "header": provenance_header(uid), "text": provenance_table(uid), "rows": provenance(uid)}
+    head = provenance_export_header(uid, alphafold=bool(int(a.get("af") or 0))) if "af" in a else provenance_header(uid)
+    return {"uid": uid, "header": head, "text": provenance_table(uid), "rows": provenance(uid)}
 
 
 @_serve_op("csv")

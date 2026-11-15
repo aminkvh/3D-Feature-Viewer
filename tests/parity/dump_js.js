@@ -43,7 +43,14 @@ const PROV_INPUTS = [
         PE('AlphaFold DB', 'v6', '2026-11-14'), PE('RCSB', null, '2026-11-14'), PE('EBI variation', null, '2026-11-10')]],
     ['P38398', [PE('MaveDB', 'urn:mavedb:00000097-a-1', '2026-01-02'), PE('UniProt', '2026_04', '2026-01-01'), PE('ClinVar (NCBI)', null, '2025-12-31'),
         PE('ProtVar', null, '2026-01-02'), PE('AlphaFill', null, '2026-01-03')]],
+    ['P04637', [PE('gnomAD', 'gnomad_r4', '2026-11-13'), PE('UniProt', '2026_04', '2026-11-12'), PE('AlphaFold DB', 'v6', '2026-11-14'),
+        PE('MaveDB', 'urn:mavedb:00000068-b-1', '2026-11-14')], ['UniProt', 'AlphaFold DB']],
+    ['P04637', [PE('gnomAD', 'gnomad_r4', '2026-11-13'), PE('UniProt', '2026_04', '2026-11-12')], ['UniProt']],
+    ['P04637', [PE('gnomAD', 'gnomad_r4', '2026-11-13'), PE('UniProt', '2026_04', '2026-11-12')], []],
+    ['P04637', [PE('UniProt', '2026_04', '2026-11-12')], ['AlphaFold DB']],
+    ['P04637', [PE('UniProt', '2026_04', '2026-11-12')], null],
     ['P04637', [PE('RCSB', null, '2026-05-05')]], ['P04637', []], ['Q9Y6K9-2', [PE('UniProt', '2026_04', '2026-11-14'), PE('AlphaMissense', null, '2026-11-14')]]];
+const USED_INPUTS = [0, 1].flatMap(a => [0, 1].flatMap(g => [0, 1].flatMap(d => [0, 1].map(f => [!!a, !!g, !!d, !!f]))));
 const colors = cats => Object.fromEntries(Object.entries(cats).map(([k, v]) => [k, v.color]));
 
 console.log(JSON.stringify({
@@ -60,7 +67,8 @@ console.log(JSON.stringify({
         rampRgb: RAMP_INPUTS.map(x => [x, HM.rampRgb(...x)]),
         maveOffset: MAVE_OFFSET_INPUTS.map(x => [x, DP.maveOffset(...x)]),
         dmsSummary: DMS_SUMMARY_INPUTS.map(x => [x, DP.dmsSummary(...x, HM.rampRgb)]),
-        provenanceHeader: PROV_INPUTS.map(x => [x, DP.provenanceHeader(...x)]) },
+        provenanceHeader: PROV_INPUTS.map(x => [x, DP.provenanceHeader(...x)]),
+        provenanceUsed: USED_INPUTS.map(x => [x, DP.provenanceUsed(...x)]) },
     PLDDT_FADE_DEFAULT: DP.PLDDT_FADE_DEFAULT, PAE_UNCERTAIN_DEFAULT: DP.PAE_UNCERTAIN_DEFAULT, PAE_RAMP: DP.PAE_RAMP, PAE_RAMP_MAX: DP.PAE_RAMP_MAX, GNOMAD_MIN_AGREEMENT: DP.GNOMAD_MIN_AGREEMENT, GNOMAD_STATUS_TEXT: DP.GNOMAD_STATUS_TEXT,
     DMS_RAMP: DP.DMS_RAMP, DMS_MIN_AGREEMENT: DP.DMS_MIN_AGREEMENT, DMS_UNCALIBRATED_LABEL: DP.DMS_UNCALIBRATED_LABEL, DMS_CALIBRATED_LABEL: DP.DMS_CALIBRATED_LABEL,
     TOOL_VERSION: DP.TOOL_VERSION, PROVENANCE_SOURCES: DP.PROVENANCE_SOURCES,

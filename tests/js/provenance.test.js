@@ -23,6 +23,13 @@ const EXPECTED = '# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | AlphaFo
     assert.strictEqual(DP.provenanceHeader('P04637', [E('RCSB', null, '2026-05-05')]), '# 3D Feature Viewer 2.3.0 | P04637 | retrieved 2026-05-05');
     assert.strictEqual(DP.provenanceHeader('P04637', []), '# 3D Feature Viewer 2.3.0 | P04637');
 
+    // `used`: only the sources whose data is in the export, whatever else was fetched
+    assert.strictEqual(DP.provenanceHeader('P04637', HAND, ['UniProt', 'AlphaFold DB']), '# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | AlphaFold DB v6 | retrieved 2026-11-14');
+    assert.strictEqual(DP.provenanceHeader('P04637', HAND, ['UniProt']), '# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | retrieved 2026-11-12');
+    assert.strictEqual(DP.provenanceHeader('P04637', HAND, []), '# 3D Feature Viewer 2.3.0 | P04637');
+    assert.deepStrictEqual(DP.provenanceUsed(false, false, false, false), ['UniProt']);
+    assert.deepStrictEqual(DP.provenanceUsed(true, true, true, true).sort(), ['AlphaFold DB', 'AlphaMissense', 'MaveDB', 'UniProt', 'gnomAD']);
+
     // registry: a source fetched twice keeps ONE entry with the latest retrieved date (and keeps a known version)
     P.reset();
     let day = '2026-11-13';
@@ -33,6 +40,10 @@ const EXPECTED = '# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | AlphaFo
     const rows = P.list('P04637');
     assert.strictEqual(rows.length, 1);
     assert.deepStrictEqual(rows[0], { source: 'UniProt', version: '2026_04', retrieved: '2026-11-14', url: 'https://rest.uniprot.org/uniprotkb/P04637.json' });
+    day = '2026-11-01';                                                           // an older date never replaces a later one
+    P.record('P04637', 'UniProt', null, 'u');
+    assert.strictEqual(P.list('P04637')[0].retrieved, '2026-11-14');
+    day = '2026-11-14';
     P.record('P04637', 'UniProt', '2026_05', 'u');
     assert.strictEqual(P.list('P04637')[0].version, '2026_05');                 // a newer known version replaces it
     P.record('P04637', 'nonsense', '1', 'u');                                    // unknown source: ignored
@@ -75,13 +86,24 @@ const EXPECTED = '# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | AlphaFo
     assert.strictEqual(P.list('P04637').find(r => r.source === 'AlphaFold DB').version, 'v6');
     await Api.getPaeMatrix('P04637', 6);
     assert.strictEqual(P.list('P04637').find(r => r.source === 'AlphaFold DB').version, 'v6');   // PAE does not blank the model version
+    // gnomAD / MaveDB: fetching records nothing; only a successful merge / an applied layer does
     Api._gnomadHooks.reset(); Api._gnomadHooks.sleep = async () => {};
-    await Api.getGnomadCounts('TP53', 'P04637');
-    assert.strictEqual(P.list('P04637').find(r => r.source === 'gnomAD').version, 'gnomad_r4');
+    const gres = await Api.getGnomadCounts('TP53');
     Api._maveHooks.reset();
-    await Api.getMaveScores('urn:mavedb:00000068-b-1', 'P04637');
+    await Api.getMaveScores('urn:mavedb:00000068-b-1');
+    assert.ok(!P.list('P04637').some(r => r.source === 'gnomAD' || r.source === 'MaveDB'), 'fetch alone records nothing');
+    P.noteGnomadMerge('P04637', 'transcript_mismatch', gres.version);
+    assert.ok(!P.list('P04637').some(r => r.source === 'gnomAD'), 'mismatch: no gnomAD entry');
+    P.noteGnomadMerge('P04637', 'ok', gres.version);
+    assert.strictEqual(P.list('P04637').find(r => r.source === 'gnomAD').version, 'gnomad_r4');
+    P.noteDmsApplied('P04637', 'urn:mavedb:00000068-b-1');
     assert.strictEqual(P.list('P04637').find(r => r.source === 'MaveDB').version, 'urn:mavedb:00000068-b-1');
-    assert.ok(/^# 3D Feature Viewer 2\.3\.0 \| P04637 \| AlphaFold DB v6 \| gnomAD gnomad_r4 \| MaveDB urn:mavedb:00000068-b-1 \| retrieved 2026-11-14$/.test(Api.provenanceHeader('P04637')));
+    const used = DP.provenanceUsed(true, true, true, true);
+    assert.strictEqual(Api.provenanceHeader('P04637', used), '# 3D Feature Viewer 2.3.0 | P04637 | AlphaFold DB v6 | gnomAD gnomad_r4 | MaveDB urn:mavedb:00000068-b-1 | retrieved 2026-11-14');
+    // ensureAlphaFoldVersion: resolves the version from the prediction lookup when the model was never loaded in this session
+    P.reset();
+    assert.strictEqual(await Api.ensureAlphaFoldVersion('P04637'), 'v6');
+    assert.strictEqual(Api.provenanceHeader('P04637', ['UniProt', 'AlphaFold DB']), '# 3D Feature Viewer 2.3.0 | P04637 | AlphaFold DB v6 | retrieved 2026-11-14');
 
     // export helper: the header is line 1, the table follows unchanged
     assert.strictEqual(Ex.withHeader('# h', 'a,b\n1,2'), '# h\na,b\n1,2');

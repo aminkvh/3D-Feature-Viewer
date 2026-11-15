@@ -24,6 +24,14 @@ class Header(unittest.TestCase):
         self.assertEqual(core.provenance_header_text("P04637", [E("RCSB", None, "2026-05-05")]),
                          "# 3D Feature Viewer 2.3.0 | P04637 | retrieved 2026-05-05")
         self.assertEqual(core.provenance_header_text("P04637", []), "# 3D Feature Viewer 2.3.0 | P04637")
+        # `used`: only the sources whose data is in the export
+        self.assertEqual(core.provenance_header_text("P04637", HAND, ["UniProt", "AlphaFold DB"]),
+                         "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | AlphaFold DB v6 | retrieved 2026-11-14")
+        self.assertEqual(core.provenance_header_text("P04637", HAND, ["UniProt"]),
+                         "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | retrieved 2026-11-12")
+        self.assertEqual(core.provenance_header_text("P04637", HAND, []), "# 3D Feature Viewer 2.3.0 | P04637")
+        self.assertEqual(core.provenance_used(False, False, False, False), ["UniProt"])
+        self.assertEqual(sorted(core.provenance_used(True, True, True, True)), ["AlphaFold DB", "AlphaMissense", "MaveDB", "UniProt", "gnomAD"])
 
 
 class Registry(unittest.TestCase):
@@ -41,6 +49,10 @@ class Registry(unittest.TestCase):
         core.provenance_record("P04637", "UniProt", None, "https://rest.uniprot.org/uniprotkb/P04637.json")
         rows = core.provenance("P04637")
         self.assertEqual(rows, [E("UniProt", "2026_04", "2026-11-14", "https://rest.uniprot.org/uniprotkb/P04637.json")])
+        self.day = "2026-11-01"                                            # an older date never replaces a later one
+        core.provenance_record("P04637", "UniProt", None, "u")
+        self.assertEqual(core.provenance("P04637")[0]["retrieved"], "2026-11-14")
+        self.day = "2026-11-14"
         core.provenance_record("P04637", "UniProt", "2026_05", "u")
         self.assertEqual(core.provenance("P04637")[0]["version"], "2026_05")
         core.provenance_record("P04637", "nonsense", "1", "u")
@@ -101,24 +113,81 @@ class FetchSites(unittest.TestCase):
         self.assertTrue(core._alphafold_url("P04637").endswith("model_v6.pdb"))
         self.assertEqual(self.by()["AlphaFold DB"]["version"], "v6")
 
-    def test_gnomad_and_mavedb(self):
+    def test_ensure_alphafold_version(self):
+        self.assertEqual(core.ensure_alphafold_version("P04637"), "v6")
+        self.assertEqual(core.provenance_header("P04637", ["UniProt", "AlphaFold DB"]),
+                         "# 3D Feature Viewer 2.3.0 | P04637 | AlphaFold DB v6 | retrieved 2026-11-14")
+
+    def _ann(self, seq, variants):
+        return {"uid": "P04637", "gene": "TP53", "sequence": seq, "variants": variants, "ptms": [], "sites": [], "amMap": {}}
+
+    def test_gnomad_recorded_only_after_a_successful_merge(self):
+        with open(FIXTURE, encoding="utf-8") as fh:
+            variation = json.load(fh)
+        with open(os.path.join(os.path.dirname(FIXTURE), "TP53_gnomad_r4_slice.json"), encoding="utf-8") as fh:
+            envelope = json.load(fh)
+        seq = variation["sequence"]
         saved = dict(core._GNOMAD_HOOKS)
         try:
             core._gnomad_reset()
-            core._GNOMAD_HOOKS.update(post=lambda p: {"data": {"gene": {"canonical_transcript_id": "T", "variants": []}}},
-                                      now=lambda: 1.0, sleep=lambda s: None)
-            core.fetch_gnomad_counts("TP53", "P04637")
+            core._GNOMAD_HOOKS.update(post=lambda p: envelope, now=lambda: 1.0, sleep=lambda s: None)
+            bad = "".join(("G" if c == "A" else "A") if i % 20 == 0 else c for i, c in enumerate(seq))
+            core._CACHE["P04637"] = self._ann(bad, core._extract_variants(variation, None))
+            self.assertEqual(core.gnomad_merge_for("P04637")["status"], "transcript_mismatch")
+            self.assertNotIn("gnomAD", self.by())                     # fetched, but nothing merged: no entry
+            core._CACHE["P04637"] = self._ann(seq, core._extract_variants(variation, None))
+            self.assertEqual(core.gnomad_merge_for("P04637")["status"], "ok")
             self.assertEqual(self.by()["gnomAD"]["version"], "gnomad_r4")
         finally:
             core._GNOMAD_HOOKS.update(saved)
             core._gnomad_reset()
-        core._mave_reset()
-        core._MAVE_HOOKS.update(get=lambda url: b"accession,hgvs_pro,score\nx,p.Arg273His,1.5\n")
+
+    def test_mavedb_recorded_only_when_the_layer_is_applied(self):
+        fx = os.path.join(os.path.dirname(FIXTURE))
+        rd = lambda n: open(os.path.join(fx, n), encoding="utf-8", newline="").read()
+        with open(FIXTURE, encoding="utf-8") as fh:
+            seq = json.load(fh)["sequence"]
+        urn = "urn:mavedb:00000068-b-1"
+        info, ok_csv, bad_csv = rd("mavedb_00000068-b-1_info.json").encode(), rd("mavedb_00000068-b-1_scores_200.csv").encode(), rd("mavedb_00000097-a-1_scores_200.csv").encode()
+        ann = self._ann(seq, [])
         try:
-            core.mavedb_scores("urn:mavedb:00000068-b-1", "P04637")
-        finally:
             core._mave_reset()
-        self.assertEqual(self.by()["MaveDB"]["version"], "urn:mavedb:00000068-b-1")
+            core._MAVE_HOOKS.update(get=lambda url: bad_csv if url.endswith("/scores") else info)
+            self.assertFalse(core.dms_load(ann, urn)["ok"])           # scores of another protein: refused (low agreement)
+            self.assertNotIn("MaveDB", self.by())
+            core._mave_reset()
+            core._MAVE_HOOKS.update(get=lambda url: ok_csv if url.endswith("/scores") else info)
+            self.assertTrue(core.dms_load(ann, urn)["ok"])
+            self.assertEqual(self.by()["MaveDB"]["version"], urn)
+        finally:
+            core.dms_clear("P04637")
+            core._mave_reset()
+
+    def test_uniprot_cache_entry_without_release_is_fetched_again_once(self):
+        import tempfile
+        url = "https://rest.uniprot.org/uniprotkb/P04637.json"
+        saved = (core._DISK_CACHE_DIR, core._DISK_CACHE_ON, core._OFFLINE, core._http_get)
+        calls = []
+
+        def fake_get(u):
+            calls.append(u)
+            core._RELEASE_SEEN[u] = "2026_04"
+            return b'{"a": 2}'
+        with tempfile.TemporaryDirectory() as td:
+            core._DISK_CACHE_DIR, core._DISK_CACHE_ON, core._OFFLINE, core._http_get = td, True, False, fake_get
+            try:
+                core._RECENT[:] = []
+                core._cache_write(url, b'{"a": 1}')                   # an old entry: no stored release
+                self.assertEqual(core._FETCH_BYTES_REAL(url, True), b'{"a": 2}')
+                self.assertEqual(len(calls), 1)
+                core._RELEASE_SEEN.clear()
+                core._RECENT[:] = []
+                self.assertEqual(core._FETCH_BYTES_REAL(url, True), b'{"a": 2}')   # now a cache hit
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(core._uniprot_release(url), "2026_04")
+            finally:
+                core._DISK_CACHE_DIR, core._DISK_CACHE_ON, core._OFFLINE, core._http_get = saved
+                core._RECENT[:] = []
 
 
 class CsvHeader(unittest.TestCase):
@@ -133,6 +202,18 @@ class CsvHeader(unittest.TestCase):
         self.assertEqual(lines[0], "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | retrieved 2026-11-14")
         self.assertTrue(lines[1].startswith("position,"))
         self.assertEqual(len(lines), 2 + 14)
+
+    def test_header_lists_only_sources_in_the_file(self):
+        core._PROVENANCE.clear()
+        core._PROV_HOOKS["today"] = lambda: "2026-11-14"
+        core.provenance_record("P04637", "UniProt", "2026_04", "u")
+        core.provenance_record("P04637", "gnomAD", "gnomad_r4", "g")        # fetched earlier, but no counts in this file
+        core.provenance_record("P04637", "AlphaFold DB", "v6", "a")         # no structure given: the file is sequence-only
+        ann = {"uid": "P04637", "sequence": "MEEPQ", "ptms": [], "variants": [], "sites": [], "mutagenesis": [], "burden": set(),
+               "amMap": {}, "gene": "TP53"}
+        line1 = core._residue_csv_text(ann).splitlines()[0]
+        core._PROVENANCE.clear()
+        self.assertEqual(line1, "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | retrieved 2026-11-14")
 
     def test_readers_skip_comment_line(self):
         text = "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | retrieved 2026-11-14\nposition,label\n3,Foo\n"

@@ -34,8 +34,8 @@ CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"
                ("gnomadHgvsp", "_gnomad_parse_hgvsp"), ("gnomadText", "_gnomad_counts_text"),
                ("isLowConfidence", "is_low_confidence"), ("paeBetween", "pae_between"), ("paeUnit", "pae_unit"),
                ("rampRgb", "ramp_rgb"), ("maveOffset", "mave_offset"), ("dmsSummary", "dms_summary"),
-               ("provenanceHeader", "provenance_header_text")]
-MULTI_ARG = {"isLowConfidence", "paeBetween", "rampRgb", "maveOffset", "dmsSummary", "provenanceHeader"}      # classifiers called with the input list spread as arguments
+               ("provenanceHeader", "provenance_header_text"), ("provenanceUsed", "provenance_used")]
+MULTI_ARG = {"isLowConfidence", "paeBetween", "rampRgb", "maveOffset", "dmsSummary", "provenanceHeader", "provenanceUsed"}      # classifiers called with the input list spread as arguments
 # (key in ::ufv::gui::FACTOK, name in ufv_core.py)
 TOKEN_LISTS = [("af", "ANN_AF_TOKENS"), ("sub", "ANN_SUB_TOKENS"), ("cv", "ANN_CV_TOKENS")]
 

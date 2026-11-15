@@ -95,13 +95,17 @@ const UFVApi = (() => {
             if (!_provStore.has(key)) _provStore.set(key, new Map());
             const old = _provStore.get(key).get(source);
             const ver = version == null || version === '' ? (old ? old.version : null) : String(version);
-            _provStore.get(key).set(source, { source, version: ver, retrieved: _provHooks.today(), url: url || (old ? old.url : '') });
+            const day = old && old.retrieved > _provHooks.today() ? old.retrieved : _provHooks.today();   // latest date wins
+            _provStore.get(key).set(source, { source, version: ver, retrieved: day, url: url || (old ? old.url : '') });
         },
+        // gnomAD / MaveDB are recorded only once their data is IN use: after a successful merge / once the layer is applied.
+        noteGnomadMerge(uid, status, version) { if (status === 'ok') this.record(uid, 'gnomAD', version || 'gnomad_r4', GNOMAD_URL); },
+        noteDmsApplied(uid, urn) { this.record(uid, 'MaveDB', urn, `${MAVE_URL}/score-sets/${urn}`); },
         list(uid) {
             const m = _provStore.get(String(uid || '').toUpperCase());
             return m ? DataProcessor.PROVENANCE_SOURCES.filter(s => m.has(s)).map(s => ({ ...m.get(s) })) : [];
         },
-        header(uid) { return DataProcessor.provenanceHeader(uid, this.list(uid)); },
+        header(uid, used) { return DataProcessor.provenanceHeader(uid, this.list(uid), used); },
         reset() { _provStore.clear(); _provUid = null; },
     };
     // URL -> {source, uid, release} for every request the viewer makes to a provenance source (api.js fetchJson/fetchOptionalText).
@@ -178,6 +182,16 @@ const UFVApi = (() => {
         const text = await res.text();
         if (text.length > 50 * 1024 * 1024) throw new Error('Structure file is larger than 50 MB');
         return text;
+    }
+
+    // The AlphaFold DB version of `uid` (prediction lookup; no model download), recorded when not yet known. Every export built on an
+    // AlphaFold model calls this first, so its header never lacks the version. -> 'v6' | null
+    async function ensureAlphaFoldVersion(uid) {
+        const known = provenance.list(uid).find(r => r.source === 'AlphaFold DB' && r.version);
+        if (known) return known.version;
+        await getAlphaFoldStructure(_baseAcc(uid), 0);       // the same lookup the viewer uses (prediction API, else version probe); records the version
+        const r = provenance.list(uid).find(x => x.source === 'AlphaFold DB' && x.version);
+        return r ? r.version : null;
     }
 
     async function getAlphaFoldStructure(id, sequenceLength) {
@@ -627,6 +641,7 @@ const UFVApi = (() => {
     async function getExperimentalStructures(id, sequenceLength) {
         _provUid = String(id).toUpperCase();
         const data = await fetchOptionalJson(PDBe_BEST(id));
+        if (data) provenance.record(id, 'PDBe/SIFTS', null, PDBe_BEST(id));      // (explicit accession; _provUid is only the fallback for PDB-id URLs)
         const list = data?.[id] || data?.[id.toUpperCase()] || [];
         // Deduplicate same (pdbId, chainId) entries from multiple assemblies first
         const dedupMap = new Map();
@@ -1355,19 +1370,17 @@ const UFVApi = (() => {
         const rows = (g.variants || []).filter(v => !canon || !v.transcript_id || v.transcript_id === canon);
         return { version: 'gnomad_r4', variants: rows.map(v => ({ variant_id: v.variant_id, hgvsp: v.hgvsp, exome: v.exome || null, genome: v.genome || null })) };
     }
-    // `uid` (optional): the accession the counts are used for - the gnomAD source is recorded for it (provenance).
-    function getGnomadCounts(gene, uid) {
+    function getGnomadCounts(gene) {
         const key = String(gene || '').trim().toUpperCase();
         if (!key) return Promise.resolve({ error: 'not_found' });
         const cache = _gnomadHooks.cache;
-        if (!cache.has(key)) {
-            const p = (_gnomadHooks.chain = _gnomadHooks.chain.then(() => _gnomadRequest(key))).then(r => {
-                if (r.error === 'network' || r.error === 'rate_limited') cache.delete(key); // retry later
-                return r;
-            });
-            cache.set(key, p);
-        }
-        return cache.get(key).then(r => { if (uid && r && r.version) provenance.record(uid, 'gnomAD', r.version, GNOMAD_URL); return r; });
+        if (cache.has(key)) return cache.get(key);
+        const p = (_gnomadHooks.chain = _gnomadHooks.chain.then(() => _gnomadRequest(key))).then(r => {
+            if (r.error === 'network' || r.error === 'rate_limited') cache.delete(key); // retry later
+            return r;
+        });
+        cache.set(key, p);
+        return p;
     }
 
     // ---- MaveDB deep mutational scanning (score sets of one gene; on demand, cached per session) ----------------
@@ -1458,9 +1471,9 @@ const UFVApi = (() => {
     }
     /** Scores of a set (CSV from the scores endpoint) -> [{hgvsPro, score}] (rows without hgvs_pro dropped; score null
      *  when NA). Parsed in slices so a very large set does not freeze the page. | {error} */
-    function getMaveScores(urn, uid) {
+    function getMaveScores(urn) {
         if (!MAVE_URN.test(String(urn))) return Promise.resolve({ error: 'urn' });
-        const cached = _maveCached(_maveHooks.scores, urn, async () => {
+        return _maveCached(_maveHooks.scores, urn, async () => {
             const f = await _maveFetch(`${MAVE_URL}/score-sets/${urn}/scores`, { headers: { Accept: 'text/csv' } });
             if (f.error) return f;
             let text;
@@ -1481,10 +1494,9 @@ const UFVApi = (() => {
             }
             return rows;
         });
-        return cached.then(r => { if (uid && Array.isArray(r)) provenance.record(uid, 'MaveDB', urn, `${MAVE_URL}/score-sets/${urn}`); return r; });
     }
 
     // getPrimaryStructure: just the canonical AlphaFold model, fetched fast so the viewer can paint
     // immediately while getStructures streams in the experimental/isoform/computed list behind it.
-    return { loadFeatureData, getStructures, getPrimaryStructure: getAlphaFoldStructure, fetchText, loadPartnerClassified, loadPartnerAnnotations, fetchPocketLabelIds, fetchProtVarPocket, fetchAllProtVarPockets, protVarPocketUrl, getPaeMatrix, paeBetween: DataProcessor.paeBetween, getLigandInfo, getLigandFingerprint, pubchemUrl, pubchemCid, pubchemSimilarity2dUrl, pubchemSimilarity3dUrl, pubchemSimilarity2dByKey, pubchemSimilarity3dByKey, getSimilarLigands, chemblCompoundUrl, chemblSearchUrl, getAlphaFillTransplants, fetchProtVar, fetchProtVarAll, fetchOpenTargets, fetchPdbeKbContext, getGnomadCounts, _gnomadHooks, searchMaveScoreSets, getMaveScoreSet, getMaveScores, _maveHooks, provenance, provenanceHeader: uid => provenance.header(uid) };
+    return { loadFeatureData, getStructures, getPrimaryStructure: getAlphaFoldStructure, fetchText, loadPartnerClassified, loadPartnerAnnotations, fetchPocketLabelIds, fetchProtVarPocket, fetchAllProtVarPockets, protVarPocketUrl, getPaeMatrix, paeBetween: DataProcessor.paeBetween, getLigandInfo, getLigandFingerprint, pubchemUrl, pubchemCid, pubchemSimilarity2dUrl, pubchemSimilarity3dUrl, pubchemSimilarity2dByKey, pubchemSimilarity3dByKey, getSimilarLigands, chemblCompoundUrl, chemblSearchUrl, getAlphaFillTransplants, fetchProtVar, fetchProtVarAll, fetchOpenTargets, fetchPdbeKbContext, getGnomadCounts, _gnomadHooks, searchMaveScoreSets, getMaveScoreSet, getMaveScores, _maveHooks, provenance, provenanceHeader: (uid, used) => provenance.header(uid, used), ensureAlphaFoldVersion };
 })();
