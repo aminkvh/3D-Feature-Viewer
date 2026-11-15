@@ -22,6 +22,17 @@ const AM_OV_VARS = [{ position: 3, mutant: 'H', consequenceColor: '#d55e00' }, {
     { position: 1, mutant: 'DE', consequenceColor: '#444444' }, { position: 4, mutant: 'AC', consequenceColor: '#555555' }, { position: 6, mutant: 'VW', consequenceColor: '#666666' }];
 const AM_CELL_INPUTS = [[6, 2, AM_SEQ], [14, 2, AM_SEQ], [0, 6, AM_SEQ], [20, 0, AM_SEQ], [-1, 0, AM_SEQ], [1.5, 0, AM_SEQ]];
 const PAE_UNIT_INPUTS = [0, 7.5, 15, 22, 30, 31.75, 45, -1, null, NaN];
+// PAE domains: [pae, cutoff, minSize] (null = default) on the 60 x 60 fixture, the tie-heavy matrix and the 50-residue P04637 slice
+const PD_FIX = (() => { const n = 60, blk = i => (i < 25 ? 1 : i < 50 ? 2 : 3), data = [];
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) data.push(blk(i) === 3 || blk(j) === 3 ? 20 : blk(i) === blk(j) ? 2 : 25);
+    return { n, data }; })();
+const PD_TIES = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'pae_domains_ties_72.json'), 'utf8'));
+const PAE_DOMAIN_INPUTS = [[PD_FIX, null, null], [PD_FIX, 26, null], [PD_FIX, null, 30], [PD_TIES, null, null], [PD_TIES, 3, 1], [PD_TIES, 4.5, 5],
+    [PD_TIES, 8, 10], [PAE_FX, null, null], [PAE_FX, 15, 5], [PAE_FX, 2, 1], [{ n: 0, data: [] }, null, null], [null, null, null]];
+const PD_LABELS = [[0, 0, 1, 1, 1, 0, 2, 2, 1, 1, 0], [], [0, 0, 0], [1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]];
+const PD_FEATS = [{ position: 1, endPosition: 4, type: 'Domain', description: 'Alpha (domain)' }, { position: 7, endPosition: 7, type: 'Domain', description: 'Beta' },
+    { position: 20, endPosition: 30, type: 'Domain', description: 'Far (domain)' }, { position: 3, endPosition: 9, type: 'Region', description: 'Disordered' },
+    { position: 5, endPosition: 5, type: 'Domain', description: 'Domain' }, { position: 9, endPosition: 12, type: 'Domain', description: 'Alpha (domain)' }];
 const RAMP_INPUTS = [0, 0.05, 0.25, 0.5, 0.731, 0.999, 1, 1.5, -0.2].map(t => [DP.PAE_RAMP, t]).concat([[['#000000', '#ffffff'], 0.5], [['#102030'], 0.7]]);
 const AF_INPUTS = [null, 0, 5e-5, 1e-4, 5e-3, 0.01, 0.2];
 const CV_INPUTS = [['reviewed by expert panel'], ['practice guideline'], ['criteria provided, conflicting classifications'],
@@ -103,6 +114,9 @@ console.log(JSON.stringify({
         isLowConfidence: CONF_INPUTS.map(x => [x, DP.isLowConfidence(x[0], x[1])]),
         paeBetween: PAE_BETWEEN_INPUTS.map(x => [x, DP.paeBetween(...x)]),
         paeUnit: PAE_UNIT_INPUTS.map(x => [x, DP.paeUnit(x)]),
+        paeDomains: PAE_DOMAIN_INPUTS.map(x => [x, Array.from(DP.paeDomains(x[0], { cutoff: x[1] ?? undefined, minSize: x[2] ?? undefined }))]),
+        paeDomainLegend: PD_LABELS.map(l => [[l, PD_FEATS], DP.paeDomainLegend(l, PD_FEATS)]),
+        paeDomainColour: [1, 2, 12, 13, 25].map(x => [x, DP.paeDomainColour(x)]),
         amUnit: AM_UNIT_INPUTS.map(x => [x, DP.amUnit(x)]),
         amClass: AM_UNIT_INPUTS.map(x => [x, DP.amClass(x)]),
         amClassKey: AM_UNIT_INPUTS.map(x => [x, DP.amClassKey(x)]),
@@ -119,6 +133,9 @@ console.log(JSON.stringify({
     STATE_LAYERS: SH.LAYERS, STATE_SOURCES: SH.SOURCES, STATE_COLOURS: SH.COLOURS, STATE_MAX_PAYLOAD: SH.MAX_PAYLOAD,
     STATE_NEARBY_RANGE: SH.NEARBY_RANGE, STATE_POCKETQ_RANGE: SH.POCKETQ_RANGE, ANN_AF_TOKENS: SH.AF_TOKENS, ANN_SUB_TOKENS: SH.SUB_TOKENS, ANN_CV_TOKENS: SH.CV_TOKENS,
     PLDDT_FADE_DEFAULT: DP.PLDDT_FADE_DEFAULT, PAE_UNCERTAIN_DEFAULT: DP.PAE_UNCERTAIN_DEFAULT, PAE_RAMP: DP.PAE_RAMP, PAE_RAMP_MAX: DP.PAE_RAMP_MAX,
+    PAE_DOMAIN_CUTOFF: DP.PAE_DOMAIN_CUTOFF, PAE_DOMAIN_MIN_SIZE: DP.PAE_DOMAIN_MIN_SIZE, PAE_DOMAIN_WINDOW_THRESHOLD: DP.PAE_DOMAIN_WINDOW_THRESHOLD,
+    PAE_DOMAIN_WINDOW: DP.PAE_DOMAIN_WINDOW, PAE_DOMAIN_NOTE: DP.PAE_DOMAIN_NOTE, PAE_DOMAIN_PALETTE: DP.PAE_DOMAIN_PALETTE,
+    PAE_DOMAIN_UNASSIGNED: DP.PAE_DOMAIN_UNASSIGNED, PAE_DOMAIN_LEGEND_TYPES: DP.PAE_DOMAIN_LEGEND_TYPES,
     AM_BENIGN_MAX: DP.AM_BENIGN_MAX, AM_PATH_MIN: DP.AM_PATH_MIN, AM_HIGH_MIN: DP.AM_HIGH_MIN, AM_BAND_COLORS: DP.AM_BAND_COLORS, AM_ROWS: DP.AM_ROWS, AM_RAMP: DP.AM_RAMP, AM_NAN_COLOR: DP.AM_NAN_COLOR,
     AM_CELL_W: DP.AM_CELL_W, AM_CELL_H: DP.AM_CELL_H, AM_MAX_COLS: DP.AM_MAX_COLS, GNOMAD_MIN_AGREEMENT: DP.GNOMAD_MIN_AGREEMENT, GNOMAD_STATUS_TEXT: DP.GNOMAD_STATUS_TEXT,
     DMS_RAMP: DP.DMS_RAMP, DMS_MIN_AGREEMENT: DP.DMS_MIN_AGREEMENT, DMS_UNCALIBRATED_LABEL: DP.DMS_UNCALIBRATED_LABEL, DMS_CALIBRATED_LABEL: DP.DMS_CALIBRATED_LABEL,

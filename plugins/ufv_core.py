@@ -2154,6 +2154,252 @@ def annotate_nearby_pae(center, positions, pae):
     return [{"pos": p, "paeUncertain": pae_uncertain(pae, center, p) if pae else False} for p in positions]
 
 
+# ---- PAE-derived predicted domains, mirrored from data.js (PAE_DOMAIN_* / paeDomains / paeDomainLegend ...) ----
+# Exact average-linkage clustering of D = (PAE + PAE^T) / 2: merge the closest pair of clusters until the closest pair's mean D
+# exceeds the cutoff; clusters of >= min_size residues are domains 1, 2, ... in order of first residue, the rest are 0 (unassigned).
+# Nearest-neighbour chain with Lance-Williams average-linkage updates (average linkage is reducible, so this is the same dendrogram as
+# the naive search, in O(n^2)); plain Python floats (float64) in the same operation order as data.js so the labels are identical.
+# Ties -> the lowest cluster index (the previous chain element wins a tie so the chain cannot cycle). No numpy here on purpose.
+PAE_DOMAIN_CUTOFF = 5                  # Å: stop when the closest pair of clusters has mean D above this
+PAE_DOMAIN_MIN_SIZE = 10               # residues: smaller clusters are left unassigned
+PAE_DOMAIN_WINDOW_THRESHOLD = 1500     # proteins longer than this are clustered on windows
+PAE_DOMAIN_WINDOW = 2                  # residues per window (the mean of the 2 x 2 block of D)
+PAE_DOMAIN_NOTE = ("Protein longer than 1500 residues: clustered in 2-residue windows (mean PAE of each 2x2 block), "
+                   "then expanded back to residues.")
+PAE_DOMAIN_PALETTE = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#17becf", "#bcbd22",
+                      "#7f3c8d", "#11a579", "#e68310"]
+PAE_DOMAIN_UNASSIGNED = "#b9c2cf"      # residues in no predicted domain (the usual grey base)
+# UniProt feature types named next to a predicted domain in the legend: the domain-like ones (not Region / Motif / Compositional bias)
+PAE_DOMAIN_LEGEND_TYPES = ("Domain", "Repeat", "Zinc finger", "DNA binding", "Coiled coil")
+PAE_DOMAIN_CART = "paedomains"         # the cartoon layer name of this colouring (PyMOL _CARTOON_LAYER / VMD cartoon mode)
+
+
+def pae_domain_windowed(n):
+    return n > PAE_DOMAIN_WINDOW_THRESHOLD
+
+
+def _pae_domain_rows(pae, n):
+    """The PAE as n lists of finite floats (non-numbers / NaN / inf -> 0), from a flat list or an n x n numpy array."""
+    data = pae["data"]
+    if getattr(data, "ndim", 1) == 2:
+        raw = data.tolist()
+    elif hasattr(data, "tolist"):
+        flat = data.tolist()
+        raw = [flat[i * n:(i + 1) * n] for i in range(n)]
+    else:
+        raw = [data[i * n:(i + 1) * n] for i in range(n)]
+    rows = []
+    for r in raw:
+        out = []
+        for x in r:
+            try:
+                x = float(x)
+            except (TypeError, ValueError):
+                x = 0.0
+            out.append(x if x - x == 0.0 else 0.0)
+        rows.append(out)
+    return rows
+
+
+def pae_domains(pae, cutoff=None, min_size=None):
+    """data.js paeDomains: predicted domains of a PAE matrix ({"n", "data"}: flat row-major list, or an n x n numpy array) ->
+    list of L ints, domain id >= 1 (1, 2, ... in order of first residue), 0 = unassigned."""
+    cutoff = PAE_DOMAIN_CUTOFF if cutoff is None else float(cutoff)
+    min_size = PAE_DOMAIN_MIN_SIZE if min_size is None else min_size
+    n = int(pae["n"]) if pae and pae.get("data") is not None and _is_int(pae.get("n")) else 0
+    if n < 1:
+        return []
+    P = _pae_domain_rows(pae, n)
+    win = PAE_DOMAIN_WINDOW if pae_domain_windowed(n) else 1
+    m = -(-n // win)
+    wid = [float(min(win, n - a * win)) for a in range(m)]
+    inf = float("inf")
+    D = [[0.0] * m for _ in range(m)]
+    for a in range(m):
+        i0 = a * win
+        i1 = min(n, i0 + win)
+        Da = D[a]
+        for b in range(a + 1, m):
+            j0 = b * win
+            j1 = min(n, j0 + win)
+            s = 0.0
+            for i in range(i0, i1):
+                Pi = P[i]
+                for j in range(j0, j1):
+                    s += (Pi[j] + P[j][i]) / 2
+            d = s / (wid[a] * wid[b])
+            Da[b] = d
+            D[b][a] = d
+        Da[a] = inf
+    uf = list(range(m))
+
+    def find(x):
+        while uf[x] != x:
+            uf[x] = uf[uf[x]]
+            x = uf[x]
+        return x
+
+    act = list(range(m))
+    chain = []
+    while len(act) > 1:
+        if not chain:
+            chain.append(act[0])
+        a = chain[-1]
+        prev = chain[-2] if len(chain) >= 2 else -1
+        Da = D[a]
+        best = prev
+        bd = Da[prev] if prev >= 0 else inf
+        for k in act:
+            d = Da[k]
+            if d < bd:
+                bd = d
+                best = k
+        if best < 0:                                  # only when every distance is infinite
+            best = act[0] if act[0] != a else act[1]
+        if best == prev:
+            del chain[-2:]
+            i, j = (a, prev) if a < prev else (prev, a)
+            if bd <= cutoff:
+                uf[find(j)] = find(i)
+            ni, nj = wid[i], wid[j]
+            tot = ni + nj
+            Di, Dj = D[i], D[j]
+            for k in act:
+                if k == i or k == j:
+                    continue
+                d = (ni * Di[k] + nj * Dj[k]) / tot
+                Di[k] = d
+                D[k][i] = d
+            wid[i] = tot
+            act.remove(j)
+        else:
+            chain.append(best)
+    cnt = [0] * m
+    for r in range(n):
+        cnt[find(r // win)] += 1
+    id_of = [0] * m
+    out = [0] * n
+    nxt = 1
+    for r in range(n):
+        rt = find(r // win)
+        if cnt[rt] < min_size:
+            continue
+        if not id_of[rt]:
+            id_of[rt] = nxt
+            nxt += 1
+        out[r] = id_of[rt]
+    return out
+
+
+def pae_domain_colour(i):
+    """data.js paeDomainColour: domain id (>= 1) -> colour; ids cycle through PAE_DOMAIN_PALETTE."""
+    return PAE_DOMAIN_PALETTE[(i - 1) % len(PAE_DOMAIN_PALETTE)]
+
+
+def pae_domain_ranges(labels):
+    """data.js paeDomainRanges: [{"id", "ranges": [[start, end], ...] (1-based contiguous runs), "size"}] per domain."""
+    by = {}
+    for i, d in enumerate(labels):
+        if not d:
+            continue
+        e = by.setdefault(d, {"id": d, "ranges": [], "size": 0})
+        pos = i + 1
+        if e["ranges"] and e["ranges"][-1][1] == pos - 1:
+            e["ranges"][-1][1] = pos
+        else:
+            e["ranges"].append([pos, pos])
+        e["size"] += 1
+    return [by[k] for k in sorted(by)]
+
+
+def pae_domain_range_text(ranges):
+    """data.js paeDomainRangeText: [[3, 5], [9, 10], [12, 12]] -> '3-5, 9-10, 12'."""
+    return ", ".join(str(s) if s == e else "%d-%d" % (s, e) for s, e in ranges)
+
+
+def pae_domain_colours(labels):
+    """data.js paeDomainColours: {position (1-based): colour} for the assigned residues."""
+    return {i + 1: pae_domain_colour(d) for i, d in enumerate(labels) if d}
+
+
+def pae_domain_feature_name(f):
+    """data.js paeDomainFeatureName: the feature description without a trailing ' (<type>)'."""
+    desc = str(f.get("description") or f.get("type") or "")
+    suf = " (%s)" % str(f.get("type") or "").lower()
+    return desc[:-len(suf)] if desc.endswith(suf) else desc
+
+
+def pae_domain_legend(labels, features):
+    """data.js paeDomainLegend: one row per predicted domain {"id", "colour", "size", "ranges": '94-292, 301-320', "names", "text"};
+    `names` = the UniProt features of PAE_DOMAIN_LEGEND_TYPES that overlap a residue of the domain, in order of position."""
+    feats = []
+    for f in features or []:
+        if f.get("type") in PAE_DOMAIN_LEGEND_TYPES and _is_int(f.get("position")):
+            e = f.get("endPosition")
+            feats.append((f["position"], e if _is_int(e) else f["position"], pae_domain_feature_name(f)))
+    feats.sort()
+    rows = []
+    for d in pae_domain_ranges(labels):
+        names = []
+        for s, e, name in feats:
+            if any(s <= re_ and e >= rs for rs, re_ in d["ranges"]) and name not in names:
+                names.append(name)
+        ranges = pae_domain_range_text(d["ranges"])
+        rows.append({"id": d["id"], "colour": pae_domain_colour(d["id"]), "size": d["size"], "ranges": ranges, "names": names,
+                     "text": ("%s \u00b7 %s" % (ranges, "; ".join(names))) if names else ranges})
+    return rows
+
+
+def pae_domain_report(pae, features=None, cutoff=None, min_size=None):
+    """The one result of `ufv_pae_domains` in every front end: {"n", "labels", "legend", "windowed", "note", "cutoff", "minSize",
+    "colours": {hex: [positions]} (assigned residues only; the rest take PAE_DOMAIN_UNASSIGNED), "unassigned": count}."""
+    return pae_domains_for(None, features, cutoff, min_size, pae=pae)
+
+
+def pae_domain_lines(rep):
+    """The printed legend of a pae_domain_report (PyMOL console / VMD log): header, one line per domain, the window note."""
+    lines = ["%d predicted domain(s) from PAE (average linkage, cutoff %g A, minimum %d residues; %d residues unassigned)"
+             % (len(rep["legend"]), rep["cutoff"], rep["minSize"], rep["unassigned"])]
+    for r in rep["legend"]:
+        lines.append("  domain %d  %s  (%d residues)" % (r["id"], r["text"], r["size"]))
+    if rep["windowed"]:
+        lines.append("  " + rep["note"])
+    return lines
+
+
+_PAEDOM_MEMO = {}       # (model id, version, cutoff, min_size) -> labels (a handful of recent results: re-colouring never reclusters)
+_PAEDOM_MEMO_MAX = 6
+
+
+def pae_domains_for(af_info, features=None, cutoff=None, min_size=None, pae=None):
+    """pae_domain_report of AlphaFold model `af_info` = (id, version) (the PAE is fetched / read from memory; may use the network, so
+    run it off the UI thread) -> {"ok": 1, ...report..} or {"ok": 0, "message"}. `pae` = an already loaded matrix (skips the fetch)."""
+    cutoff = PAE_DOMAIN_CUTOFF if cutoff is None else float(cutoff)
+    min_size = PAE_DOMAIN_MIN_SIZE if min_size is None else min_size
+    if pae is None:
+        try:
+            pae = _pae_matrix(*af_info) if af_info else None
+        except Exception:
+            pae = None
+    if pae is None:
+        return {"ok": 0, "message": "no PAE file for this model%s" % ("" if _numpy() is not None else " (PAE needs numpy)")}
+    key = (str(af_info[0]).upper(), af_info[1], cutoff, min_size) if af_info else None
+    labels = _PAEDOM_MEMO.get(key) if key else None
+    if labels is None or len(labels) != int(pae["n"]):
+        labels = pae_domains(pae, cutoff, min_size)
+        if key:
+            _PAEDOM_MEMO[key] = labels
+            for k in list(_PAEDOM_MEMO)[:max(0, len(_PAEDOM_MEMO) - _PAEDOM_MEMO_MAX)]:
+                del _PAEDOM_MEMO[k]
+    groups = {}
+    for pos, col in pae_domain_colours(labels).items():
+        groups.setdefault(col, []).append(pos)
+    n = len(labels)
+    return {"ok": 1, "message": "", "n": n, "labels": labels, "legend": pae_domain_legend(labels, features),
+            "windowed": pae_domain_windowed(n), "note": PAE_DOMAIN_NOTE if pae_domain_windowed(n) else "", "cutoff": cutoff,
+            "minSize": min_size, "colours": groups, "unassigned": sum(1 for v in labels if not v)}
+
+
 def pae_unit(v):
     """data.js paeUnit: PAE value (Å) -> ramp position in [0, 1]; None for a non-number."""
     if isinstance(v, bool) or not (isinstance(v, (int, float)) or hasattr(v, "dtype")):
@@ -10044,6 +10290,27 @@ def _op_pae_pair(a):
             "thr": PAE_UNCERTAIN_DEFAULT}
 
 
+@_serve_op("pae_domains")
+def _op_pae_domains(a):
+    """ufv_pae_domains for a VMD molecule: {uid, map, struct, cutoff?} -> pae_domains_for() + {lines, base}: ok 0 + reason for anything
+    but a canonical AlphaFold model with a PAE file. The colour groups {hex: [positions]} are for the cartoon; `lines` is the legend."""
+    uid = _arg_uid(a)
+    vobj = _vmd_vobj(a, uid)
+    info = _af_model_info(vobj) if vobj else None
+    if not info or str(info[0]).upper() != str(uid).upper():
+        return {"ok": 0, "reason": "predicted domains need a canonical AlphaFold model with a PAE file (source %s)"
+                % ((a.get("struct") or {}).get("source") or "custom")}
+    ann = fetch_annotations(uid)
+    cut = a.get("cutoff")
+    res = pae_domains_for(info, ann.get("domains"), float(cut) if cut not in (None, "") else None)
+    if not res["ok"]:
+        return {"ok": 0, "reason": res["message"]}
+    out = dict(res, reason="", base=PAE_DOMAIN_UNASSIGNED)
+    out["lines"] = pae_domain_lines(res)
+    del out["labels"]
+    return out
+
+
 @_serve_op("custom_load")
 def _op_custom_load(a):
     """{uid, path} -> custom_summary (the file is parsed here, kept for the session)."""
@@ -10095,12 +10362,12 @@ STATE_URL_BASE = "https://www.uniprot.org/uniprotkb/"
 STATE_LAYERS = ("ptm", "var", "site", "mutag", "dom", "lig", "prt", "kb")
 STATE_SOURCES = ("AlphaFold", "PDB", "ProtVar-complex")
 STATE_COLOURS = ("default", "plddt", "bfactor", "topology", "hotspots", "distantContacts", "alphaMissense", "residueBurden",
-                 "prism", "dms", "consequence", "disease", "provenance", "frequency", "clinvar", "substitution")
+                 "prism", "dms", "paeDomains", "consequence", "disease", "provenance", "frequency", "clinvar", "substitution")
 STATE_VARIANT_PROFILES = ("consequence", "disease", "provenance", "frequency", "clinvar", "substitution")
 # state colour name -> the PyMOL / VMD cartoon layer name (the extension uses the state names themselves)
 STATE_CARTOON = {"plddt": "plddt", "bfactor": "bfactor", "topology": "topology", "hotspots": "hotspots",
                  "distantContacts": "contacthubs", "alphaMissense": "alphamissense", "residueBurden": "burden",
-                 "prism": "pockets", "dms": "dms"}
+                 "prism": "pockets", "dms": "dms", "paeDomains": PAE_DOMAIN_CART}
 _A = re.ASCII          # ASCII-only classes, like JavaScript (\d would match other scripts' digits)
 _RE_STATE_ACC = re.compile(r"(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})", _A)
 _RE_STATE_ISOFORM = re.compile(r"([A-Z0-9]{6,10})-[0-9]{1,3}", _A)

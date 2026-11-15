@@ -45,7 +45,7 @@ namespace eval ::ufv::gui {
 
     # cartoon combo: label -> mode (ufv_cartoon names); "All pockets" only when the features module provides it
     variable cartmodes {None plain Domains domains Topology topology pLDDT plddt B-factor bfactor AlphaMissense alphamissense
-        Burden burden Hotspots hotspots {Contact hubs} hubs {Constraint pocket} pockets {All pockets} allpockets}
+        Burden burden Hotspots hotspots {Contact hubs} hubs {Constraint pocket} pockets {All pockets} allpockets {PAE domains} paedomains}
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -985,7 +985,9 @@ proc ::ufv::gui::sync_layers {} {
     # "All pockets" colouring only when the features module provides it
     set apok [llength [info commands ::ufv::pockets_all_async]]
     set labels {}
-    foreach {l md} $cartmodes { if {$md ne "allpockets" || $apok} { lappend labels $l } }
+    # "PAE domains" only for AlphaFold models (their PAE; the backend refuses isoform models)
+    set afm [expr {$m ne "" && [::ufv::st::has $m] && [llength [info commands ::ufv::conf::source]] && [::ufv::conf::source $m] eq "AlphaFold"}]
+    foreach {l md} $cartmodes { if {($md ne "allpockets" || $apok) && ($md ne "paedomains" || $afm)} { lappend labels $l } }
     if {[$S(cartrow).c cget -values] ne $labels} { $S(cartrow).c configure -values $labels }
     # AlphaFill donor identity: AlphaFill models only
     set aff [expr {$m ne "" && [::ufv::st::has $m] && [llength [info commands ::ufv::feat::is_alphafill]] && ![catch { ::ufv::feat::is_alphafill $m } x] && $x}]
@@ -1375,6 +1377,12 @@ proc ::ufv::gui::set_cartoon {mode} {
             plain - none { ::ufv::cartoon::plain $m }
             plddt   { run pLDDT [list ufv_plddt $m] }
             bfactor { run B-factor [list ufv_bfactor $m] }
+            paedomains {
+                if {[::ufv::cartoon::reshow $m $mode]} continue
+                busy
+                status "mol $m: computing predicted domains from the PAE ..."
+                ::ufv::paedom_async $m "" [list ::ufv::gui::_cart_paedom $m]
+            }
             domains - topology - alphamissense - burden {
                 if {[::ufv::cartoon::reshow $m $mode]} continue
                 set a [ann [uid_of $m]]
@@ -1399,6 +1407,14 @@ proc ::ufv::gui::set_cartoon {mode} {
             }
         }
     }
+    sync_later
+}
+proc ::ufv::gui::_cart_paedom {m ok res} {
+    variable S
+    if {!$ok} { fail "PAE domains" $res; sync_later; return }
+    if {$m ni [molinfo list]} return
+    if {[catch { ::ufv::paedom_show $m $res } err]} { fail "PAE domains" $err; sync_later; return }
+    set S(cart_ms) [expr {[clock milliseconds] - $S(cart_t0)}]
     sync_later
 }
 proc ::ufv::gui::_cart_groups {m mode ok res} {

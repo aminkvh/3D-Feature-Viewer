@@ -22,6 +22,14 @@ PARITY = [
     ("PAE_UNCERTAIN_DEFAULT", "PAE_UNCERTAIN_DEFAULT"),
     ("PAE_RAMP", "PAE_RAMP"),
     ("PAE_RAMP_MAX", "PAE_RAMP_MAX"),
+    ("PAE_DOMAIN_CUTOFF", "PAE_DOMAIN_CUTOFF"),             # PAE-derived predicted domains
+    ("PAE_DOMAIN_MIN_SIZE", "PAE_DOMAIN_MIN_SIZE"),
+    ("PAE_DOMAIN_WINDOW_THRESHOLD", "PAE_DOMAIN_WINDOW_THRESHOLD"),
+    ("PAE_DOMAIN_WINDOW", "PAE_DOMAIN_WINDOW"),
+    ("PAE_DOMAIN_NOTE", "PAE_DOMAIN_NOTE"),
+    ("PAE_DOMAIN_PALETTE", "PAE_DOMAIN_PALETTE"),
+    ("PAE_DOMAIN_UNASSIGNED", "PAE_DOMAIN_UNASSIGNED"),
+    ("PAE_DOMAIN_LEGEND_TYPES", "PAE_DOMAIN_LEGEND_TYPES"),
     ("AM_BENIGN_MAX", "AM_BENIGN_MAX"),
     ("AM_PATH_MIN", "AM_PATH_MIN"),
     ("AM_HIGH_MIN", "AM_HIGH_MIN"),
@@ -52,11 +60,12 @@ PARITY = [
 CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"),
                ("gnomadHgvsp", "_gnomad_parse_hgvsp"), ("gnomadText", "_gnomad_counts_text"),
                ("isLowConfidence", "is_low_confidence"), ("paeBetween", "pae_between"), ("paeUnit", "pae_unit"),
+               ("paeDomains", "pae_domains"), ("paeDomainLegend", "pae_domain_legend"), ("paeDomainColour", "pae_domain_colour"),
                ("amUnit", "am_unit"), ("amClass", "am_class"), ("amClassKey", "am_class_key"), ("amBandColor", "am_band_color"), ("amMatrixSha", "am_matrix_checksum"), ("amOverlay", "am_overlay"), ("amCell", "am_cell"),
                ("rampRgb", "ramp_rgb"), ("maveOffset", "mave_offset"), ("dmsSummary", "dms_summary"),
                ("provenanceHeader", "provenance_header_text"), ("provenanceUsed", "provenance_used"),
                ("stateUrl", "state_url_or_error")]
-MULTI_ARG = {"isLowConfidence", "paeBetween", "rampRgb", "maveOffset", "dmsSummary", "provenanceHeader", "provenanceUsed", "amMatrixSha", "amOverlay", "amCell"}      # classifiers called with the input list spread as arguments
+MULTI_ARG = {"isLowConfidence", "paeBetween", "paeDomains", "paeDomainLegend", "rampRgb", "maveOffset", "dmsSummary", "provenanceHeader", "provenanceUsed", "amMatrixSha", "amOverlay", "amCell"}      # classifiers called with the input list spread as arguments
 # (key in ::ufv::gui::FACTOK, name in ufv_core.py)
 TOKEN_LISTS = [("af", "ANN_AF_TOKENS"), ("sub", "ANN_SUB_TOKENS"), ("cv", "ANN_CV_TOKENS")]
 

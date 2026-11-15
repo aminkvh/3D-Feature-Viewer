@@ -241,6 +241,52 @@ proc ::ufv::dms_rebuild {mol uid} {
     }
 }
 
+# ufv_pae_domains ?cutoff? ?molid?  - colour the cartoon by domains predicted from the AlphaFold PAE (canonical AlphaFold models with a PAE
+# file). The clustering (exact average linkage on the symmetrised PAE, stopped when the closest pair of clusters has mean PAE above the
+# cutoff, default 5 A; clusters of >= 10 residues are domains, the rest grey) is core pae_domains, run by the backend (the VMD window keeps
+# processing events while it runs). Prints each domain's residue ranges next to the overlapping UniProt Domain names. Returns the backend
+# result dict (ok reason n legend windowed note cutoff minSize colours unassigned lines base).
+proc ufv_pae_domains {{cutoff ""} {molid ""}} {
+    if {$cutoff ne "" && ![string is double -strict $cutoff]} {
+        if {$molid ne ""} { error "usage: ufv_pae_domains ?cutoff? ?molid?   (cutoff in A, default 5)" }
+        set molid $cutoff
+        set cutoff ""
+    }
+    set mol [::ufv::resolve $molid]
+    ::ufv::status "mol $mol: computing predicted domains from the PAE ..."
+    set r [::ufv::await [list ::ufv::paedom_async $mol $cutoff]]
+    ::ufv::paedom_show $mol $r
+    return $r
+}
+proc ::ufv::paedom_async {mol cutoff cb} {
+    set a [::ufv::feat::ctx $mol 0]
+    if {$cutoff ne ""} { dict set a cutoff $cutoff }
+    ::ufv::backend::async pae_domains $a $cb
+}
+# colour the molecule from a backend pae_domains result (no backend call); prints the legend. Returns 1 when coloured.
+proc ::ufv::paedom_show {mol r} {
+    if {![dict get $r ok]} {
+        ::ufv::status "ufv_pae_domains: mol $mol: [dict get $r reason]."
+        return 0
+    }
+    ::ufv::st::put $mol paedom [dict create groups [dict get $r colours] base [dict get $r base]]
+    ::ufv::cartoon::categorical $mol paedomains [dict get $r colours] [dict get $r base] [list ::ufv::paedom_rebuild $mol]
+    ::ufv::status "mol $mol: coloured by PAE-derived domains."
+    foreach l [dict get $r lines] { puts "\[UFV\] $l" }
+    return 1
+}
+# after renumbering: rebuild from the stored groups (positions are UniProt numbers); keep the mode shown only if it is the current one
+proc ::ufv::paedom_rebuild {mol} {
+    if {$mol ni [molinfo list]} return
+    set d [::ufv::st::get $mol paedom ""]
+    if {$d eq ""} return
+    set cur [::ufv::cartoon::mode $mol]
+    ::ufv::cartoon::categorical $mol paedomains [dict get $d groups] [dict get $d base] [list ::ufv::paedom_rebuild $mol]
+    if {$cur ne "paedomains"} {
+        if {$cur eq "none"} { ::ufv::cartoon::plain $mol } elseif {![::ufv::cartoon::reshow $mol $cur]} { ::ufv::cartoon::plain $mol }
+    }
+}
+
 # ufv_structures ?uid?  - list the structures of an accession (AlphaFold, isoforms, PDB entries with their chains
 # merged, 3D-Beacons computed models incl. SWISS-MODEL / ModelArchive / AlphaFill). Returns the list of dicts.
 proc ufv_structures {{uid ""}} {
@@ -1658,6 +1704,7 @@ proc ufv_cartoon {{mode plain} {molid ""}} {
         burden { ufv_burden $mol }  plddt { ufv_plddt $mol }  bfactor { ufv_bfactor $mol }
         hotspots { ufv_hotspots $mol }  hubs - contacthubs { ufv_contacthubs $mol }  pockets { ufv_pockets $mol }
         chimera { ufv_chimera $mol }  allpockets { ufv_pockets_all $mol }
+        paedomains { if {![::ufv::cartoon::reshow $mol paedomains]} { ufv_pae_domains "" $mol } }
         default { if {![::ufv::cartoon::reshow $mol $mode]} { error "unknown / unbuilt cartoon mode '$mode'" } }
     }
     return [::ufv::cartoon::mode $mol]

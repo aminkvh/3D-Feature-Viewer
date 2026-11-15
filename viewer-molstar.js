@@ -534,6 +534,9 @@ const MolstarViewer = (() => {
       } else if (mode === 'dms') {
         this.viewer.setStyle({}, { cartoon: { ...base, color: '#b9c2cf' } });   // residues without a score
         (context.dmsColours || new Map()).forEach((color, pos) => this.allChainsAddStyle(pos, { cartoon: { ...base, color } }));
+      } else if (mode === 'paeDomains') {
+        this.viewer.setStyle({}, { cartoon: { ...base, color: DataProcessor.PAE_DOMAIN_UNASSIGNED } });   // residues in no predicted domain
+        (context.paeDomainColours || new Map()).forEach((color, pos) => this.allChainsAddStyle(pos, { cartoon: { ...base, color } }));
       } else if (mode === 'residueBurden') {
         this.viewer.setStyle({}, { cartoon: { ...base, color: '#b9c2cf' } });
         (context.residueBurden || new Set()).forEach(pos => this.allChainsAddStyle(pos, { cartoon: { ...base, color: '#e65100' } }));

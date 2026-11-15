@@ -693,6 +693,185 @@ const DataProcessor = {
         return Math.max(+a || 0, +b || 0);
     },
 
+    // ---- PAE-derived predicted domains: one definition, mirrored by PAE_DOMAIN_* / pae_domain* in plugins/ufv_core.py ----
+    // Exact average-linkage clustering of D = (PAE + PAE^T) / 2: merge the closest pair of clusters until the closest pair's mean D
+    // exceeds the cutoff; clusters of >= minSize residues are domains 1, 2, ... in order of first residue, the rest are 0 (unassigned).
+    // Implementation: nearest-neighbour chain with Lance-Williams average-linkage updates (average linkage is reducible, so it gives
+    // the same dendrogram as the naive search, in O(n^2)), float64, ties -> the lowest cluster index (the previous chain element wins
+    // a tie so the chain cannot cycle). Cutting the dendrogram where the merge height exceeds the cutoff = the stopping rule.
+    PAE_DOMAIN_CUTOFF: 5,                  // Angstrom: stop when the closest pair of clusters has mean D above this
+    PAE_DOMAIN_MIN_SIZE: 10,               // residues: smaller clusters are left unassigned
+    PAE_DOMAIN_WINDOW_THRESHOLD: 1500,     // proteins longer than this are clustered on windows
+    PAE_DOMAIN_WINDOW: 2,                  // residues per window (the mean of the 2 x 2 block of D)
+    PAE_DOMAIN_NOTE: 'Protein longer than 1500 residues: clustered in 2-residue windows (mean PAE of each 2x2 block), then expanded back to residues.',
+    PAE_DOMAIN_PALETTE: ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#17becf', '#bcbd22', '#7f3c8d', '#11a579', '#e68310'],
+    PAE_DOMAIN_UNASSIGNED: '#b9c2cf',      // residues in no predicted domain (the usual grey base)
+    // UniProt feature types named next to a predicted domain in the legend: the domain-like ones (not Region / Motif / Compositional bias,
+    // which are many and mostly interaction sites). P04637's DNA-binding domain is a 'DNA binding' feature, not a 'Domain' one.
+    PAE_DOMAIN_LEGEND_TYPES: ['Domain', 'Repeat', 'Zinc finger', 'DNA binding', 'Coiled coil'],
+
+    paeDomainWindowed(n) { return n > DataProcessor.PAE_DOMAIN_WINDOW_THRESHOLD; },
+
+    /** Generator behind paeDomains / paeDomainsAsync: yields every few hundred steps so a caller can hand the thread back. Returns Int32Array(L). */
+    *_paeDomainsGen(pae, opts) {
+        const DP = DataProcessor;
+        const o = opts || {};
+        const cutoff = Number.isFinite(o.cutoff) ? o.cutoff : DP.PAE_DOMAIN_CUTOFF;
+        const minSize = Number.isFinite(o.minSize) ? o.minSize : DP.PAE_DOMAIN_MIN_SIZE;
+        const n = pae && pae.data ? pae.n : 0;
+        if (!Number.isInteger(n) || n < 1) return new Int32Array(0);
+        const P = pae.data;
+        const win = DP.paeDomainWindowed(n) ? DP.PAE_DOMAIN_WINDOW : 1;
+        const m = Math.ceil(n / win);
+        const wid = new Float64Array(m);
+        for (let a = 0; a < m; a++) wid[a] = Math.min(win, n - a * win);
+        const sym = (i, j) => {
+            let x = +P[i * n + j], y = +P[j * n + i];
+            if (!Number.isFinite(x)) x = 0;
+            if (!Number.isFinite(y)) y = 0;
+            return (x + y) / 2;
+        };
+        const D = new Float64Array(m * m);
+        for (let a = 0; a < m; a++) {
+            const i0 = a * win, i1 = Math.min(n, i0 + win);
+            for (let b = a + 1; b < m; b++) {
+                const j0 = b * win, j1 = Math.min(n, j0 + win);
+                let s = 0;
+                for (let i = i0; i < i1; i++) for (let j = j0; j < j1; j++) s += sym(i, j);
+                const d = s / (wid[a] * wid[b]);
+                D[a * m + b] = d; D[b * m + a] = d;
+            }
+            D[a * m + a] = Infinity;
+            if (a % 16 === 15) yield;
+        }
+        const uf = new Int32Array(m);
+        for (let a = 0; a < m; a++) uf[a] = a;
+        const find = x => { while (uf[x] !== x) { uf[x] = uf[uf[x]]; x = uf[x]; } return x; };
+        const act = new Int32Array(m);
+        for (let a = 0; a < m; a++) act[a] = a;
+        let na = m;
+        const chain = new Int32Array(m);
+        let cl = 0, steps = 0;
+        while (na > 1) {
+            if (cl === 0) chain[cl++] = act[0];
+            const a = chain[cl - 1], prev = cl >= 2 ? chain[cl - 2] : -1;
+            let best = prev, bd = prev >= 0 ? D[a * m + prev] : Infinity;
+            const row = a * m;
+            for (let t = 0; t < na; t++) {
+                const k = act[t], d = D[row + k];
+                if (d < bd) { bd = d; best = k; }
+            }
+            if (best < 0) best = act[0] === a ? act[1] : act[0];      // only when every distance is infinite
+            if (best === prev) {
+                cl -= 2;
+                const i = Math.min(a, prev), j = Math.max(a, prev);
+                if (bd <= cutoff) uf[find(j)] = find(i);
+                const ni = wid[i], nj = wid[j], tot = ni + nj;
+                for (let t = 0; t < na; t++) {
+                    const k = act[t];
+                    if (k === i || k === j) continue;
+                    const d = (ni * D[i * m + k] + nj * D[j * m + k]) / tot;
+                    D[i * m + k] = d; D[k * m + i] = d;
+                }
+                wid[i] = tot;
+                let pos = 0;
+                while (act[pos] !== j) pos++;
+                act.copyWithin(pos, pos + 1, na);
+                na--;
+            } else {
+                chain[cl++] = best;
+            }
+            if (++steps % 256 === 0) yield;
+        }
+        // components -> residues (wid[] now holds merged sizes, so count residues from the windows)
+        const cnt = new Int32Array(m);
+        for (let r = 0; r < n; r++) cnt[find(Math.floor(r / win))]++;
+        const idOf = new Int32Array(m);
+        const out = new Int32Array(n);
+        let next = 1;
+        for (let r = 0; r < n; r++) {
+            const rt = find(Math.floor(r / win));
+            if (cnt[rt] < minSize) continue;
+            if (!idOf[rt]) idOf[rt] = next++;
+            out[r] = idOf[rt];
+        }
+        return out;
+    },
+
+    /** Predicted domains of a PAE matrix {n, data} (flat row-major): Int32Array(L), domain id >= 1, 0 = unassigned. */
+    paeDomains(pae, opts) {
+        const g = DataProcessor._paeDomainsGen(pae, opts);
+        for (;;) { const r = g.next(); if (r.done) return r.value; }
+    },
+
+    /** Same result as paeDomains, but hands the thread back (setTimeout 0, then `onYield`) every few hundred steps. */
+    async paeDomainsAsync(pae, opts, onYield) {
+        const g = DataProcessor._paeDomainsGen(pae, opts);
+        for (;;) {
+            const r = g.next();
+            if (r.done) return r.value;
+            if (typeof onYield === 'function') onYield();
+            await new Promise(res => setTimeout(res, 0));
+        }
+    },
+
+    /** Domain id (>= 1) -> colour; ids cycle through PAE_DOMAIN_PALETTE. */
+    paeDomainColour(id) {
+        const p = DataProcessor.PAE_DOMAIN_PALETTE;
+        return p[(id - 1) % p.length];
+    },
+
+    /** [{id, ranges: [[start, end], ...] (1-based, contiguous runs), size}] for the domains of a label array. */
+    paeDomainRanges(labels) {
+        const by = new Map();
+        for (let i = 0; i < labels.length; i++) {
+            const id = labels[i];
+            if (!id) continue;
+            if (!by.has(id)) by.set(id, { id, ranges: [], size: 0 });
+            const e = by.get(id), pos = i + 1, last = e.ranges[e.ranges.length - 1];
+            if (last && last[1] === pos - 1) last[1] = pos; else e.ranges.push([pos, pos]);
+            e.size++;
+        }
+        return [...by.values()].sort((a, b) => a.id - b.id);
+    },
+
+    /** [[3, 5], [9, 10], [12, 12]] -> '3-5, 9-10, 12'. */
+    paeDomainRangeText(ranges) { return ranges.map(([s, e]) => (s === e ? String(s) : `${s}-${e}`)).join(', '); },
+
+    /** Map of UniProt position (1-based) -> domain colour for every assigned residue (unassigned residues are absent). */
+    paeDomainColours(labels) {
+        const m = new Map();
+        for (let i = 0; i < labels.length; i++) if (labels[i]) m.set(i + 1, DataProcessor.paeDomainColour(labels[i]));
+        return m;
+    },
+
+    /** UniProt feature name for the legend: the description without the ' (<type>)' suffix extractDomains appends. */
+    paeDomainFeatureName(f) {
+        const desc = String(f.description || f.type || '');
+        const suf = ` (${String(f.type || '').toLowerCase()})`;
+        return desc.endsWith(suf) ? desc.slice(0, -suf.length) : desc;
+    },
+
+    /**
+     * Legend rows, one per predicted domain: [{id, colour, size, ranges: '94-292, 301-320', names: [...], text}]. `names` are the
+     * UniProt features of the PAE_DOMAIN_LEGEND_TYPES types that overlap at least one residue of the domain, in order of position;
+     * text = 'ranges \u00b7 name; name' (just the ranges when no feature overlaps).
+     */
+    paeDomainLegend(labels, features) {
+        const DP = DataProcessor;
+        const feats = (features || []).filter(f => DP.PAE_DOMAIN_LEGEND_TYPES.includes(f.type) && Number.isInteger(f.position))
+            .map(f => ({ s: f.position, e: Number.isInteger(f.endPosition) ? f.endPosition : f.position, name: DP.paeDomainFeatureName(f) }))
+            .sort((a, b) => a.s - b.s || a.e - b.e || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        return DP.paeDomainRanges(labels).map(d => {
+            const names = [];
+            feats.forEach(f => {
+                if (d.ranges.some(([s, e]) => f.s <= e && f.e >= s) && !names.includes(f.name)) names.push(f.name);
+            });
+            const ranges = DP.paeDomainRangeText(d.ranges);
+            return { id: d.id, colour: DP.paeDomainColour(d.id), size: d.size, ranges, names, text: names.length ? `${ranges} \u00b7 ${names.join('; ')}` : ranges };
+        });
+    },
+
     // ---- AlphaMissense map (20 amino acids x residues): one definition, mirrored by AM_* / am_* in plugins/ufv_core.py ----
     // AlphaMissense classes (Cheng et al. 2023), checked against the AFDB am_class column of P04637 (0 disagreements in 7467 rows):
     AM_BENIGN_MAX: 0.34,       // score <= this: likely benign

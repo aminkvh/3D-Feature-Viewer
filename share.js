@@ -24,7 +24,7 @@ const UFVShare = (() => {
     // Colour = ONE primary colouring: a cartoon mode (the extension's colour menu values) or, when the cartoon is
     // not coloured, a variant colour profile (core variant_colour_profile()).
     const COLOURS = Object.freeze(['default', 'plddt', 'bfactor', 'topology', 'hotspots', 'distantContacts', 'alphaMissense',
-        'residueBurden', 'prism', 'dms', 'consequence', 'disease', 'provenance', 'frequency', 'clinvar', 'substitution']);
+        'residueBurden', 'prism', 'dms', 'paeDomains', 'consequence', 'disease', 'provenance', 'frequency', 'clinvar', 'substitution']);
     // Facet tokens of the search query, in the order of DataProcessor.AF_CATEGORIES / SUBST_CATEGORIES / CLINVAR_CATEGORIES.
     const AF_TOKENS = Object.freeze(['absent', 'ultrarare', 'rare', 'common']);
     const SUB_TOKENS = Object.freeze(['stop', 'gpc', 'charge', 'hydrophobicity', 'conservative', 'complex']);

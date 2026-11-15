@@ -132,6 +132,7 @@ const UFVModal = (() => {
                                     <div class="ufv-cm-opt" data-value="residueBurden">Recurrent phenotype residues</div>
                                     <div class="ufv-cm-opt" data-value="prism">Burial-adjusted constraint clusters</div>
                                     <div class="ufv-cm-opt ufv-hidden" data-value="dms">MaveDB DMS</div>
+                                    <div class="ufv-cm-opt ufv-hidden" data-value="paeDomains" title="Domains predicted from the AlphaFold PAE (average linkage; AlphaFold models only)">Predicted domains (PAE)</div>
                                     <div class="ufv-cm-sep">Deep mutational scan (MaveDB)</div>
                                     <div class="ufv-cm-act" id="ufv-dms-find" title="Look up MaveDB score sets for this gene (sends the gene symbol to api.mavedb.org)">Find score sets&hellip;</div>
                                     <div class="ufv-cm-msg ufv-hidden" id="ufv-dms-msg"></div>
@@ -442,6 +443,7 @@ const UFVModal = (() => {
                     ensurePocketAnalysis().then(() => applyMode());
                 } else {
                     requestAnimationFrame(() => applyMode());
+                    if (val === 'paeDomains') ensurePaeDomains().then(() => applyMode());      // cooperative (yields); the legend says "Computing" meanwhile
                 }
             });
         });
@@ -742,6 +744,7 @@ const UFVModal = (() => {
         else if (cm === 'sites' || cm === 'domains') buildFeatureWindow(cm);
         // If the constraint-pocket mode is active, (re)compute it for this structure then recolour.
         if (getColorMode() === 'prism') ensurePocketAnalysis().then(() => applyMode());
+        if (getColorMode() === 'paeDomains') ensurePaeDomains().then(() => applyMode());
         // Heavy graph analyses (hotspots, contact hubs) run off the critical path so the
         // structure shows immediately; they recolour / augment when ready.
         scheduleStructureAnalyses(structure, requestedId, mySeq);
@@ -1177,8 +1180,10 @@ const UFVModal = (() => {
             // Membrane-topology mode only when the entry has topology features.
             const hasTopology = UFVState.state.topology?.length > 0;
             cmDrop.querySelector('[data-value="topology"]').classList.toggle('ufv-hidden', !hasTopology);
+            cmDrop.querySelector('[data-value="paeDomains"]').classList.toggle('ufv-hidden', !paeApplies(st));   // canonical AlphaFold model only
             const cur = getColorMode();
-            if ((cur === 'bfactor' && isAlphaFold) || (cur === 'plddt' && !isAlphaFold) || (cur === 'topology' && !hasTopology)) {
+            if ((cur === 'bfactor' && isAlphaFold) || (cur === 'plddt' && !isAlphaFold) || (cur === 'topology' && !hasTopology)
+                || (cur === 'paeDomains' && !paeApplies(st))) {
                 setColorMode('default');
             }
         }
@@ -2036,6 +2041,7 @@ const UFVModal = (() => {
                 alphaMissense: s.analysis.alphaMissense,
                 residueBurden: s.analysis.residueBurden,
                 dmsColours: mode === 'dms' && s.dms ? s.dms.colours : null,
+                paeDomainColours: mode === 'paeDomains' ? (currentPaeDomains()?.colours || null) : null,
                 pocketByPos: mode === 'prism' ? filteredPocketByPos() : null,
                 topologyByPos: mode === 'topology' ? topologyByPos() : null,
             }, true);
@@ -2203,6 +2209,34 @@ const UFVModal = (() => {
         const pr = ensurePae();
         if (_paeState.val === undefined) _paeWaiters.push(cb);
         return pr;
+    }
+    // Predicted domains (PAE): DataProcessor.paeDomains on the PAE of the selected canonical AlphaFold model, computed cooperatively
+    // (paeDomainsAsync yields to the event loop every few hundred steps) so the page never freezes. val: undefined = not computed,
+    // null = no PAE file, else {labels, colours: Map pos -> colour, legend, windowed, n}.
+    let _paeDom = { key: null, val: undefined, p: null };
+    function currentPaeDomains() {
+        const st = UFVState.selectedStructure();
+        return paeApplies(st) && _paeDom.key === st.url && _paeDom.val ? _paeDom.val : null;
+    }
+    async function ensurePaeDomains() {
+        const st = UFVState.selectedStructure();
+        if (!paeApplies(st)) return null;
+        if (_paeDom.key === st.url) {
+            if (_paeDom.val !== undefined) return _paeDom.val;
+            if (_paeDom.p) return _paeDom.p;
+        }
+        const DP = DataProcessor;
+        const p = (async () => {
+            const pae = await ensurePae();
+            if (!pae) return null;
+            const labels = await DP.paeDomainsAsync(pae, {});
+            return { labels, colours: DP.paeDomainColours(labels), legend: DP.paeDomainLegend(labels, UFVState.state.domains), windowed: DP.paeDomainWindowed(labels.length), n: pae.n };
+        })();
+        _paeDom = { key: st.url, val: undefined, p };
+        let v = null;
+        try { v = await p; } catch (_) { v = null; }
+        if (_paeDom.p === p) _paeDom.val = v;
+        return v;
     }
     // "?" badge for a residue pair whose PAE exceeds the uncertain-pair threshold (null when it does not).
     function paeBadge(pae, a, b) {
@@ -3070,6 +3104,27 @@ Licence: ${d.license || 'n/a'}
 ${d.label}
 Per-position median of missense scores; offset ${d.offset}, wild-type agreement ${(d.agreement * 100).toFixed(1)}% (n=${d.n}).${d.licenseUrl ? ' Licence: ' + d.licenseUrl : ''}`;
             legend.appendChild(note);
+            return;
+        }
+
+        // Predicted domains (PAE): one swatch per domain with its residue range(s) and the overlapping UniProt Domain names, then grey = unassigned.
+        if (mode === 'paeDomains') {
+            const pd = currentPaeDomains();
+            const noteItem = (text, title) => {
+                const note = document.createElement('span');
+                note.className = 'ufv-legend-item ufv-legend-note';
+                note.textContent = text;
+                if (title) note.title = title;
+                legend.appendChild(note);
+            };
+            if (!pd) {
+                noteItem(_paeDom.val === null && _paeDom.key === UFVState.selectedStructure()?.url ? 'No PAE file for this model.' : 'Computing predicted domains\u2026');
+                return;
+            }
+            pd.legend.forEach(r => appendLegendItem(r.colour, r.text));
+            appendLegendItem(DataProcessor.PAE_DOMAIN_UNASSIGNED, pd.legend.length ? 'unassigned' : `no predicted domain (mean PAE \u2264 ${DataProcessor.PAE_DOMAIN_CUTOFF} \u00c5, \u2265 ${DataProcessor.PAE_DOMAIN_MIN_SIZE} residues)`);
+            if (pd.windowed) noteItem(DataProcessor.PAE_DOMAIN_NOTE);
+            noteItem('PAE domains', `Average-linkage clustering of the AlphaFold PAE (cutoff ${DataProcessor.PAE_DOMAIN_CUTOFF} \u00c5, at least ${DataProcessor.PAE_DOMAIN_MIN_SIZE} residues); a domain may be discontinuous.`);
             return;
         }
 
@@ -5552,6 +5607,11 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         const isPocket = val === 'prism';
         byId('ufv-sens-wrap').classList.toggle('ufv-hidden', !isPocket);
         if (isPocket) return ensurePocketAnalysis().then(() => applyMode());
+        if (val === 'paeDomains') {
+            if (!paeApplies(UFVState.selectedStructure())) { setColorMode('default'); shareToast('Predicted domains (PAE) need a canonical AlphaFold model'); applyMode(); return null; }
+            applyMode();
+            return ensurePaeDomains().then(() => applyMode());
+        }
         applyMode();
         return null;
     }

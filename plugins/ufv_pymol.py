@@ -463,7 +463,7 @@ def _sel_for_positions(obj, positions, ca_only=False, target=None):
 _CARTOON_LAYER = {}   # obj -> active cartoon-colouring mode (informational)
 POINT_TAGS = {"ptms": "ptm", "variants": "var", "sites": "site"}
 CARTOON_TAGS = ("domains", "topology", "alphamissense", "burden", "plddt", "bfactor",
-                "hotspots", "contacthubs", "pockets", "allpockets", "dms")
+                "hotspots", "contacthubs", "pockets", "allpockets", "dms", PAE_DOMAIN_CART)
 
 
 _UNDO_TLS = threading.local()
@@ -2338,6 +2338,113 @@ def ufv_pae(obj=None, size=420, path=None):
     return {"n": pae["n"], "bytes": len(png), "path": path, "dialog": dlg is not None}
 
 
+# ---- ufv_pae_domains: colour the cartoon by domains predicted from the AlphaFold PAE (core pae_domains) ----
+_PAEDOM_LANDED = []     # (obj, uid, result) delivered by the worker thread, painted by _paedom_drain on the GUI thread
+_PAEDOM_BRIDGE = []     # [QObject with a `landed` signal], created on the GUI thread (queued delivery from the worker)
+
+
+def _paedom_info(obj, uid):
+    """(AlphaFold id, version) of a canonical AlphaFold model object, else None (predicted domains need its PAE)."""
+    info = _af_model_info(obj) if obj else None
+    return info if info and str(info[0]).upper() == str(uid or "").upper() else None
+
+
+@_undo_paused
+def _paedom_paint(obj, uid, res):
+    """GUI thread: colour `obj` by the domains of a pae_domains_for result (assigned residues by domain id, the rest grey) and print
+    the legend (each domain's residue ranges next to the overlapping UniProt Domain names). A refused result only prints why."""
+    if not res.get("ok"):
+        print("[UFV] ufv_pae_domains: %s." % res.get("message", "failed"))
+        return
+    pos_color = {p: col for col, plist in res["colours"].items() for p in plist}
+    _set_cartoon_layer(obj, PAE_DOMAIN_CART, grey=False)
+    _recolor_positions(obj, pos_color, base_hex=PAE_DOMAIN_UNASSIGNED)
+    print("[UFV] %s: coloured by PAE-derived domains." % obj)
+    for line in pae_domain_lines(res):
+        print("[UFV] " + line)
+
+
+def _paedom_drain():
+    """Paint every result the worker thread delivered (queued Qt signal -> GUI thread)."""
+    while _PAEDOM_LANDED:
+        obj, uid, res = _PAEDOM_LANDED.pop(0)
+        try:
+            if obj in cmd.get_names("objects"):
+                _paedom_paint(obj, uid, res)
+        except Exception as exc:
+            print("[UFV] ufv_pae_domains: %s" % exc)
+
+
+def _paedom_bridge():
+    if not _PAEDOM_BRIDGE:
+        from pymol.Qt import QtCore
+
+        class _Bridge(QtCore.QObject):
+            landed = QtCore.Signal()
+
+        b = _Bridge()
+        b.landed.connect(_paedom_drain)
+        _PAEDOM_BRIDGE.append(b)
+    return _PAEDOM_BRIDGE[0]
+
+
+def ufv_pae_domains(cutoff=None, obj=None, uid=None):
+    """ufv_pae_domains [cutoff [, object]] - colour the cartoon by domains predicted from the AlphaFold PAE (canonical AlphaFold models
+    with a PAE file): exact average-linkage clustering of the symmetrised PAE, stopped when the closest pair of clusters has mean
+    PAE above `cutoff` (default 5 A); clusters of at least 10 residues are domains 1, 2, ... (palette colours), everything else grey
+    (unassigned). Prints each domain's residue ranges next to the overlapping UniProt Domain names. Proteins over 1500 residues are
+    clustered in 2-residue windows (the legend says so). With the Qt GUI the PAE fetch and the clustering run in a background
+    thread (the window never freezes); headless they run inline and the result dict is returned."""
+    if cutoff not in (None, ""):
+        try:
+            cutoff = float(cutoff)
+        except (TypeError, ValueError):
+            if obj is not None:
+                print("[UFV] usage: ufv_pae_domains [cutoff [, object]]   (cutoff in A, default %g)" % PAE_DOMAIN_CUTOFF)
+                return None
+            obj, cutoff = str(cutoff), None             # `ufv_pae_domains 1abc` names the object
+    else:
+        cutoff = None
+    obj = _resolve_object(obj)
+    if not obj:
+        print("[UFV] ufv_pae_domains: no object.")
+        return None
+    uid = _resolve_uid(uid, obj)
+    info = _paedom_info(obj, uid)
+    if info is None:
+        print("[UFV] ufv_pae_domains: %s is not a canonical AlphaFold model (source %s); predicted domains use AlphaFold's PAE."
+              % (obj, _obj_source(obj)))
+        return None
+    if _numpy() is None:
+        print("[UFV] ufv_pae_domains: PAE needs numpy.")
+        return None
+
+    def work():
+        return pae_domains_for(info, (fetch_annotations(uid) or {}).get("domains"), cutoff)
+
+    bridge = None
+    if _HAS_PYMOL and _pae_qt_window() is not None:
+        try:
+            bridge = _paedom_bridge()
+        except Exception:
+            bridge = None
+    if bridge is not None:
+        def run():
+            try:
+                res = work()
+            except Exception as exc:
+                res = {"ok": 0, "message": str(exc)}
+            _PAEDOM_LANDED.append((obj, uid, res))
+            bridge.landed.emit()
+
+        threading.Thread(target=run, name="ufv-pae-domains", daemon=True).start()
+        print("[UFV] %s: computing predicted domains in the background ..." % obj)
+        return None
+    res = work()
+    _paedom_paint(obj, uid, res)
+    return res
+
+
 _AM_DLG = {}        # object -> open AlphaMissense map dialog
 
 
@@ -2608,7 +2715,7 @@ def state_apply(st, obj=None):
         cart = STATE_CARTOON.get(col)
         fn = {"plddt": ufv_plddt, "bfactor": ufv_bfactor, "topology": ufv_topology, "hotspots": ufv_hotspots,
               "contacthubs": ufv_contacthubs, "alphamissense": ufv_alphamissense, "burden": ufv_burden,
-              "pockets": ufv_pockets}.get(cart)
+              "pockets": ufv_pockets, PAE_DOMAIN_CART: lambda o: ufv_pae_domains(None, o)}.get(cart)
         if fn:
             fn(obj)
         elif _CARTOON_LAYER.get(obj) == "dms":
@@ -3764,7 +3871,7 @@ if _HAS_PYMOL:
         ("ufv_csv", ufv_csv), ("ufv_provenance", ufv_provenance), ("ufv_state", ufv_state),
         ("ufv_ligand_identity", ufv_ligand_identity), ("ufv_pockets_all", ufv_pockets_all),
         ("ufv_binding", ufv_binding), ("ufv_pdbekb", ufv_pdbekb), ("ufv_tractability", ufv_tractability),
-        ("ufv_gnomad", ufv_gnomad), ("ufv_mavedb", ufv_mavedb), ("ufv_confidence", ufv_confidence), ("ufv_pae", ufv_pae), ("ufv_am_heatmap", ufv_am_heatmap),
+        ("ufv_gnomad", ufv_gnomad), ("ufv_mavedb", ufv_mavedb), ("ufv_confidence", ufv_confidence), ("ufv_pae", ufv_pae), ("ufv_am_heatmap", ufv_am_heatmap), ("ufv_pae_domains", ufv_pae_domains),
         ("ufv_motif_search", ufv_motif_search), ("ufv_nearby", ufv_nearby),
         ("ufv_save_bfactor", ufv_save_bfactor), ("ufv_select", ufv_select),
         ("ufv_reset_annotations", ufv_reset_annotations), ("ufv_show_annotations", ufv_show_annotations),
@@ -5820,7 +5927,7 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
             _cl = QtWidgets.QLabel("Cartoon"); _cl.setStyleSheet("font-size:11px; color:#6b747d;"); cr0.addWidget(_cl)
             self.cart = QtWidgets.QComboBox()
             self.cart.addItems(["None", "Domains", "Topology", "pLDDT", "B-factor", "AlphaMissense",
-                                "Burden", "Hotspots", "Contact hubs", "Constraint pocket"])
+                                "Burden", "Hotspots", "Contact hubs", "Constraint pocket", "PAE domains"])
             self.cart.setMaximumWidth(140)  # fits "Constraint pocket"; keeps the q spin on the same row
             self.cart.setToolTip("Cartoon colouring of the active structure (analyses run in the background, "
                                  "then are cached)")
@@ -6065,7 +6172,7 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
         _CART_FROM_LAYER = {"domains": "Domains", "topology": "Topology", "plddt": "pLDDT", "bfactor": "B-factor",
                             "alphamissense": "AlphaMissense", "burden": "Burden", "hotspots": "Hotspots",
                             "contacthubs": "Contact hubs", "pockets": "Constraint pocket",
-                            "constraint pocket": "Constraint pocket"}
+                            "constraint pocket": "Constraint pocket", PAE_DOMAIN_CART: "PAE domains"}
 
         def sync_layers(self):
             """Make the cartoon combo, the annotation list's check boxes / counts and the section summaries
@@ -6846,6 +6953,8 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                     ok = predicted
                 elif txt == "B-factor":
                     ok = not predicted
+                elif txt == "PAE domains":
+                    ok = _paedom_info(self.obj(), self.cur_uid()) is not None
                 model.item(i).setEnabled(ok)
 
         # ---- layers ----
@@ -6989,6 +7098,25 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                         _reset_cartoon(o)
                 return
             uid = self.cur_uid()
+            if choice == "PAE domains":
+                infos = {o: _paedom_info(o, uid) for o in objs}
+                infos = {o: i for o, i in infos.items() if i is not None}
+                if not infos:
+                    self.status.setText("Predicted domains need a canonical AlphaFold model."); self.cart.setCurrentIndex(0); return
+
+                def apply_pd(res):
+                    if self.cart.currentText() != choice:
+                        return                           # user picked another mode meanwhile
+                    with _no_undo():
+                        for o, r in res.items():
+                            _paedom_paint(o, uid, r)
+                    r0 = next(iter(res.values()), None) or {}
+                    self.status.setText("PAE domains: %d predicted domain(s)." % len(r0.get("legend") or []) if r0.get("ok")
+                                        else "PAE domains: %s." % r0.get("message", "failed"))
+
+                work_pd = lambda: {o: pae_domains_for(i, (fetch_annotations(uid) or {}).get("domains")) for o, i in infos.items()}
+                self._async(work_pd, apply_pd, "Computing predicted domains ...", self.cart)
+                return
             if choice not in ("pLDDT", "B-factor") and not _CACHE.get(uid):
                 self.status.setText("Fetch first."); self.cart.setCurrentIndex(0); return
             cheap = {"Domains": ufv_domains, "Topology": ufv_topology, "pLDDT": ufv_plddt,
