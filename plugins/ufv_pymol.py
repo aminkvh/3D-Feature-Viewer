@@ -1222,9 +1222,7 @@ def ufv_variants(obj=None, uid=None, only="pathogenic", provenance=None, disease
     tokens = None if only in ("", "all") else set(re.split(r"[ ,]+", only.strip()))
     provs = _parse_provenances(provenance)
     dis = _parse_diseases(ann, disease)
-    color = (color or "consequence").lower()
-    if not any(color.startswith(c[:3]) for c in VARIANT_COLOR_PROFILES):
-        color = "consequence"
+    color = variant_colour_profile(color)
     shown = {id(v) for v in _filter_variants(ann["variants"], tokens, provs, dis, False)}
     sty = _ann_style(obj)
     sty["color"], sty["dis"] = color, dis

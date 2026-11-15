@@ -1071,7 +1071,7 @@ proc ::ufv::annot::apply_opts {mol cat opts} {
     set a [::ufv::annotations $uid]
     if {$cat eq "var"} {
         set col [string tolower [expr {[dict exists $opts color] ? [dict get $opts color] : ""}]]
-        if {![regexp {^(con|dis|pro|fre|sub)} $col]} { set col consequence }
+        if {![regexp {^(dis|pro|fre|af|cli|cv|rev|star|sub)} $col]} { set col consequence }
         set vc [dict create color $col diseases [expr {[dict exists $opts disease] ? [parse_dis $a [dict get $opts disease]] : "*"}]]
         ::ufv::st::put $mol [list annvc $uid] $vc
         return [put $mol var [var_match $a $opts]]
@@ -1245,7 +1245,7 @@ proc ::ufv::annot::_var_groups {mol a idx} {
         } elseif {[string match fre* $color] || [string match af* $color]} {
             set t [expr {[dict exists $v af] ? [dict get $v af] : ""}]
             set hex [expr {[dict exists $afcol $t] ? [dict get $afcol $t] : $unclassified}]
-        } elseif {[string match cli* $color] || [string match cv* $color] || [string match star* $color]} {
+        } elseif {[string match cli* $color] || [string match cv* $color] || [string match rev* $color] || [string match star* $color]} {
             set t [expr {[dict exists $v cv] ? [dict get $v cv] : "none"}]
             set hex [expr {[dict exists $cvcol $t] ? [dict get $cvcol $t] : $unclassified}]
         } elseif {[string match sub* $color]} {

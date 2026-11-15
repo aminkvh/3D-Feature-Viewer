@@ -3484,8 +3484,21 @@ def _filter_variants(variants, tokens=None, provenances=None, diseases=None, rev
     return out
 
 
+_COLOR_PREFIXES = (("dis", "disease"), ("pro", "provenance"), ("fre", "frequency"), ("af", "frequency"),
+                   ("cli", "clinvar"), ("cv", "clinvar"), ("rev", "clinvar"), ("star", "clinvar"),
+                   ("sub", "substitution"))
+
+
+def variant_colour_profile(color):
+    """Any accepted colour name (prefix / alias: dis, prov, freq, af, clinvar, cv, review, stars, sub) ->
+    canonical profile (consequence | disease | provenance | frequency | clinvar | substitution). One list for
+    the colourer, ufv_variants in PyMOL and (as a regexp) VMD."""
+    c = (color or "").strip().lower()
+    return next((p for pre, p in _COLOR_PREFIXES if c.startswith(pre)), "consequence")
+
+
 def _variant_colorer(ann, color="consequence", diseases=None):
-    color = (color or "consequence").lower()
+    color = variant_colour_profile(color)
     if color.startswith("dis"):
         cmap = ann.get("diseaseColors") or {}
 
@@ -3493,13 +3506,13 @@ def _variant_colorer(ann, color="consequence", diseases=None):
             d = next((d for d in (v.get("diseases") or []) if not diseases or d in diseases), None)
             return cmap.get(d) or UNCLASSIFIED_COLOR if d else UNCLASSIFIED_COLOR
         return f
-    if color.startswith("prov"):
+    if color == "provenance":
         return lambda v: PROVENANCE_COLORS.get(v.get("provenance"), UNCLASSIFIED_COLOR)
-    if color.startswith("fre") or color.startswith("af"):
+    if color == "frequency":
         return lambda v: AF_COLORS.get(v.get("afBin"), UNCLASSIFIED_COLOR)
-    if color.startswith("cli") or color.startswith("cv") or color.startswith("rev") or color.startswith("star"):
+    if color == "clinvar":
         return lambda v: CV_COLORS.get(v.get("cvBin"), UNCLASSIFIED_COLOR)
-    if color.startswith("sub"):
+    if color == "substitution":
         return lambda v: SUBST_COLORS.get(v.get("substClass"), UNCLASSIFIED_COLOR)
     return lambda v: v.get("consequenceColor") or UNCLASSIFIED_COLOR
 

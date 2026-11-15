@@ -1961,11 +1961,12 @@ proc ::ufv::gui::qset {q key values} {
     if {$key eq "reviewed"} {
         if {$values} { lappend keep src:reviewed }
     } elseif {$values ne "*"} {
-        set all [dict get {cons {pathogenic deleterious benign uncertain} src {uniprot clinvar cancer population other}
-            af {absent ultrarare rare common} sub {stop gpc charge hydrophobicity conservative complex} dis {}} $key]
+        variable FACTOK
+        if {[dict exists $FACTOK $key]} { set all [dict get $FACTOK $key]
+        } else { set all [dict get {cons {pathogenic deleterious benign uncertain} src {uniprot clinvar cancer population other} dis {}} $key] }
         if {[llength $all]} {
             set vals {}; foreach x $all { if {$x in $values} { lappend vals $x } }
-            if {[llength $vals] < [llength $all]} { lappend keep "$key:[expr {[llength $vals] ? [join $vals |] : {none}}]" }
+            if {[llength $vals] < [llength $all]} { lappend keep "$key:[expr {[llength $vals] ? [join $vals |] : [expr {$key eq "cv" ? "nil" : "none"}]}]" }
         } else {
             lappend keep "dis:[expr {[llength $values] ? [join [lmap x $values { _qquote $x }] |] : {none}}]"
         }
