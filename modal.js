@@ -2970,7 +2970,7 @@ const UFVModal = (() => {
             const brk = document.createElement('span'); brk.className = 'ufv-legend-break'; legend.appendChild(brk);
             const note = document.createElement('span');
             note.className = 'ufv-legend-item ufv-legend-note ufv-legend-dms';
-            note.textContent = `MaveDB ${d.urn} \u00b7 ${d.title || ''} \u00b7 licence ${d.license || 'n/a'} \u00b7 ${d.label}`;
+            note.textContent = `MaveDB ${d.urn} \u00b7 licence ${d.license || 'n/a'} \u00b7 ${d.title || ''} \u00b7 ${d.label}`;
             note.title = `MaveDB ${d.urn}
 ${d.title || ''}
 Licence: ${d.license || 'n/a'}
