@@ -69,8 +69,9 @@ class Mavedb(unittest.TestCase):
         for s in sets:
             self.assertTrue(s["title"] and s["numVariants"] > 0 and s["license"] and "calibrations" in s)
         self.assertEqual([s for s in sets if s["urn"] == "urn:mavedb:00000068-0-1"][0]["license"], "CC0 (Public domain)")
+        n_calls = len(net.calls)
         core.mavedb_search("TP53", "P04637")
-        self.assertEqual(len(net.calls), 1)                       # session cache
+        self.assertEqual(len(net.calls), n_calls)                 # session cache
         # accession rule
         tw = json.loads(json.dumps(SEARCH))
         [s for s in tw["scoreSets"] if s["urn"] == "urn:mavedb:00001213-a-1"][0]["targetGenes"][0]["uniprotIdFromMappedMetadata"] = "P04637"
@@ -79,6 +80,34 @@ class Mavedb(unittest.TestCase):
         self.assertIn("urn:mavedb:00001213-a-1", [s["urn"] for s in core.mavedb_search("TP53", "P04637")])
         core._mave_reset()
         self.assertNotIn("urn:mavedb:00001213-a-1", [s["urn"] for s in core.mavedb_search("TP53", "")])
+
+    def test_search_merges_text_pages(self):
+        """targets call + paged free-text call: merged, de-duplicated by URN, same keep-filter; text failure loses only extras."""
+        def mk(urn, gene):
+            return {"urn": urn, "title": "t " + urn, "numVariants": 5, "license": {"longName": "CC0 (Public domain)"},
+                    "targetGenes": [{"mappedHgncName": gene, "uniprotIdFromMappedMetadata": None}]}
+        by_targets = [mk("urn:mavedb:00000001-a-1", "TP53"), mk("urn:mavedb:00000002-a-1", "TP53")]
+        pages = [[mk("urn:mavedb:00000002-a-1", "TP53"), mk("urn:mavedb:00000068-b-1", "TP53")],
+                 [mk("urn:mavedb:00000099-a-1", "MDM2"), mk("urn:mavedb:00000003-a-1", "TP53")]]
+        net = FakeNet().install()
+
+        def post(url, payload):
+            net.calls.append(("POST", url, payload))
+            if "targets" in payload:
+                return json.dumps({"scoreSets": by_targets, "numScoreSets": 2}).encode()
+            return json.dumps({"scoreSets": pages[1 if payload.get("offset") else 0], "numScoreSets": 4}).encode()
+        core._MAVE_HOOKS["post"] = post
+        got = sorted(s["urn"] for s in core.mavedb_search("TP53", "P04637"))
+        self.assertEqual(got, ["urn:mavedb:00000001-a-1", "urn:mavedb:00000002-a-1", "urn:mavedb:00000003-a-1", "urn:mavedb:00000068-b-1"])
+        self.assertEqual([c[2] for c in net.calls], [{"targets": ["TP53"]}, {"text": "TP53"}, {"text": "TP53", "offset": 2}])
+        core._mave_reset()
+
+        def post2(url, payload):
+            if "targets" in payload:
+                return json.dumps({"scoreSets": by_targets, "numScoreSets": 2}).encode()
+            raise OSError("x")
+        core._MAVE_HOOKS["post"] = post2
+        self.assertEqual(len(core.mavedb_search("TP53", "P04637")), 2)
 
     def test_errors_never_raise_and_negative_cache(self):
         net = FakeNet().install()
@@ -89,7 +118,7 @@ class Mavedb(unittest.TestCase):
         net.now += core.MAVE_FAIL_TTL + 1
         net.reply = SEARCH
         self.assertIsInstance(core.mavedb_search("TP53", "P04637"), list)
-        self.assertEqual(len(net.calls), 2)
+        self.assertEqual(len(net.calls), 3)                       # retry: targets + text calls
 
     def test_scores_parse(self):
         net = FakeNet().install()

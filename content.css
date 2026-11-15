@@ -934,7 +934,7 @@
 .ufv-cm-msg.ufv-cm-bad { color: #e53935; }
 .ufv-dms-meta { font-size: 10px; color: var(--ufv-text-secondary); }
 .ufv-dms-row { max-width: 360px; }
-.ufv-legend-dms { white-space: normal; max-width: 520px; }
+.ufv-legend-dms { display: block; flex: 1 1 100%; min-width: 0; max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .ufv-inline-toggle {
     display: inline-flex;

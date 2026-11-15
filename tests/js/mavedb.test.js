@@ -37,7 +37,26 @@ const median = a => { const s = a.slice().sort((x, y) => x - y), m = s.length >>
     sets.forEach(s => { assert.ok(s.title && s.numVariants > 0 && s.license && 'calibrations' in s); });
     assert.strictEqual(sets.find(s => s.urn === 'urn:mavedb:00000068-0-1').license, 'CC0 (Public domain)');
     await Api.searchMaveScoreSets('TP53', 'P04637');
-    assert.strictEqual(calls.length, 1, 'second search is a session-cache hit');
+    const nCalls = calls.length;
+    await Api.searchMaveScoreSets('TP53', 'P04637');
+    assert.strictEqual(calls.length, nCalls, 'second search is a session-cache hit');
+    // targets call + paged free-text call: merged, de-duplicated by URN, same keep-filter; a failing text call only loses extras
+    {
+        const mk = (urn, gene) => ({ urn, title: 't ' + urn, numVariants: 5, license: { longName: 'CC0 (Public domain)', link: 'x' }, targetGenes: [{ mappedHgncName: gene, uniprotIdFromMappedMetadata: null }] });
+        const byTargets = [mk('urn:mavedb:00000001-a-1', 'TP53'), mk('urn:mavedb:00000002-a-1', 'TP53')];
+        const textPages = [[mk('urn:mavedb:00000002-a-1', 'TP53'), mk('urn:mavedb:00000068-b-1', 'TP53')], [mk('urn:mavedb:00000099-a-1', 'MDM2'), mk('urn:mavedb:00000003-a-1', 'TP53')]];
+        const sent = [];
+        Api._maveHooks.reset();
+        reply = (u, o) => { const b = JSON.parse(o.body); sent.push(b);
+            if (b.targets) return okJson({ scoreSets: byTargets, numScoreSets: 2 });
+            const pg = textPages[b.offset ? 1 : 0] || []; return okJson({ scoreSets: pg, numScoreSets: 4 }); };
+        const got = (await Api.searchMaveScoreSets('TP53', 'P04637')).map(s => s.urn).sort();
+        assert.deepStrictEqual(got, ['urn:mavedb:00000001-a-1', 'urn:mavedb:00000002-a-1', 'urn:mavedb:00000003-a-1', 'urn:mavedb:00000068-b-1']);
+        assert.deepStrictEqual(sent, [{ targets: ['TP53'] }, { text: 'TP53' }, { text: 'TP53', offset: 2 }]);
+        Api._maveHooks.reset();
+        reply = (u, o) => JSON.parse(o.body).targets ? okJson({ scoreSets: byTargets, numScoreSets: 2 }) : { ok: false, status: 500, json: async () => ({}) };
+        assert.strictEqual((await Api.searchMaveScoreSets('TP53', 'P04637')).length, 2);
+    }
     // accession rule: a set whose gene name is not mapped but whose UniProt id matches is kept (only when the accession is given)
     const tweaked = JSON.parse(JSON.stringify(search));
     tweaked.scoreSets.find(s => s.urn === 'urn:mavedb:00001213-a-1').targetGenes[0].uniprotIdFromMappedMetadata = 'P04637';

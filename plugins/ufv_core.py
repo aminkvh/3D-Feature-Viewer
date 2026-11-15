@@ -1066,6 +1066,7 @@ def gnomad_merge_for(uid):
 # remembered for MAVE_FAIL_TTL seconds (negative cache) so a dead host is not hammered.
 MAVE_URL = "https://api.mavedb.org/api/v1"
 MAVE_FAIL_TTL = 60.0
+MAVE_SEARCH_CAP = 200     # at most this many text-search hits are read
 DMS_MIN_AGREEMENT = 0.95
 DMS_RAMP = ["#2166ac", "#67a9cf", "#f7f7f7", "#ef8a62", "#b2182b"]       # 0 = normal / low score (blue) .. 1 = abnormal / high (red)
 DMS_UNCALIBRATED_LABEL = "uncalibrated: higher = ? (see assay)"
@@ -1150,15 +1151,34 @@ def mavedb_search(gene, accession=""):
         return []
 
     def fetch():
-        r = _mave_request(MAVE_URL + "/score-sets/search", {"targets": [g]})
-        if "error" in r:
-            return r
-        try:
-            j = json.loads(r["raw"].decode("utf-8"))
-        except ValueError:
-            return {"error": "network"}
-        out = []
-        for s in (j or {}).get("scoreSets") or []:
+        def post(body):
+            r = _mave_request(MAVE_URL + "/score-sets/search", body)
+            if "error" in r:
+                return r
+            try:
+                return json.loads(r["raw"].decode("utf-8")) or {}
+            except ValueError:
+                return {"error": "network"}
+        j = post({"targets": [g]})                          # the spec'd call: exact target names
+        if j.get("error"):
+            return j
+        # Free-text search finds sets whose target name differs ("TP53 (P72R)"); paged with offset until numScoreSets or
+        # MAVE_SEARCH_CAP hits. A failing text search only loses these extra sets.
+        hits, off = list(j.get("scoreSets") or []), 0
+        while off < MAVE_SEARCH_CAP:
+            t = post({"text": g, "offset": off} if off else {"text": g})
+            page = t.get("scoreSets") or []
+            if t.get("error") or not page:
+                break
+            hits.extend(page)
+            off += len(page)
+            if off >= (t.get("numScoreSets") or 0):
+                break
+        out, seen = [], set()
+        for s in hits:
+            if not s.get("urn") or s["urn"] in seen:
+                continue
+            seen.add(s["urn"])
             if any(t.get("mappedHgncName") == g or (acc and t.get("uniprotIdFromMappedMetadata") == acc)
                    for t in s.get("targetGenes") or []):
                 out.append({"urn": s.get("urn"), "title": s.get("title"), "numVariants": s.get("numVariants"),

@@ -1316,6 +1316,7 @@ const UFVApi = (() => {
     // ---- MaveDB deep mutational scanning (score sets of one gene; on demand, cached per session) ----------------
     // Sent to api.mavedb.org: the gene symbol (search) or a score-set URN. Results are {error} objects, never thrown.
     const MAVE_URL = 'https://api.mavedb.org/api/v1';
+    const MAVE_SEARCH_CAP = 200;      // at most this many text-search hits are read
     const MAVE_URN = /^urn:mavedb:\d{8}-[A-Za-z0-9]+-\d+$/;
     const _maveHooks = {
         search: new Map(), sets: new Map(), scores: new Map(),
@@ -1342,13 +1343,28 @@ const UFVApi = (() => {
         const g = String(gene || '').trim(), acc = String(accession || '').trim().toUpperCase();
         if (!g) return Promise.resolve([]);
         return _maveCached(_maveHooks.search, g + '|' + acc, async () => {
-            const f = await _maveFetch(`${MAVE_URL}/score-sets/search`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-                body: JSON.stringify({ targets: [g] }) });
-            if (f.error) return f;
-            let j;
-            try { j = await f.res.json(); } catch (_) { return { error: 'network' }; }
-            return ((j && j.scoreSets) || [])
+            const post = async body => {
+                const f = await _maveFetch(`${MAVE_URL}/score-sets/search`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) });
+                if (f.error) return f;
+                try { return (await f.res.json()) || {}; } catch (_) { return { error: 'network' }; }
+            };
+            const j = await post({ targets: [g] });                       // the spec'd call: exact target names
+            if (j.error) return j;
+            // Free-text search finds sets whose target name differs ("TP53 (P72R)"); paged with offset until numScoreSets
+            // or MAVE_SEARCH_CAP hits. A failing text search only loses these extra sets.
+            const hits = (j.scoreSets || []).slice();
+            for (let off = 0; off < MAVE_SEARCH_CAP;) {
+                const t = await post(off ? { text: g, offset: off } : { text: g });
+                const page = t.scoreSets || [];
+                if (t.error || !page.length) break;
+                hits.push(...page);
+                off += page.length;
+                if (off >= (t.numScoreSets || 0)) break;
+            }
+            const seen = new Set();
+            return hits
+                .filter(s => s.urn && !seen.has(s.urn) && seen.add(s.urn))
                 .filter(s => (s.targetGenes || []).some(t => t.mappedHgncName === g || (acc && t.uniprotIdFromMappedMetadata === acc)))
                 .map(s => ({ urn: s.urn, title: s.title, numVariants: s.numVariants, license: _maveLicense(s.license),
                     licenseUrl: (s.license && s.license.link) || '', calibrations: s.scoreCalibrations || null }));

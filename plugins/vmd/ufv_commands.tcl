@@ -191,6 +191,7 @@ proc ufv_gnomad {{uid ""}} {
 # load: maps the set onto the UniProt sequence by the offset that maximises wild-type agreement (accepted at >= 95%,
 # otherwise refused with a message naming the URN) and colours the cartoon by the per-position median score
 # (blue = normal / low, red = abnormal / high; "uncalibrated: higher = ? (see assay)" when the set has no calibration).
+# VMD shows the colours as the nearest of the plugin's 32 palette colours (the ramp is quantised; hex and CSV are exact).
 # ufv_csv then has a dms_<urn> column. clear: remove it. Returns the backend result dict (ok message urn title license ..).
 proc ufv_mavedb {{action list} {urn ""} {molid ""}} {
     switch -- [string tolower $action] {

@@ -2971,7 +2971,11 @@ const UFVModal = (() => {
             const note = document.createElement('span');
             note.className = 'ufv-legend-item ufv-legend-note ufv-legend-dms';
             note.textContent = `MaveDB ${d.urn} \u00b7 ${d.title || ''} \u00b7 licence ${d.license || 'n/a'} \u00b7 ${d.label}`;
-            note.title = `Per-position median of missense scores; offset ${d.offset}, wild-type agreement ${(d.agreement * 100).toFixed(1)}% (n=${d.n}).${d.licenseUrl ? ' Licence: ' + d.licenseUrl : ''}`;
+            note.title = `MaveDB ${d.urn}
+${d.title || ''}
+Licence: ${d.license || 'n/a'}
+${d.label}
+Per-position median of missense scores; offset ${d.offset}, wild-type agreement ${(d.agreement * 100).toFixed(1)}% (n=${d.n}).${d.licenseUrl ? ' Licence: ' + d.licenseUrl : ''}`;
             legend.appendChild(note);
             return;
         }
