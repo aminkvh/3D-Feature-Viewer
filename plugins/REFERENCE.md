@@ -117,6 +117,10 @@ and lists residues / pairs / pockets (click a row to focus it or draw that dista
 500 frames of a 16 k-atom model: RMSF 0.7 s, distances 0.1 s + drawing, pockets 0.3 s, Nearby
 occupancy 0.5 s.
 
+## CSV provenance line
+
+Exported CSVs start with one `# 3D Feature Viewer ...` provenance line (version, protein, data-source versions, retrieval date) before the column header. Read them with `pandas.read_csv(path, comment='#')` or R `read.csv(path, comment.char='#')`.
+
 ## Cache
 
 Annotation and metadata downloads, structure files (≤ 64 MB each) and ProtVar scores are cached in

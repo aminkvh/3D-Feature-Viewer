@@ -274,7 +274,7 @@ Per-position and per-substitution computational predictions from ProtVar (Nighti
 - **M3D:** A structure-based predictor of mutational impact at this position, including the structural feature identified as the main driver (e.g. buried position, active site proximity).
 
 **Per-substitution table** (one row per possible amino acid change):
-- **AlphaMissense** (Cheng et al., 2023, *Science*): A missense pathogenicity score from 0 to 1. Values above 0.564 are classified as likely pathogenic; below 0.34 as likely benign; the interval between is ambiguous. Trained on evolutionary and structural features.
+- **AlphaMissense** (Cheng et al., 2023, *Science*): A missense pathogenicity score from 0 to 1. Values above 0.564 are classified as likely pathogenic; at most 0.34 as likely benign; the interval between is ambiguous. Trained on evolutionary and structural features.
 - **EVE** (Fraternali et al. / Fraternali group): An unsupervised evolutionary model scoring variant fitness from deep sequence alignments. More negative values indicate a substitution less consistent with the evolutionary record.
 - **CADD** (Kircher et al., 2014, *Nat Genet*): A combined annotation score integrating many genomic and functional features. Phred-scaled; values above 20 correspond to the top 1% of deleteriousness across the human genome.
 - **ESM-1b** (Rives et al., 2021, *PNAS*): A protein language model likelihood ratio score. More negative values indicate a substitution less expected by the model trained on millions of protein sequences.
@@ -339,6 +339,8 @@ Other ligands in the same structure ranked by Tanimoto similarity of their CACTV
 Click **Download** in the top bar for all export options.
 
 ### CSV annotation table
+
+Exported CSVs start with one `# 3D Feature Viewer ...` provenance line (version, protein, data-source versions, retrieval date) before the column header. Read them with `pandas.read_csv(path, comment='#')` or R `read.csv(path, comment.char='#')`.
 
 A tabular file with one row per UniProt residue position. Columns include: amino acid identity, PTM annotations (one column per category), disease-associated variant counts and labels, functional site flags, gnomAD population frequencies, AlphaMissense per-position statistics, exploratory algorithm outputs, and nearby ligand CCD codes.
 
