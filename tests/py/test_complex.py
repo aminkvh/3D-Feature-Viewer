@@ -232,6 +232,60 @@ class ProtvarComplexes(unittest.TestCase):
         net = Net(lambda u: {"not": "an array"}).install()
         self.assertEqual(core.protvar_interactions("P04637", 175)["error"], "format")
 
+    def test_partial_listing_is_not_cached(self):
+        """One position answered, a later one failed: the rows that arrived are listed (partial) but not cached as the complete listing."""
+        def reply(u):
+            if u.endswith("/P04637/300"):
+                return OSError("offline")
+            return self._live(u)
+        net = Net(reply).install()
+        pv = [V(175, "Pathogenic"), V(300, "Pathogenic")]
+        part = core.protvar_list_complexes("P04637", pv, 393)
+        self.assertTrue(part.get("partial"))
+        self.assertEqual(len(part["complexes"]), len(ROWS))
+        net.t += core.PROTVAR_FAIL_TTL_MS / 1000.0 + 1
+        net.reply = self._live
+        n = len(net.calls)
+        full = core.protvar_list_complexes("P04637", pv, 393)
+        self.assertFalse(full.get("partial") or full.get("error"))
+        self.assertGreater(len(net.calls), n)                    # asked again
+        n = len(net.calls)
+        core.protvar_list_complexes("P04637", pv, 393)
+        self.assertEqual(len(net.calls), n)                      # the complete listing is cached
+
+    def test_protvar_failure_does_not_stop_the_rest_of_the_list_being_cached(self):
+        """list_structures: a ProtVar-only network failure still caches the PDBe / AlphaFold list; only ProtVar is asked again later."""
+        net = Net(lambda u: OSError("offline")).install()
+        saved = (core._alphafold_url, core._isoform_structures, core._experimental_structures, core._beacons_models, dict(core._CACHE))
+        core._alphafold_url = lambda uid: "https://alphafold.ebi.ac.uk/files/AF-P04637-F1-model_v6.pdb"
+        core._isoform_structures = lambda uid, n=0: []
+        core._experimental_structures = lambda uid, n=0: []
+        core._beacons_models = lambda uid, n=0: []
+        core._CACHE["P04637"] = {"variants": [V(6, "Pathogenic"), V(175, "Pathogenic")], "sequence": "M" * 393}
+        core._STRUCT_CACHE.pop("P04637", None)
+        core._PV_RETRY.discard("P04637")
+        try:
+            out = core.list_structures("P04637", 393)
+            self.assertEqual([s["source"] for s in out], ["AlphaFold"])
+            self.assertIn("P04637", core._STRUCT_CACHE, "the AlphaFold list was cached although ProtVar failed")
+            self.assertIn("ProtVar", core.structure_notice("P04637"))
+            calls = len(net.calls)
+            core.list_structures("P04637", 393)                  # inside the failure window: no new request, still the same list
+            self.assertEqual(len(net.calls), calls)
+            net.t += core.PROTVAR_FAIL_TTL_MS / 1000.0 + 1
+            net.reply = self._live
+            out = core.list_structures("P04637", 393)            # ProtVar is back: only ProtVar was asked, the complexes appear
+            self.assertEqual(out[0]["source"], "AlphaFold")
+            self.assertEqual(len(out) - 1, len(ROWS))
+            self.assertEqual(core.structure_notice("P04637"), "")
+        finally:
+            core._alphafold_url, core._isoform_structures, core._experimental_structures, core._beacons_models = saved[:4]
+            core._CACHE.clear()
+            core._CACHE.update(saved[4])
+            core._STRUCT_CACHE.pop("P04637", None)
+            core._PV_RETRY.discard("P04637")
+            core._PV_NOTICES.pop("P04637", None)
+
     def test_model(self):
         net = Net(self._live).install()
         m = core.protvar_complex_model("P04637", "P12273")

@@ -1202,7 +1202,10 @@ def ufv_show_annotations(obj=None, category=None, ids="all", mode="set", search=
     rows = annotation_rows(obj, uid, cat)
     spec = str(ids if ids is not None else "all").strip()
     if search not in (None, ""):
-        want = set(ann_search(rows, search, _plddt_map(obj)))
+        pl, dm = _plddt_map(obj), dms_agg(uid)
+        want = set(ann_search(rows, search, pl, dm))
+        for n in ann_facet_notes(search, pl, dm):
+            print("[UFV] search: " + n)
     elif spec.lower() in ("", "all"):
         want = {r["id"] for r in rows}
     elif spec.lower() == "none":
@@ -1910,6 +1913,8 @@ def _analysis(obj, uid, kind, geom=None, ann=None, **kw):
             except Exception:
                 pae = None
         res = _compute_pockets(geom, ann.get("amMap") or {}, ann.get("sequence") or "", pae)
+        if pae is None and info and ann.get("amMap") and _pae_recently_failed(str(info[0]).upper()):
+            return res                  # the PAE miss was a network failure: do not keep this PAE-less result for the session
     elif kind == "ptmprox":
         res = _ptm_variant_proximity(ann.get("ptms", []), ann.get("variants", []), geom, d8, d12)
     else:
@@ -2670,9 +2675,16 @@ def state_capture(obj=None, uid=None, notes=None):
     src, thr = confidence_effective(_obj_source(obj), _conf_entry(obj))
     focus = (_FOCUS_SHOWN.get(obj) or {}).get("pos")
     lay = dms_active(uid)
+    # the variant filters = whatever is shown now (ufv_variants, the panel's filters, a search), not only the last search text
+    query = ""
+    if counts.get("var"):
+        query, qnote = ann_shared_query(annotation_rows(obj, uid, "var"), ann_checked(obj, uid).get("var") or (),
+                                        _SHARE_QUERY.get(obj, ""), _plddt_map(obj), dms_agg(uid))
+        if qnote:
+            notes.append(qnote)
     return state_validate({
         "v": STATE_VERSION, "acc": acc, "isoform": isoform, "structure": structure, "color": color,
-        "layers": [c for c in STATE_LAYERS if counts.get(c)], "query": _SHARE_QUERY.get(obj, ""),
+        "layers": [c for c in STATE_LAYERS if counts.get(c)], "query": query,
         "focus": int(focus) if focus else None,
         "nearby": min(STATE_NEARBY_RANGE[1], max(STATE_NEARBY_RANGE[0], NEARBY_SETTINGS["dist"])),
         "pocketQ": POCKET_SETTINGS["q"], "confidenceFade": thr if src else False,
@@ -6020,8 +6032,10 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                 "  pathogenic · likely · benign · uncertain · deleterious — consequence\n"
                 "  uniprot · clinvar · cancer · population · reviewed — provenance\n"
                 "  disease name or id, description text, PTM type, ligand code, category\n"
-                "  \"quoted phrase\" · a|b = either · facets cons: src: af: sub: dis: cat: pos:\n"
+                "  \"quoted phrase\" · a|b = either · facets cons: src: af: sub: cv: dis: cat: pos: plddt: dms:\n"
+                "  dms:abnormal|normal|intermediate · dms:<N · dms:>=N — MaveDB score (needs ufv_mavedb)\n"
                 "Filters ▾ writes these terms for you. The header box ticks every listed row.")
+            self._search_tip = self.ann_search.toolTip()
             self._search_timer = QtCore.QTimer(self); self._search_timer.setSingleShot(True)
             self._search_timer.setInterval(120)              # debounce: one filter pass per typing pause
             self._search_timer.timeout.connect(self._apply_search)
@@ -6262,13 +6276,18 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
             self._search_timer.stop()
             q = self.ann_search.text()
             if q.strip():
-                ids = ann_search(self._ann_rows, q, _plddt_map(self.obj()))
+                pl = _plddt_map(self.obj())
+                dm = dms_agg(self._ann_ctx()[1])
+                ids = ann_search(self._ann_rows, q, pl, dm)
                 ok = set(ids)
+                notes = ann_facet_notes(q, pl, dm)
+                self.ann_search.setToolTip(self._search_tip + ("\n" + "; ".join(notes) if notes else ""))
                 self._ann_vis = [r for r in self._ann_rows if r["id"] in ok]
                 self.ann_proxy.set_ok(ok)
             else:
                 self._ann_vis = self._ann_rows
                 self.ann_proxy.set_ok(None)
+                self.ann_search.setToolTip(self._search_tip)
             self._ann_header()
 
         def _ann_header(self):

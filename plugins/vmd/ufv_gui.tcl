@@ -1787,6 +1787,7 @@ proc ::ufv::gui::_ann_searched {tok key ok res} {
     unset -nocomplain S(searchpending)
     if {!$ok} { fail search $res; return }
     set S(searchres) [list $key [dict get $res ids]]
+    if {[dict exists $res notes] && [llength [dict get $res notes]]} { status [join [dict get $res notes] "; "] }   ;# a facet whose data is missing (dms: without a MaveDB set) says why
     set S(search_ms) [expr {([clock microseconds] - $S(search_t0)) / 1000.0}]
     if {$key ne [ann_search_key]} return
     set t0 [clock microseconds]

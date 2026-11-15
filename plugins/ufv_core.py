@@ -1003,6 +1003,11 @@ def fetch_gnomad_counts(gene):
         return res
 
 
+def has_gnomad_counts(variants):
+    """Were gnomAD v4 counts merged into any variant (merge_gnomad writes v['gnomadCounts']; data.js hasGnomadCounts checks v.gnomad)?"""
+    return any(isinstance(v, dict) and v.get("gnomadCounts") for v in variants or [])
+
+
 def merge_gnomad(variants, gnomad, sequence):
     """data.js mergeGnomad: sets v['gnomadCounts'] = {ac, an, af, hom, exomeAc, genomeAc, version} on matched variants
     (and v['gnomad'] / v['afBin'] from the counts' AF). Several gnomAD nucleotide changes giving one protein change
@@ -1484,7 +1489,7 @@ def clinvar_report(uid, pos):
 # ({a, aresidues, b, bresidues, pdockq, pdbModel}: no gene, and a position is required: 404 without one or outside every interface). A
 # protein is therefore asked at up to PROTVAR_QUERY_POSITIONS of its pathogenic-variant positions (the first one included), one request
 # at a time, >= PROTVAR_MIN_GAP_MS apart; partners are de-duplicated. The model is .../<a>/<b>/model (the `pdbModel` field omits
-# /prediction and 404s): chain A = accession a, chain B = accession b, residues carry UniProt numbering, B-factors are pLDDT.
+# /prediction and 404s): chain A = accession a, chain B = accession b, residues carry UniProt numbering, the B-factors read as pLDDT (AlphaFold-Multimer output; checked empirically, 0-100 values).
 # Only the accession and a position are sent. Results are {"error"} dicts, never raised; answers are cached for the session and a
 # network failure is not asked again for PROTVAR_FAIL_TTL_MS.
 PROTVAR_PDOCKQ_MIN = 0.23       # pDockQ below this is a low-confidence model (the published acceptable-model threshold)
@@ -1689,7 +1694,12 @@ def _protvar_rows(acc, positions):
         if r["rows"]:
             used.append(pos)
         rows.extend(r["rows"])
-    return err if err and not rows else {"rows": rows, "positions": list(positions), "used": used}
+    if err and not rows:
+        return err
+    out = {"rows": rows, "positions": list(positions), "used": used}
+    if err:
+        out["partial"] = True               # some positions failed: callers must not cache this as the complete listing
+    return out
 
 
 def protvar_interactions(acc, pos=None):
@@ -1751,6 +1761,8 @@ def protvar_list_complexes(acc, variants, seqlen=0):
         if cx:
             provenance_record(a, "ProtVar", None, PROTVAR_INTERACTION.format(a, (r["used"] or positions)[0]))
         out = {"complexes": cx}
+        if r.get("partial"):
+            return dict(out, partial=True)      # an incomplete listing is not cached (retried next time)
         _PROTVAR["complexes"][key] = out
         return out
 
@@ -1793,11 +1805,15 @@ def _protvar_structures(uid, seqlen=0):
     except Exception:
         return []
     r = protvar_list_complexes(uid, ann.get("variants"), seqlen)
-    if r.get("error"):
-        if r["error"] == "network":
-            _LIST_NOTICES[uid] = ("ProtVar (www.ebi.ac.uk) unreachable: predicted complexes are not listed; fetch again later."
-                                  + ((" " + _LIST_NOTICES[uid]) if uid in _LIST_NOTICES else ""))
-        return []
+    if r.get("error") or r.get("partial"):
+        if r.get("error") == "network" or r.get("partial"):
+            # ProtVar-only trouble must not stop the rest of the list being cached: remember it (_PV_RETRY) and retry just ProtVar later
+            _PV_RETRY.add(uid)
+            _PV_NOTICES[uid] = "ProtVar (www.ebi.ac.uk) unreachable: predicted complexes are %s; fetch again later." % (
+                "listed only in part" if r.get("partial") else "not listed")
+        return list(r.get("complexes") or [])
+    _PV_RETRY.discard(uid)
+    _PV_NOTICES.pop(uid, None)
     return r["complexes"]
 
 
@@ -2212,6 +2228,77 @@ def dms_active(uid):
 
 def dms_clear(uid):
     _DMS_ACTIVE.pop(str(uid or "").upper(), None)
+
+
+# ---- dms: search facet (data.js parseDmsFacet / dmsFacetMatch / dmsFacetNote; tokens in DMS_FACET_BANDS) ----
+#   dms:abnormal | dms:normal | dms:intermediate   the position's median score lies in the score set's abnormal / normal band, else in
+#                                                  between (CALIBRATED sets only; abnormal wins an edge shared with normal)
+#   dms:<N | <=N | >N | >=N                        the position's median score compared with N (any score set; N may be negative)
+# A row spanning several residues matches when any of its scored residues matches. With no MaveDB layer applied it matches nothing.
+DMS_FACET_BANDS = ("abnormal", "normal", "intermediate")
+_RE_DMS_CMP = re.compile(r"^(<=|>=|<|>)\s*(-?\d+(?:\.\d+)?)$", re.A)
+
+
+def parse_dms_facet(text):
+    """'dms:abnormal' / 'abnormal' -> ("band", name); 'dms:<0.5' / '>=-1' -> (op, N); None if it is not a dms facet."""
+    body = re.sub(r"^dms:\s*", "", str(text or "").strip(), flags=re.I)
+    if body.lower() in DMS_FACET_BANDS:
+        return ("band", body.lower())
+    m = _RE_DMS_CMP.match(body)
+    return (m.group(1), float(m.group(2))) if m else None
+
+
+def dms_band_of(median, bands):
+    """'abnormal' | 'normal' | 'intermediate' for a position median under the score set's bands (needs both bands)."""
+    def inr(r):
+        return bool(r) and (r[0] is None or median >= r[0]) and (r[1] is None or median <= r[1])
+    return "abnormal" if inr(bands.get("abnormal")) else "normal" if inr(bands.get("normal")) else "intermediate"
+
+
+def dms_facet_match(facet, agg, pos, end=None):
+    """Does the score at UniProt positions pos..end (aggregation `agg` = dms_active(uid)["agg"]; None = no layer) satisfy the facet?"""
+    if not facet or not agg or not isinstance(pos, int) or isinstance(pos, bool):
+        return False
+    if facet[0] == "band" and not _dms_scale(agg.get("bands")):
+        return False
+    last = min(end if isinstance(end, int) else pos, pos + 2000)
+    by = agg.get("byPos") or {}
+    for p in range(pos, last + 1):
+        e = by.get(p)
+        if e is None:
+            continue
+        m = e["median"]
+        if facet[0] == "band":
+            hit = dms_band_of(m, agg.get("bands") or {}) == facet[1]
+        else:
+            op, n = facet
+            hit = m < n if op == "<" else m <= n if op == "<=" else m > n if op == ">" else m >= n
+        if hit:
+            return True
+    return False
+
+
+def dms_facet_note(facet, agg):
+    """Why a dms: facet cannot match anything ('' when it can)."""
+    if not facet:
+        return ""
+    if not agg:
+        return "dms: needs an applied MaveDB score set"
+    if facet[0] == "band" and not _dms_scale(agg.get("bands")):
+        return "dms:%s needs a calibrated score set (this one is uncalibrated; use dms:<N or dms:>N)" % facet[1]
+    return ""
+
+
+def dms_facet_probe(text, by_pos, bands, pos, end):
+    """Parity probe (tests/parity): [parsed facet, match] for a facet text over [[pos, median], ...] (None = no layer) and bands."""
+    f = parse_dms_facet(text)
+    agg = {"byPos": {p: {"median": m} for p, m in by_pos}, "bands": bands} if by_pos is not None else None
+    return [list(f) if f else None, dms_facet_match(f, agg, pos, end)]
+
+
+def dms_agg(uid):
+    """The applied layer's aggregation (the `dms` argument of ann_search), or None."""
+    return (dms_active(uid) or {}).get("agg")
 
 
 def dms_csv_values(uid):
@@ -5240,12 +5327,15 @@ def _structure_rank(s):
 
 _STRUCT_CACHE = {}   # uid -> list_structures() result (this session)
 _LIST_NOTICES = {}   # uid -> one-line notice about the last listing (a source that could not be reached)
+_PV_RETRY = set()    # uids whose cached listing lacks (some) ProtVar complexes: only ProtVar is asked again on the next listing
+_PV_NOTICES = {}     # uid -> one-line ProtVar notice (shown, but does not stop the rest of the list being cached)
 
 
 def structure_notice(uid):
     """One-line notice about the last list_structures(uid) ("" when every source answered), e.g. that
     3D-Beacons was unreachable so no computed models are listed. Both plugins show it."""
-    return _LIST_NOTICES.get((uid or "").upper(), "")
+    u = (uid or "").upper()
+    return " ".join(x for x in (_LIST_NOTICES.get(u, ""), _PV_NOTICES.get(u, "")) if x)
 
 
 def list_structures(uid, seqlen=0, force=False):
@@ -5256,9 +5346,18 @@ def list_structures(uid, seqlen=0, force=False):
     Cached per accession for the session (force=True re-lists and re-reads the metadata)."""
     uid = uid.upper()
     if not force and uid in _STRUCT_CACHE:
+        if uid in _PV_RETRY:                    # ProtVar failed last time: ask only ProtVar again (cheap inside its failure TTL)
+            cx = _protvar_structures(uid, seqlen or len((_CACHE.get(uid) or {}).get("sequence") or ""))
+            if uid not in _PV_RETRY or cx:
+                have = {s.get("key") for s in _STRUCT_CACHE[uid]}
+                merged = _STRUCT_CACHE[uid] + [c for c in cx if c.get("key") not in have]
+                merged.sort(key=lambda s: (_structure_rank(s), -(s.get("cov") or 0)))
+                _STRUCT_CACHE[uid] = merged
         return list(_STRUCT_CACHE[uid])
     _PROV_CTX["uid"] = uid
     _LIST_NOTICES.pop(uid, None)
+    _PV_RETRY.discard(uid)
+    _PV_NOTICES.pop(uid, None)
     if force:
         _JSON_MEMO.clear()
         _S2A_MEMO.clear()
@@ -5289,6 +5388,8 @@ def list_structures(uid, seqlen=0, force=False):
     out.extend(beacons)
     out.extend(complexes)
     out.sort(key=lambda s: (_structure_rank(s), -(s.get("cov") or 0)))   # stable, like Array.sort (the complexes keep their group order)
+    if uid in _PV_NOTICES:
+        print("[UFV] " + _PV_NOTICES[uid])
     if uid in _LIST_NOTICES:
         print("[UFV] " + _LIST_NOTICES[uid])          # visible in the console (stderr under --serve)
         _STRUCT_CACHE.pop(uid, None)
@@ -6869,7 +6970,7 @@ def _residue_csv_text(ann, obj=None, protvar_by_pos=None, chains=(), hot=None, h
         rows = [rows[0] + ",custom_annotation"] + [
             r + "," + _csv_quote("; ".join(by_pos.get(int(r.split(",", 1)[0]), ()))) for r in rows[1:]]
     # line 1: tool version + the sources whose data is IN this file (versions, retrieval date)
-    head = provenance_export_header(uid, bool(am_map), any(v.get("gnomadCounts") for v in ann["variants"]), bool(dms),
+    head = provenance_export_header(uid, bool(am_map), has_gnomad_counts(ann["variants"]), bool(dms),
                                     bool(obj) and _is_af_based(obj))
     return head + "\n" + "\n".join(rows)
 
@@ -9132,6 +9233,8 @@ def _vmd_analysis(vobj, uid, geom, ghash, kind, ann=None):
                 except Exception:
                     pae = None
             res = _compute_pockets(geom, ann.get("amMap") or {}, ann.get("sequence") or "", pae)
+            if pae is None and info and ann.get("amMap") and _pae_recently_failed(str(info[0]).upper()):
+                return res              # the PAE miss was a network failure: do not keep this PAE-less result for the session
         else:
             raise ValueError("unknown analysis '%s'" % kind)
     if len(_VMD_AN) > 96:
@@ -10204,6 +10307,8 @@ def _op_sleep(a):
 #   cons:pathogenic|deleterious|benign|uncertain   src:uniprot|clinvar|large (src:reviewed = reviewed only)
 #   dis:"Label"|ID      cat:ptm|var|...|<PTM category>      pos:100-200
 #   plddt:<70 | plddt:>=70 (also <N <=N >N >=N)   rows whose residues' model pLDDT matches (predicted models only)
+#   dms:abnormal|normal|intermediate | dms:<N (also <=N >N >=N)   rows whose residues' MaveDB score matches (see dms_facet_match;
+#                                                  nothing matches while no MaveDB layer is applied: ann_facet_notes says why)
 # '|' separates alternatives inside one term (OR). A facet value 'none' matches nothing (the old filters'
 # empty sets). Serve ops: ann_rows, search, filter_query.
 ANN_CATS = ("ptm", "var", "site", "mutag", "dom", "lig", "prt", "kb", "cus")
@@ -10238,7 +10343,7 @@ _ANN_TOKEN_ALIAS = {"af": {"nognomad": "absent", "ultra-rare": "ultrarare", "ult
 _ANN_FACETS = {"cons": "cons", "consequence": "cons", "src": "src", "source": "src", "prov": "src",
                "provenance": "src", "dis": "dis", "disease": "dis", "cat": "cat", "category": "cat",
                "type": "cat", "pos": "pos", "position": "pos", "af": "af", "freq": "af", "frequency": "af",
-               "sub": "sub", "subst": "sub", "substitution": "sub", "cv": "cv", "stars": "cv", "plddt": "plddt"}
+               "sub": "sub", "subst": "sub", "substitution": "sub", "cv": "cv", "stars": "cv", "plddt": "plddt", "dms": "dms"}
 
 
 def _ann_tok(facet, v):
@@ -10430,7 +10535,7 @@ def _ann_lex(q):
     return terms
 
 
-def _ann_alt(text, qat, facet, plddt=None):
+def _ann_alt(text, qat, facet, plddt=None, dms=None):
     """One alternative -> predicate(row) (or None for an empty alternative)."""
     i = text.find(":")
     if i > 0 and (qat < 0 or i < qat) and text[:i].lower() in _ANN_FACETS:
@@ -10458,6 +10563,9 @@ def _ann_alt(text, qat, facet, plddt=None):
     if facet == "plddt":
         fc = parse_plddt_facet(v)
         return (lambda r: fc is not None and plddt_facet_match(fc, _row_plddt(r, plddt))), facet
+    if facet == "dms":
+        fc = parse_dms_facet(v)
+        return (lambda r: fc is not None and dms_facet_match(fc, dms, r.get("pos"), r.get("end"))), facet
     if facet == "cat":
         c = ann_category(lv)
         if c:
@@ -10496,12 +10604,12 @@ def _row_plddt(r, plddt):
     return sum(vals) / len(vals) if vals else None
 
 
-def _ann_compile(q, plddt=None):
+def _ann_compile(q, plddt=None, dms=None):
     terms = []
     for _raw, alts in _ann_lex(q):
         preds, facet = [], None
         for text, qat in alts:
-            p, facet = _ann_alt(text, qat, facet, plddt)
+            p, facet = _ann_alt(text, qat, facet, plddt, dms)
             if p is not None:
                 preds.append(p)
         if preds:
@@ -10509,16 +10617,34 @@ def _ann_compile(q, plddt=None):
     return terms
 
 
-def ann_search(rows, query, plddt=None):
+def ann_search(rows, query, plddt=None, dms=None):
     """Ids of the rows matching `query` (see the section comment), in row order. Empty query = all rows.
-    plddt = {uniPos: pLDDT} for the plddt:<N / plddt:>=N facet (None: experimental structure, never matches)."""
-    terms = _ann_compile(query, plddt)
+    plddt = {uniPos: pLDDT} for the plddt:<N / plddt:>=N facet (None: experimental structure, never matches).
+    dms = the applied MaveDB layer's aggregation (dms_agg(uid)) for the dms: facet (None: no layer, never matches)."""
+    terms = _ann_compile(query, plddt, dms)
     if not terms:
         return [r["id"] for r in rows]
     if all(len(t) == 1 for t in terms):
         preds = [t[0] for t in terms]
         return [r["id"] for r in rows if all(p(r) for p in preds)]
     return [r["id"] for r in rows if all(any(p(r) for p in t) for t in terms)]
+
+
+def ann_facet_notes(query, plddt=None, dms=None):
+    """Messages for facet terms that cannot match anything because their data is missing (dms: without a MaveDB layer / with an
+    uncalibrated one): the search says why instead of showing an empty list silently. `plddt` is accepted for symmetry (unused)."""
+    out = []
+    for _raw, alts in _ann_lex(query):
+        facet = None
+        for text, qat in alts:
+            i = text.find(":")
+            if i > 0 and (qat < 0 or i < qat) and text[:i].lower() in _ANN_FACETS:
+                facet = _ANN_FACETS[text[:i].lower()]
+            if facet == "dms":
+                n = dms_facet_note(parse_dms_facet(text.split(":", 1)[-1] if ":" in text else text), dms)
+                if n and n not in out:
+                    out.append(n)
+    return out
 
 
 def ann_last_term(query):
@@ -10564,6 +10690,8 @@ def _ann_vocab(rows):
         add("src:reviewed", 0)
     add("plddt:<70", 0)
     add("plddt:>=70", 0)
+    for b in DMS_FACET_BANDS:
+        add("dms:" + b, 0)
     seen_dis = {}
     for r in rows:
         if r["cat"] == "var":
@@ -10691,6 +10819,86 @@ def ann_query_set(query, key, values):
     return " ".join(keep)
 
 
+def _ann_pos_runs(positions):
+    """[3, 4, 5, 9] -> ['3-5', '9'] (ascending, de-duplicated)."""
+    out, ps = [], sorted(set(positions))
+    i = 0
+    while i < len(ps):
+        j = i
+        while j + 1 < len(ps) and ps[j + 1] == ps[j] + 1:
+            j += 1
+        out.append(str(ps[i]) if j == i else "%d-%d" % (ps[i], ps[j]))
+        i = j + 1
+    return out
+
+
+def ann_shared_query(rows, shown, hint="", plddt=None, dms=None):
+    """The search query that selects exactly the variant rows `shown` (ids) among the variant rows of `rows` -> (query, note).
+    Used by ufv_state save / url: the shown variants are whatever ufv_variants / the panel's filters / a search left checked, not only
+    the last search text. Tried in order: `hint` (the last search text, if it reproduces the selection), facet terms (cons: src: af:
+    sub: cv: + dis:) built from the shown rows, a position list (pos:12|40-45). When none reproduces the selection exactly (an
+    arbitrary hand-picked set that is too long for a 200-character query), the query is "" and `note` says so - never dropped silently.
+    Everything shown (or nothing) -> ("", None)."""
+    var = [r for r in rows if r.get("cat") == "var"]
+    allids = {r["id"] for r in var}
+    shown = {i for i in (shown or ()) if i in allids}
+    if not var or not shown or len(shown) == len(var):
+        return "", None
+
+    def ok(q):
+        return bool(q) and len(q) <= STATE_MAX_QUERY and _RE_STATE_QUERY.fullmatch(q) is not None \
+            and set(ann_search(var, q, plddt, dms)) == shown
+    hint = (hint or "").strip()
+    if ok(hint):
+        return hint, None
+    parts = []
+    for key, toks in (("cons", ANN_CONS_TOKENS), ("src", ANN_SRC_TOKENS), ("af", ANN_AF_TOKENS), ("sub", ANN_SUB_TOKENS),
+                      ("cv", ANN_CV_TOKENS)):
+        have = {r["f"].get(key) for r in var if r["id"] in shown}
+        every = {r["f"].get(key) for r in var}
+        if None in have or have == every:
+            continue
+        parts.append("%s:%s" % (key, "|".join(t for t in toks if t in have)))
+    # fewest terms: add the term that removes the most extra rows until exactly the shown rows remain
+    chosen, cur = [], set(allids)
+    while cur != shown and parts:
+        best = min(parts, key=lambda t: len(cur & set(ann_search(var, t, plddt, dms))))
+        nxt = cur & set(ann_search(var, best, plddt, dms))
+        if len(nxt) >= len(cur):
+            break
+        chosen.append(best)
+        parts.remove(best)
+        cur = nxt
+    parts = chosen
+    q = " ".join(parts)
+    if ok(q):
+        return q, None
+    names = set()
+    for r in var:
+        if r["id"] in shown:
+            lab = r["label"].split(" · ", 2)
+            names.update(d for d in (lab[2].split("; ") if len(lab) > 2 else []) if d)
+    if names:
+        dq = " ".join(parts + ["dis:" + "|".join(_ann_quote(d) for d in sorted(names))])
+        if ok(dq):
+            return dq, None
+    pq = "pos:" + "|".join(_ann_pos_runs(r["pos"] for r in var if r["id"] in shown))
+    if ok(pq):
+        return pq, None
+    return "", ("%d of %d variants are shown, a selection a link cannot carry (no filter or residue list of at most %d characters reproduces it exactly): "
+                "the link shows all variants" % (len(shown), len(var), STATE_MAX_QUERY))
+
+
+@_serve_op("share_query")
+def _op_share_query(a):
+    """{uid, ids: [shown variant row ids], hint?, extra?, plddt_key?} -> {query, note}: the query that reproduces the shown variants."""
+    uid = _arg_uid(a)
+    rows = ann_rows(fetch_annotations(uid), "var", dict(a.get("extra") or {}))
+    pl = _PLDDT_STORE.get(a.get("plddt_key")) if a.get("plddt_key") else None
+    q, note = ann_shared_query(rows, a.get("ids") or [], a.get("hint") or "", pl, dms_agg(uid))
+    return {"query": q, "note": note or ""}
+
+
 def ann_variant_groups(ann, variants, color="consequence", diseases=None):
     """{colour: [positions]} for a list of variants: one sphere per position, its most severe variant's
     colour under the profile (== _variant_groups on an already filtered list)."""
@@ -10735,8 +10943,10 @@ def _op_search(a):
     suggest = completions for the query's last term (unless suggest=false)."""
     _ann, rows = _ann_op_rows(a)
     q = a.get("query") or ""
-    ids = ann_search(rows, q, _PLDDT_STORE.get(a.get("plddt_key")) if a.get("plddt_key") else None)
-    out = {"ids": ids, "count": len(ids), "total": len(rows)}
+    pl = _PLDDT_STORE.get(a.get("plddt_key")) if a.get("plddt_key") else None
+    dm = dms_agg(_arg_uid(a)) if re.search(r"dms:", q, re.I) else None
+    ids = ann_search(rows, q, pl, dm)
+    out = {"ids": ids, "count": len(ids), "total": len(rows), "notes": ann_facet_notes(q, pl, dm)}
     if a.get("suggest", True) not in (False, 0, "0", "false"):
         out["suggest"] = ann_suggest(rows, ann_last_term(q)[1])
     return out

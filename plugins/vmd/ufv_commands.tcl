@@ -1181,7 +1181,9 @@ proc ::ufv::annot::search {mol cat query} {
     set a [dict create uid [_uid $mol] cat $cat query [::ufv::json::raw [::ufv::json::str $query]] \
         extra [::ufv::json::raw [extra_json $mol]] suggest [::ufv::json::raw false]]
     _plddt_key a $mol $query
-    return [dict get [::ufv::backend::call search $a] ids]
+    set r [::ufv::backend::call search $a]
+    if {[dict exists $r notes]} { foreach n [dict get $r notes] { puts "\[UFV\] search: $n" } }
+    return [dict get $r ids]
 }
 
 # Data a category needs before it has rows (network): PDBe-KB (per accession), partner residues (per molecule).
@@ -2718,7 +2720,18 @@ proc ::ufv::share::capture {mol} {
     }
     set layers {}
     foreach c [dict get $tb layers] { if {[::ufv::annot::count $mol $c]} { lappend layers $c } }
-    set q [expr {[info exists ::ufv::share::query($mol)] ? $::ufv::share::query($mol) : ""}]
+    # the variant filters = the variants shown now (ufv_variants, the panel's filters, a search), not only the last search text
+    set q ""
+    if {[::ufv::annot::count $mol var]} {
+        set hint [expr {[info exists ::ufv::share::query($mol)] ? $::ufv::share::query($mol) : ""}]
+        set a [dict create uid [::ufv::annot::_uid $mol] hint [_s $hint] \
+            ids [::ufv::json::raw [::ufv::json::arr [lmap i [::ufv::annot::ids $mol var] { _s $i }]]] \
+            extra [::ufv::json::raw [::ufv::annot::extra_json $mol]]]
+        ::ufv::annot::_plddt_key a $mol $hint
+        set r [::ufv::backend::call share_query $a]
+        set q [dict get $r query]
+        if {[dict get $r note] ne ""} { lappend notes [dict get $r note] }
+    }
     set f [::ufv::st::get $mol focus ""]
     set focus null
     if {$f ne "" && [dict get $f kind] eq "residue"} { set focus [dict get $f pos] }
