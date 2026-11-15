@@ -12,6 +12,7 @@ All logic lives in plain Python (_Core); the anywidget class is a thin shell tha
 (the schema-v1 dict) and `layers` ([{tag, color, positions}]) and the ESM front end ufv3d_widget.js (Mol* from
 jsDelivr). Without anywidget the same class works as a plain object (no display)."""
 import os
+import re
 
 import ufv_core as core
 from ufv_core import fetch_annotations          # module attribute: tests replace it with a fixture loader
@@ -37,6 +38,16 @@ def _structure_dict(structure, acc):
     return {"source": "AlphaFold", "id": s} if s.upper().startswith("AF-") else {"source": "PDB", "id": s.upper()}
 
 
+def _require_canonical(st, acc):
+    """Annotation positions are UniProt numbers; they match label_seq_id only on the canonical AlphaFold model
+    (AF-<acc>[-F1]). PDB entries, ProtVar complexes and AlphaFold fragments F2+ are refused (no SIFTS mapping here)."""
+    if st.get("source") != "AlphaFold" or not re.fullmatch(r"AF-%s(-F1)?" % re.escape(acc), str(st.get("id") or ""), re.I):
+        raise ValueError("the notebook widget supports only the canonical AlphaFold model of %s (AF-%s); structure %s %s "
+                         "is not supported because residue numbering would not match UniProt (no SIFTS mapping in the widget)"
+                         % (acc, acc, st.get("source"), st.get("id")))
+    return st
+
+
 class _Core(object):
     """Annotation loading, filter, layers and state round-trip (no anywidget needed)."""
 
@@ -44,7 +55,7 @@ class _Core(object):
         super(_Core, self).__init__(**kw)
         acc = str(uid).strip().upper()
         self._acc = acc
-        self._structure = _structure_dict(structure, acc)
+        self._structure = _require_canonical(_structure_dict(structure, acc), acc)
         self._ann = annotations if annotations is not None else fetch_annotations(acc)
         self._shown, self._query, self._color, self._focus = [], "", "default", None
         self._chains = None
@@ -133,6 +144,8 @@ class _Core(object):
     def from_state(cls, d, **kw):
         """A state dict, or the path of a file written by `ufv_state save`."""
         s = core.state_load_file(d) if isinstance(d, (str, os.PathLike)) else core.state_validate(d, lambda m: None)
+        if s["isoform"] is not None:
+            raise ValueError("the notebook widget does not support isoform views (%s): positions would be numbered against the canonical sequence" % s["isoform"])
         v = cls(s["acc"], structure=s["structure"], **kw)
         v._chains = s["structure"].get("chains")
         v._set(shown=list(s["layers"]), query=s["query"], color=s["color"], focus=s["focus"])

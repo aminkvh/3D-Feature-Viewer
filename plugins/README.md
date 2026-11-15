@@ -12,9 +12,11 @@ Download both from the [Releases page](https://github.com/aminkvh/3D-Feature-Vie
 
 If you installed an older single-file `ufv_pymol.py`, uninstall it first (*Installed Plugins* tab).
 
-## VMD
+## Jupyter
 
-Jupyter: `pip install "ufv3d[notebook]"`, then `from ufv3d_widget import FeatureViewer` (see REFERENCE.md, Install options).
+`pip install "ufv3d[notebook]"`, then `from ufv3d_widget import FeatureViewer` (see REFERENCE.md, Install options). The widget supports only the canonical AlphaFold model (no PDB entries, complexes, AlphaFold fragments F2+ or isoforms: UniProt numbering is not mapped).
+
+## VMD
 
 Requires VMD 1.9.x or VMD 2, and Python 3.8+ on the system (numpy optional).
 

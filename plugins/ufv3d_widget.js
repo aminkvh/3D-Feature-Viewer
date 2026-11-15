@@ -26,10 +26,13 @@ function loadMolstar() {
   return loading;
 }
 
-async function structureUrl(st) {
-  if (st.source === "PDB") return { url: "https://files.rcsb.org/download/" + st.id.toUpperCase() + ".cif", format: "mmcif" };
-  if (st.source === "AlphaFold") {
-    const acc = st.id.replace(/^AF-/, "").replace(/-F\d+.*$/, "");
+async function structureUrl(st, acc0) {
+  // Only the canonical AlphaFold model: its label_seq_id equals the UniProt position (PDB entries and AF fragments F2+ do not).
+  if (st.source !== "AlphaFold" || !/^AF-[A-Z0-9]+(-F1)?$/i.test(st.id) || (acc0 && st.id.toUpperCase().indexOf("AF-" + acc0) !== 0)) {
+    throw new Error("The notebook widget supports only the canonical AlphaFold model (AF-<accession>); " + st.source + " " + st.id + " would not match UniProt numbering.");
+  }
+  {
+    const acc = st.id.replace(/^AF-/i, "").replace(/-F1$/i, "");
     const r = await fetch("https://alphafold.ebi.ac.uk/api/prediction/" + acc);
     if (!r.ok) throw new Error("AlphaFold DB has no model for " + acc);
     const j = await r.json();
@@ -53,7 +56,7 @@ async function render({ model, el }) {
   el.appendChild(msg);
   el.appendChild(box);
 
-  let viewer, data = null, loadedId = null, markerRefs = [], overpaintRefs = [], busy = Promise.resolve();
+  let viewer, data = null, loadedId = null, lastFocus = null, markerRefs = [], overpaintRefs = [], busy = Promise.resolve();
   try {
     const ms = await loadMolstar();
     viewer = await ms.Viewer.create(box, {
@@ -136,16 +139,17 @@ async function render({ model, el }) {
     const id = st.structure.source + ":" + st.structure.id;
     if (id !== loadedId) {
       msg.textContent = "Loading " + st.structure.id + " ...";
-      const { url, format } = await structureUrl(st.structure);
+      const { url, format } = await structureUrl(st.structure, st.acc);
       await plugin.clear();
       await viewer.loadStructureFromUrl(url, format, false);
       const struct = currentStructure();
       data = struct && struct.cell.obj ? struct.cell.obj.data : null;
       loadedId = id;
-      msg.textContent = "";
     }
     await paint(layers, st);
-    focusResidue(st.focus);
+    msg.textContent = "";
+    const f = st.focus == null ? null : st.focus;
+    if (f !== lastFocus) { lastFocus = f; focusResidue(f); }   // the camera moves only when the focus itself changed
   }
 
   const run = () => { busy = busy.then(sync).catch((e) => { msg.textContent = String(e.message || e); }); };

@@ -97,13 +97,13 @@ class Logic(unittest.TestCase):
         self.assertEqual(v.state["layers"], ["var"])    # nothing changed by the failures
 
     def test_state_roundtrip_and_ufv_state_file(self):
-        v = W.FeatureViewer("P04637", structure="1TUP")
+        v = W.FeatureViewer("P04637", structure="AF-P04637-F1")
         v.show("variants")
         v.filter("cv:2+")
         v.color("clinvar")
         v.focus(175)
         s = v.to_state()
-        self.assertEqual(s["structure"], {"source": "PDB", "id": "1TUP"})
+        self.assertEqual(s["structure"], {"source": "AlphaFold", "id": "AF-P04637-F1"})
         w = W.FeatureViewer.from_state(s)
         self.assertEqual(w.to_state(), s)
         self.assertEqual(w.layers, v.layers)
@@ -114,6 +114,17 @@ class Logic(unittest.TestCase):
             self.assertEqual(x.to_state(), s)
         with self.assertRaises(ValueError):
             W.FeatureViewer.from_state({"v": 1, "acc": "nope"})
+
+    def test_non_canonical_structures_and_isoforms_refused(self):
+        for st in ("1TUP", {"source": "ProtVar-complex", "id": "P04637_P12273"}, "AF-P04637-F2", "AF-P38398",
+                   {"source": "PDB", "id": "AF-P04637"}):
+            with self.assertRaises(ValueError, msg=str(st)):
+                W.FeatureViewer("P04637", structure=st)
+        base = W.FeatureViewer("P04637").to_state()
+        for bad in (dict(base, structure={"source": "PDB", "id": "1TUP"}), dict(base, isoform="P04637-2"),
+                    dict(base, structure={"source": "ProtVar-complex", "id": "x"})):
+            with self.assertRaises(ValueError):
+                W.FeatureViewer.from_state(bad)
 
     def test_annotations_can_be_passed_without_fetching(self):
         v = W.FeatureViewer("P04637", annotations=fake_ann())
@@ -132,6 +143,8 @@ class Assets(unittest.TestCase):
         self.assertIn("https://cdn.jsdelivr.net/npm/molstar@%s/build/viewer/molstar.css" % ver, js)
         self.assertRegex(js, r"export\s*\{[^}]*\brender\b[^}]*\}|export\s+(async\s+)?function\s+render\b|export\s+default")
         self.assertIn('model.get("layers")', js)
+        self.assertIn("lastFocus", js)       # the camera moves only when the focus changed
+        self.assertIn("canonical AlphaFold", js)
 
     def test_pyproject_extra_and_wheel_hook(self):
         t = _read(PLUGINS, "pyproject.toml")
