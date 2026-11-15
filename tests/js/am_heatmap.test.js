@@ -31,6 +31,14 @@ assert.strictEqual(DP.amUnit(0.564), 0.75);
 assert.strictEqual(DP.amUnit(1), 1);
 assert.strictEqual(DP.amUnit(2), 1);
 assert.strictEqual(DP.amUnit(NaN), null);
+// class rule (AlphaMissense: benign <= 0.34, pathogenic > 0.564; 0 disagreements with the AFDB am_class column of P04637)
+assert.deepStrictEqual([0.3399, 0.34, 0.3401, 0.564, 0.5641, 1].map(x => DP.amClassKey(x)), ['benign', 'benign', 'ambiguous', 'ambiguous', 'pathogenic', 'pathogenic']);
+assert.deepStrictEqual([0.34, 0.5641].map(x => DP.amClass(x)), ['likely benign', 'likely pathogenic']);
+assert.strictEqual(DP.amClass(NaN), '');
+assert.strictEqual(DP.AM_HIGH_MIN, 0.78);
+assert.deepStrictEqual([0.2, 0.34, 0.5, 0.564, 0.5641, 0.779, 0.78, 0.9].map(x => DP.amBandColor(x)),
+    ['#3d85c8', '#3d85c8', '#b9c2cf', '#b9c2cf', '#e06666', '#e06666', '#b71c1c', '#b71c1c']);
+assert.strictEqual(DP.amBandColor(null), '');
 assert.strictEqual(DP.amUnit(null), null);
 assert.deepStrictEqual(HM.rampRgb(DP.AM_RAMP, DP.amUnit(0.1)), [0x3d, 0x85, 0xc8]);   // likely benign blue
 assert.deepStrictEqual(HM.rampRgb(DP.AM_RAMP, DP.amUnit(0.564)), [0xe0, 0x66, 0x66]); // likely pathogenic
@@ -47,6 +55,8 @@ const variants = [
     { position: 9, wildType: 'Q', mutant: 'A', consequenceColor: '#9e9e9e' },   // outside the sequence
     { position: 4, wildType: 'A', mutant: 'A', consequenceColor: '#9e9e9e' },   // synonymous
     { position: 1, wildType: 'M', mutant: 'L', consequenceColor: '#e6a817' },
+    { position: 1, wildType: 'M', mutant: 'DE', consequenceColor: '#123456' },   // multi-letter alternative: substring of the row string, must be skipped
+    { position: 2, wildType: 'K', mutant: 'ST', consequenceColor: '#123456' },
 ];
 assert.deepStrictEqual(DP.amOverlay(variants, seq), [{ i: row('H'), j: 2, color: '#d55e00' }, { i: row('L'), j: 0, color: '#e6a817' }]);
 

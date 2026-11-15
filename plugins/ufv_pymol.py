@@ -1774,8 +1774,7 @@ def ufv_alphamissense(obj=None, uid=None):
     _set_cartoon_layer(obj, "alphamissense", grey=False)
     pos_color = {}
     for pos, avg in am.items():
-        pos_color[pos] = ("#b71c1c" if avg >= 0.78 else "#e06666" if avg >= 0.564
-                          else "#b9c2cf" if avg >= 0.34 else "#3d85c8")
+        pos_color[pos] = am_band_color(avg) or "#b9c2cf"
     _recolor_positions(obj, pos_color, base_hex="#b9c2cf")
     print("[UFV] %s: coloured by AlphaMissense (%d scored positions)." % (obj, len(am)))
 
@@ -2362,7 +2361,7 @@ def _am_click(obj, uid, x, y, cw=AM_CELL_W, focus=True):
 
 def ufv_am_heatmap(obj=None, size=AM_CELL_W, path=None):
     """ufv_am_heatmap [object [, size [, path]]] - the AlphaMissense map of the protein: 20 amino acids (rows) x residues
-    (columns), blue = likely benign (< 0.34), red = likely pathogenic (>= 0.564), observed variants outlined in their consequence
+    (columns), blue = likely benign (<= 0.34), red = likely pathogenic (> 0.564), observed variants outlined in their consequence
     colour. `size` = pixels per residue column (default 4). A fixed-size dialog (horizontal scroll for long proteins) shows it;
     clicking a cell focuses that residue and marks the substitution in the residue report's prediction table. `path` also saves
     the PNG; without a Qt GUI (headless) the PNG is written to `path` or a temporary file. The annotations must be loaded."""
@@ -2397,10 +2396,11 @@ def ufv_am_heatmap(obj=None, size=AM_CELL_W, path=None):
                 c = _am_click(obj, uid, x, y, cw)
                 return c["text"] if c else None
             dlg = _hm_dialog(_AM_DLG, obj, "AlphaMissense - %s (%s)" % (obj, uid), png, cols * cw, len(AM_AAS) * AM_CELL_H,
-                             "AlphaMissense (rows: %s): blue = likely benign (<%g), red = likely pathogenic (>=%g), outline = observed variant"
+                             "AlphaMissense (rows: %s): blue = likely benign (<=%g), red = likely pathogenic (>%g), outline = observed variant"
                              % (" ".join(AM_AAS), AM_BENIGN_MAX, AM_PATH_MIN),
                              "%d residues%s - click a cell to focus the residue" % (len(seq), (" (%s)" % note) if note else ""),
                              on_click, row_labels=list(AM_AAS), max_w=640)
+            dlg.finished.connect(lambda *_a, u_=uid: AM_HIGHLIGHT.pop((u_ or "").upper(), None))   # closing the map ends the pick
         except Exception as e:
             print("[UFV] ufv_am_heatmap: dialog not shown (%s)." % e)
     return {"n": len(seq), "cols": cols, "bytes": len(png), "path": path, "dialog": dlg is not None, "cell": [cw, AM_CELL_H]}

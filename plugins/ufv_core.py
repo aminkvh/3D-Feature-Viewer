@@ -2277,8 +2277,10 @@ def pae_png(pae, size=600):
 
 # ---- AlphaMissense map (20 amino acids x residues), mirrored from data.js (AM_* / amUnit / amMatrix / amOverlay /
 # amCell / amClass); tests/parity/check_parity.py pins the tables, tests/py/test_am_heatmap.py the matrix + pixels.
-AM_BENIGN_MAX = 0.34            # score < this: likely benign
-AM_PATH_MIN = 0.564             # score >= this: likely pathogenic (between the two: ambiguous)
+AM_BENIGN_MAX = 0.34            # score <= this: likely benign   (rule checked against the AFDB am_class column: 0 disagreements)
+AM_PATH_MIN = 0.564             # score > this: likely pathogenic (between the two: ambiguous)
+AM_HIGH_MIN = 0.78              # score >= this: the extra "high" band of the 3D colouring / legend
+AM_BAND_COLORS = {"benign": "#3d85c8", "ambiguous": "#b9c2cf", "pathogenic": "#e06666", "high": "#b71c1c"}
 AM_RAMP = ["#3d85c8", "#3d85c8", "#b9c2cf", "#e06666", "#b71c1c"]
 AM_NAN_COLOR = "#eeeeee"        # wild-type and missing cells
 AM_CELL_W = 4                   # plugin PNG: pixels per residue column
@@ -2311,11 +2313,25 @@ def am_unit(s):
     return min(1, 0.75 + (s - hi) / (1 - hi) * 0.25)
 
 
-def am_class(s):
-    """data.js amClass: 'likely benign' (< 0.34), 'likely pathogenic' (>= 0.564), else 'ambiguous'; '' if not finite."""
+def am_class_key(s):
+    """data.js amClassKey, the one class rule: 'benign' (s <= AM_BENIGN_MAX), 'pathogenic' (s > AM_PATH_MIN), else 'ambiguous'; '' if not finite."""
     if not _finite_num(s):
         return ""
-    return "likely benign" if s < AM_BENIGN_MAX else "likely pathogenic" if s >= AM_PATH_MIN else "ambiguous"
+    return "benign" if s <= AM_BENIGN_MAX else "pathogenic" if s > AM_PATH_MIN else "ambiguous"
+
+
+def am_class(s):
+    """data.js amClass: 'likely benign' / 'ambiguous' / 'likely pathogenic'; '' if not finite."""
+    k = am_class_key(s)
+    return {"benign": "likely benign", "pathogenic": "likely pathogenic", "ambiguous": "ambiguous"}.get(k, "")
+
+
+def am_band_color(s):
+    """data.js amBandColor: 3D colouring band colour of a (position-mean) score (high >= AM_HIGH_MIN); '' if not finite."""
+    k = am_class_key(s)
+    if not k:
+        return ""
+    return AM_BAND_COLORS["high" if k == "pathogenic" and s >= AM_HIGH_MIN else k]
 
 
 def am_matrix(am_map, sequence):
@@ -2432,8 +2448,12 @@ def am_pick(uid, am_map, sequence, i, j):
 
 def am_highlight_for(uid, pos):
     """The substitution picked on the map at residue `pos` of `uid` (mutant letter), else None."""
-    h = AM_HIGHLIGHT.get((uid or "").upper())
-    return h[1] if h and h[0] == pos else None
+    key = (uid or "").upper()
+    h = AM_HIGHLIGHT.get(key)
+    if h and h[0] != pos:
+        del AM_HIGHLIGHT[key]           # a different residue is reported: the pick is over
+        return None
+    return h[1] if h else None
 
 
 def _dist(a, b):
@@ -6119,11 +6139,11 @@ def format_report(rep):
 
 
 def _am_color(score):
-    """AlphaMissense colour: red likely-pathogenic (>=0.564), green likely-benign (<=0.34), amber
+    """AlphaMissense colour: red likely-pathogenic, green likely-benign, amber
     ambiguous between — matching the extension's substitution grid."""
     if score is None:
         return "#888"
-    return "#d32f2f" if score >= 0.564 else "#4caf50" if score <= 0.34 else "#f5a623"
+    return {"pathogenic": "#d32f2f", "benign": "#4caf50"}.get(am_class_key(score), "#f5a623")
 
 
 def format_report_html(rep, expanded=False, protvar="off"):
@@ -8026,7 +8046,7 @@ def _vmd_layer_groups(uid, layer, only=None, provenance=None, disease=None, colo
     elif layer in ("am", "alphamissense"):
         base = "#b9c2cf"
         for pos, avg in ann["amMean"].items():
-            c = ("#b71c1c" if avg >= 0.78 else "#e06666" if avg >= 0.564 else "#b9c2cf" if avg >= 0.34 else "#3d85c8")
+            c = am_band_color(avg) or "#b9c2cf"
             groups.setdefault(c, []).append(pos)
     elif layer == "burden":
         if ann.get("burden"):
@@ -8801,6 +8821,7 @@ def _vmd_report(a):
     sub = {"columns": ["sub"] + cols,
            "rows": [["%s%d%s" % (aa, pos, r_[0])] + [r_[idx[c]] for c in cols] for r_ in table],
            "observed": ["%s%d%s" % (aa, pos, m) for m in sorted(x for x in obs if x)],
+           "amcls": [am_class_key(r_[1]) if "AM" in cols else "" for r_ in table],
            "highlight": ("%s%d%s" % (aa, pos, am_highlight_for(rep["uid"], pos))) if am_highlight_for(rep["uid"], pos) else "",
            "link": "https://www.ebi.ac.uk/ProtVar/query?search=%s+%s%d" % (uid, aa, pos)}
     if rows or table:
@@ -9982,6 +10003,22 @@ def _op_am_heatmap(a):
     out.update(ok=1, n=len(seq), cols=cols, w=cols * cw, h=len(AM_AAS) * AM_CELL_H, cw=cw, path=path,
                note=am_png_note(len(seq)), sha=am_matrix_checksum(ann["amMap"], seq))
     return out
+
+
+@_serve_op("am_tag")
+def _op_am_tag(a):
+    """{score} -> {cls}: 'benign' / 'ambiguous' / 'pathogenic' ('' for a non-number) - the one AlphaMissense class rule for the VMD panel."""
+    try:
+        return {"cls": am_class_key(float(a.get("score")))}
+    except (TypeError, ValueError):
+        return {"cls": ""}
+
+
+@_serve_op("am_clear")
+def _op_am_clear(a):
+    """{uid}: forget the substitution picked on the map (the map window was closed)."""
+    AM_HIGHLIGHT.pop(_arg_uid(a), None)
+    return {"ok": 1}
 
 
 @_serve_op("am_pick")

@@ -18,7 +18,6 @@ const UFVPocket = (() => {
     'use strict';
 
     const AM_AAS = 'ACDEFGHIKLMNPQRSTVWY';
-    const AM_PATH = 0.564;     // AlphaMissense "likely pathogenic" threshold
     const HSE_RADIUS = 13;     // Å — half-sphere-exposure / coordination sphere radius
     const WEIGHT_CUTOFF = 13;  // Å — spatial-weight neighbourhood radius
     const SIGMA = 5;           // Å — Gaussian spatial-weight bandwidth

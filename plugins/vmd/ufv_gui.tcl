@@ -2435,7 +2435,7 @@ proc ::ufv::gui::render_report {pos text} {
             if {$more ne ""} { rput "  $more" muted }
             rput "\n"
         } elseif {[regexp {^AlphaMissense mean:\s*([0-9.]+)(.*)$} $s -> am rest2]} {
-            set tg [expr {$am >= 0.564 ? "amhi" : ($am < 0.34 ? "amlo" : "ammid")}]
+            set tg [::ufv::am::tag $am]
             rput "  AlphaMissense mean " key; rput $am $tg; rput "$rest2\n"
         } elseif {[regexp {^([A-Za-z][A-Za-z -]*?):\s*(.*)$} $s -> k val]} {
             rput "  $k " key; rput "$val\n"
@@ -2979,7 +2979,10 @@ proc ::ufv::gui::render_rich {m pos res} {
             set obs [dg $tb observed]
             set hl [dg $tb highlight]
             $t tag configure ammap -background #ffe082
+            set amcls [dg $tb amcls]
+            set ri -1
             foreach r [dg $tb rows] {
+                incr ri
                 set sub [lindex $r 0]
                 set stg [expr {$sub in $obs ? {tbl b pathogenic} : {tbl}}]
                 if {$hl ne "" && $sub eq $hl} { lappend stg ammap }
@@ -2988,7 +2991,7 @@ proc ::ufv::gui::render_rich {m pos res} {
                 foreach c [lrange $cols 1 end] x [lrange $r 1 end] {
                     set tg tbl
                     if {$c eq "AM" && [string is double -strict $x]} {
-                        set tg [list tbl [expr {$x >= 0.564 ? "amhi" : ($x < 0.34 ? "amlo" : "ammid")}]]
+                        set tg [list tbl [dict get $::ufv::am::tagmap [lindex $amcls $ri]]]
                     }
                     rput "\t" tbl; rput [fmtnum $x] $tg
                 }
@@ -3297,6 +3300,7 @@ proc ::ufv::pae::select {mol i j} {
 # ---------------------------------------------------------------------------------------------
 namespace eval ::ufv::am {
     variable W .ufv_am
+    variable tagmap [dict create benign amlo ambiguous ammid pathogenic amhi {} ammid]   ;# core class key -> report tag
 }
 
 # ufv_am_heatmap ?molid? ?size? ?path?  - size = pixels per residue column; returns {ok n cols w h cw ch path note reason shown ...}
@@ -3330,8 +3334,9 @@ proc ::ufv::am::show {mol uid r} {
     set note [dict get $r note]
     set cw [dict get $r cw]
     set ch [dict get $r ch]
+    bind $W <Destroy> [list ::ufv::am::closed %W $uid]
     return [::ufv::hm::show $W "AlphaMissense - mol $mol ($uid)" [dict get $r path] [dict get $r w] [dict get $r h] \
-        "AlphaMissense (rows: [join [split [dict get $r rows] {}] { }]): blue = likely benign (<[dict get $r benign]), red = likely pathogenic (>=[dict get $r path_min]), outline = observed variant" \
+        "AlphaMissense (rows: [join [split [dict get $r rows] {}] { }]): blue = likely benign (<=[dict get $r benign]), red = likely pathogenic (>[dict get $r path_min]), outline = observed variant" \
         "[dict get $r n] residues[expr {$note ne "" ? " ($note)" : ""}] - click a cell to focus the residue" \
         [list ::ufv::am::click $mol $uid $cw $ch] [split [dict get $r rows] {}] 640]
 }
@@ -3347,6 +3352,13 @@ proc ::ufv::am::click {mol uid cw ch x y} {
     return $r
 }
 
+# The map window was closed: the picked substitution is no longer marked in the report.
+proc ::ufv::am::closed {w uid} {
+    variable W
+    if {$w ne $W} return
+    catch { ::ufv::backend::call am_clear [dict create uid $uid] }
+}
+
 # Focus residue pos (explicit view action): through the panel when it is open (report + zoom), else ufv_report (focus + printed report).
 proc ::ufv::am::focus_residue {mol pos} {
     if {[llength [info commands ::ufv::gui::alive]] && [::ufv::gui::alive]} {
@@ -3355,4 +3367,17 @@ proc ::ufv::am::focus_residue {mol pos} {
     } else {
         ufv_report $pos $mol
     }
+}
+
+# AlphaMissense class tag (amlo / ammid / amhi) of a score: the one rule lives in core (backend op am_tag); cached per score.
+proc ::ufv::am::tag {score} {
+    variable tagc
+    if {![info exists tagc($score)]} {
+        set t ammid
+        if {![catch { ::ufv::backend::call am_tag [dict create score $score] } r]} {
+            set t [dict get $::ufv::am::tagmap [dict get $r cls]]
+        }
+        set tagc($score) $t
+    }
+    return $tagc($score)
 }

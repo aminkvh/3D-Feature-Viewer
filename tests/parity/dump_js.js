@@ -8,7 +8,7 @@ const HM = loadHeatmap();
 const SH = loadShare();
 const PAE_FX = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'P04637_pae_50.json'), 'utf8'));
 const PAE_BETWEEN_INPUTS = [[PAE_FX, 3, 40], [PAE_FX, 40, 3], [PAE_FX, 1, 1], [PAE_FX, 15, 20], [PAE_FX, 0, 5], [PAE_FX, 5, 51], [PAE_FX, 50, 50], [null, 1, 2], [PAE_FX, 1.5, 2]];
-const AM_UNIT_INPUTS = [0, 0.1, 0.34, 0.3401, 0.45, 0.564, 0.5641, 0.8, 1, 1.5, -1, null, NaN];
+const AM_UNIT_INPUTS = [0, 0.1, 0.3399, 0.34, 0.3401, 0.779, 0.78, 0.45, 0.564, 0.5641, 0.8, 1, 1.5, -1, null, NaN];
 const AM_SEQ = 'MKRASQ';
 const AM_MAP_OBJ = { M1A: 0.2, K2R: 0.1, R3H: 0.91, R3A: 0.5, A4A: 0.7, S5W: 0.9999, Q6L: 0.333, K2A: 0.3401 };
 const AM_SHA_INPUTS = [[AM_MAP_OBJ, AM_SEQ], [{}, AM_SEQ], [AM_MAP_OBJ, '']];
@@ -18,7 +18,8 @@ const amSha = (o, seq) => {
     return require('crypto').createHash('sha256').update(b).digest('hex');
 };
 const AM_OV_VARS = [{ position: 3, mutant: 'H', consequenceColor: '#d55e00' }, { position: 3, mutant: 'H', consequenceColor: '#111111' }, { position: 1, mutant: 'M', consequenceColor: '#222222' },
-    { position: 9, mutant: 'A', consequenceColor: '#333333' }, { position: 2, mutant: 'R', consequenceColor: '' }, { position: 5, mutant: '*' }];
+    { position: 9, mutant: 'A', consequenceColor: '#333333' }, { position: 2, mutant: 'R', consequenceColor: '' }, { position: 5, mutant: '*' },
+    { position: 1, mutant: 'DE', consequenceColor: '#444444' }, { position: 4, mutant: 'AC', consequenceColor: '#555555' }, { position: 6, mutant: 'VW', consequenceColor: '#666666' }];
 const AM_CELL_INPUTS = [[6, 2, AM_SEQ], [14, 2, AM_SEQ], [0, 6, AM_SEQ], [20, 0, AM_SEQ], [-1, 0, AM_SEQ], [1.5, 0, AM_SEQ]];
 const PAE_UNIT_INPUTS = [0, 7.5, 15, 22, 30, 31.75, 45, -1, null, NaN];
 const RAMP_INPUTS = [0, 0.05, 0.25, 0.5, 0.731, 0.999, 1, 1.5, -0.2].map(t => [DP.PAE_RAMP, t]).concat([[['#000000', '#ffffff'], 0.5], [['#102030'], 0.7]]);
@@ -104,6 +105,8 @@ console.log(JSON.stringify({
         paeUnit: PAE_UNIT_INPUTS.map(x => [x, DP.paeUnit(x)]),
         amUnit: AM_UNIT_INPUTS.map(x => [x, DP.amUnit(x)]),
         amClass: AM_UNIT_INPUTS.map(x => [x, DP.amClass(x)]),
+        amClassKey: AM_UNIT_INPUTS.map(x => [x, DP.amClassKey(x)]),
+        amBandColor: AM_UNIT_INPUTS.map(x => [x, DP.amBandColor(x)]),
         amMatrixSha: AM_SHA_INPUTS.map(x => [x, amSha(...x)]),
         amOverlay: [[AM_OV_VARS, AM_SEQ]].map(x => [x, DP.amOverlay(...x)]),
         amCell: AM_CELL_INPUTS.map(x => [x, DP.amCell(...x)]),
@@ -116,7 +119,7 @@ console.log(JSON.stringify({
     STATE_LAYERS: SH.LAYERS, STATE_SOURCES: SH.SOURCES, STATE_COLOURS: SH.COLOURS, STATE_MAX_PAYLOAD: SH.MAX_PAYLOAD,
     STATE_NEARBY_RANGE: SH.NEARBY_RANGE, STATE_POCKETQ_RANGE: SH.POCKETQ_RANGE, ANN_AF_TOKENS: SH.AF_TOKENS, ANN_SUB_TOKENS: SH.SUB_TOKENS, ANN_CV_TOKENS: SH.CV_TOKENS,
     PLDDT_FADE_DEFAULT: DP.PLDDT_FADE_DEFAULT, PAE_UNCERTAIN_DEFAULT: DP.PAE_UNCERTAIN_DEFAULT, PAE_RAMP: DP.PAE_RAMP, PAE_RAMP_MAX: DP.PAE_RAMP_MAX,
-    AM_BENIGN_MAX: DP.AM_BENIGN_MAX, AM_PATH_MIN: DP.AM_PATH_MIN, AM_ROWS: DP.AM_ROWS, AM_RAMP: DP.AM_RAMP, AM_NAN_COLOR: DP.AM_NAN_COLOR,
+    AM_BENIGN_MAX: DP.AM_BENIGN_MAX, AM_PATH_MIN: DP.AM_PATH_MIN, AM_HIGH_MIN: DP.AM_HIGH_MIN, AM_BAND_COLORS: DP.AM_BAND_COLORS, AM_ROWS: DP.AM_ROWS, AM_RAMP: DP.AM_RAMP, AM_NAN_COLOR: DP.AM_NAN_COLOR,
     AM_CELL_W: DP.AM_CELL_W, AM_CELL_H: DP.AM_CELL_H, AM_MAX_COLS: DP.AM_MAX_COLS, GNOMAD_MIN_AGREEMENT: DP.GNOMAD_MIN_AGREEMENT, GNOMAD_STATUS_TEXT: DP.GNOMAD_STATUS_TEXT,
     DMS_RAMP: DP.DMS_RAMP, DMS_MIN_AGREEMENT: DP.DMS_MIN_AGREEMENT, DMS_UNCALIBRATED_LABEL: DP.DMS_UNCALIBRATED_LABEL, DMS_CALIBRATED_LABEL: DP.DMS_CALIBRATED_LABEL,
     TOOL_VERSION: DP.TOOL_VERSION, PROVENANCE_SOURCES: DP.PROVENANCE_SOURCES,

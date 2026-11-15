@@ -24,6 +24,8 @@ PARITY = [
     ("PAE_RAMP_MAX", "PAE_RAMP_MAX"),
     ("AM_BENIGN_MAX", "AM_BENIGN_MAX"),
     ("AM_PATH_MIN", "AM_PATH_MIN"),
+    ("AM_HIGH_MIN", "AM_HIGH_MIN"),
+    ("AM_BAND_COLORS", "AM_BAND_COLORS"),
     ("AM_ROWS", "AM_AAS"),
     ("AM_RAMP", "AM_RAMP"),
     ("AM_NAN_COLOR", "AM_NAN_COLOR"),
@@ -50,7 +52,7 @@ PARITY = [
 CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"),
                ("gnomadHgvsp", "_gnomad_parse_hgvsp"), ("gnomadText", "_gnomad_counts_text"),
                ("isLowConfidence", "is_low_confidence"), ("paeBetween", "pae_between"), ("paeUnit", "pae_unit"),
-               ("amUnit", "am_unit"), ("amClass", "am_class"), ("amMatrixSha", "am_matrix_checksum"), ("amOverlay", "am_overlay"), ("amCell", "am_cell"),
+               ("amUnit", "am_unit"), ("amClass", "am_class"), ("amClassKey", "am_class_key"), ("amBandColor", "am_band_color"), ("amMatrixSha", "am_matrix_checksum"), ("amOverlay", "am_overlay"), ("amCell", "am_cell"),
                ("rampRgb", "ramp_rgb"), ("maveOffset", "mave_offset"), ("dmsSummary", "dms_summary"),
                ("provenanceHeader", "provenance_header_text"), ("provenanceUsed", "provenance_used"),
                ("stateUrl", "state_url_or_error")]

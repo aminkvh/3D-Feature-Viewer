@@ -2283,7 +2283,7 @@ const UFVModal = (() => {
     // in the prediction table (s.amHighlight). Observed variants are outlined in their consequence colour.
     function toggleAmPanel() {
         const old = byId('ufv-am-panel');
-        if (old) { old._hm?.destroy(); old.remove(); return; }
+        if (old) { old._hm?.destroy(); old.remove(); UFVState.state.amHighlight = null; return; }
         const wrap = overlayEl.querySelector('.ufv-viewer-wrap');
         const s = UFVState.state;
         if (!wrap || !s.amMap?.size || !s.sequence) return;
@@ -2313,7 +2313,7 @@ const UFVModal = (() => {
         const hm = UFVHeatmap.render(canvas, opts);
         panel._hm = hm;
         const note = L > cols ? ` · showing residues 1–${cols} of ${L}` : '';
-        status.textContent = `${L} residues · blue = likely benign (<${DP.AM_BENIGN_MAX}), red = likely pathogenic (≥${DP.AM_PATH_MIN}) · outline = observed variant · click a cell to focus it${note}`;
+        status.textContent = `${L} residues · blue = likely benign (≤${DP.AM_BENIGN_MAX}), red = likely pathogenic (>${DP.AM_PATH_MIN}) · outline = observed variant · click a cell to focus it${note}`;
         hm.onPick(({ i, j }) => {
             const c = DP.amCell(i, j, seq);
             if (!c) return;
@@ -2607,7 +2607,7 @@ const UFVModal = (() => {
 
     // Predictor / database explanations shown in the Predictions info popover. Each links to its source.
     const PREDICTOR_INFO = [
-        ['AlphaMissense', 'Pathogenicity of a missense substitution (0–1; &gt;0.564 likely pathogenic, &lt;0.34 likely benign).', 'https://alphamissense.hegelab.org'],
+        ['AlphaMissense', `Pathogenicity of a missense substitution (0–1; &gt;${DataProcessor.AM_PATH_MIN} likely pathogenic, &le;${DataProcessor.AM_BENIGN_MAX} likely benign).`, 'https://alphamissense.hegelab.org'],
         ['EVE', 'Evolutionary model of Variant Effect — unsupervised, from sequence alignments (0–1, higher = more pathogenic).', 'https://evemodel.org'],
         ['CADD', 'Combined Annotation-Dependent Depletion — a phred-scaled deleteriousness score (&gt;20 ≈ top 1% most deleterious genome-wide, &gt;30 ≈ top 0.1%). Genomic, so it covers only substitutions reachable by a single nucleotide change.', 'https://cadd.gs.washington.edu'],
         ['ESM-1b', 'Protein language-model pathogenicity score for the substitution; lower (more negative) = more pathogenic. Scores every missense substitution.', 'https://github.com/facebookresearch/esm'],
@@ -3032,7 +3032,7 @@ const UFVModal = (() => {
             plddt: [['#ff7d45', '<50'], ['#ffdb13', '50–70'], ['#65cbf3', '70–90'], ['#0053d6', '>90 pLDDT']],
             hotspots: [['#b9c2cf', 'Not enriched'], ['#ffa726', 'Weak'], ['#e64a19', 'Moderate'], ['#b71c1c', 'Strong hotspot']],
             distantContacts: [['#b9c2cf', 'Low centrality'], ['#ab47bc', 'Moderate'], ['#6a1b9a', 'High centrality']],
-            alphaMissense: [['#3d85c8', 'Likely benign (<0.34)'], ['#b9c2cf', 'Ambiguous (0.34–0.564)'], ['#e06666', 'Likely pathogenic (0.564–0.78)'], ['#b71c1c', 'Pathogenic (>0.78)']],
+            alphaMissense: (() => { const D = DataProcessor, B = D.AM_BAND_COLORS; return [[B.benign, `Likely benign (≤${D.AM_BENIGN_MAX})`], [B.ambiguous, `Ambiguous (${D.AM_BENIGN_MAX}–${D.AM_PATH_MIN})`], [B.pathogenic, `Likely pathogenic (${D.AM_PATH_MIN}–${D.AM_HIGH_MIN})`], [B.high, `Pathogenic (≥${D.AM_HIGH_MIN})`]]; })(),
             residueBurden: [['#b9c2cf', 'Not recurrent'], ['#e65100', 'Recurrent phenotype']],
             prism: [['#00897b', 'Buried cluster'], ['#8e24aa', 'Exposed site'], ['#b9c2cf', 'Not significant']],
         };
@@ -3643,7 +3643,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
             const predToggle = document.createElement('button');
             predToggle.className = 'ufv-am-toggle';
             const avg = amEntries.length ? amEntries.reduce((a, e) => a + e.am, 0) / amEntries.length : null;
-            const avgColor = avg == null ? '' : avg >= 0.564 ? '#ef5350' : avg >= 0.34 ? '#ffa726' : '#66bb6a';
+            const avgColor = avg == null ? '' : { pathogenic: '#ef5350', ambiguous: '#ffa726', benign: '#66bb6a' }[DataProcessor.amClassKey(avg)];
             predToggle.innerHTML = `<span class="ufv-am-hdr-left">Predictions</span><span class="ufv-am-hdr-right">${avg != null ? `<span class="ufv-am-avg" style="color:${avgColor}" title="AlphaMissense mean">${avg.toFixed(3)}</span>` : ''}<span class="ufv-am-arrow">▾</span></span>`;
             predToggle.querySelector('.ufv-am-hdr-left').appendChild(makeInfoIcon('Variant-effect predictors', PREDICTOR_INFO));
             const predBody = document.createElement('div');
@@ -3683,7 +3683,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         return out;
     }
 
-    const amColor = sc => sc >= 0.564 ? '#e53935' : sc >= 0.34 ? '#fb8c00' : '#43a047';
+    const amColor = sc => ({ pathogenic: '#e53935', ambiguous: '#fb8c00', benign: '#43a047' }[DataProcessor.amClassKey(sc)] || '');
 
     // Binding-pocket info as a collapsible "Pocket" section (matching the Predictions/Proximity sections),
     // rendered ABOVE the Predictions dropdown — not a dangling labelled row. Only appears when ProtVar flags

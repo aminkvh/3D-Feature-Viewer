@@ -694,8 +694,11 @@ const DataProcessor = {
     },
 
     // ---- AlphaMissense map (20 amino acids x residues): one definition, mirrored by AM_* / am_* in plugins/ufv_core.py ----
-    AM_BENIGN_MAX: 0.34,       // score < this: likely benign
-    AM_PATH_MIN: 0.564,        // score >= this: likely pathogenic (between the two: ambiguous)
+    // AlphaMissense classes (Cheng et al. 2023), checked against the AFDB am_class column of P04637 (0 disagreements in 7467 rows):
+    AM_BENIGN_MAX: 0.34,       // score <= this: likely benign
+    AM_PATH_MIN: 0.564,        // score > this: likely pathogenic (between the two: ambiguous)
+    AM_HIGH_MIN: 0.78,         // score >= this: the extra "high" band of the 3D colouring / legend
+    AM_BAND_COLORS: { benign: '#3d85c8', ambiguous: '#b9c2cf', pathogenic: '#e06666', high: '#b71c1c' },   // 3D colouring bands (position mean)
     AM_ROWS: 'ACDEFGHIKLMNPQRSTVWY',
     // Ramp stops are evenly spaced; amUnit() maps the score so that 0.34 sits at 0.25 and 0.564 at 0.75.
     AM_RAMP: ['#3d85c8', '#3d85c8', '#b9c2cf', '#e06666', '#b71c1c'],
@@ -713,10 +716,20 @@ const DataProcessor = {
         return Math.min(1, 0.75 + (s - hi) / (1 - hi) * 0.25);
     },
 
-    /** 'likely benign' (< AM_BENIGN_MAX), 'likely pathogenic' (>= AM_PATH_MIN), else 'ambiguous'; '' when the score is not finite. */
-    amClass(s) {
+    /** The one class rule: 'benign' (s <= AM_BENIGN_MAX), 'pathogenic' (s > AM_PATH_MIN), else 'ambiguous'; '' when not finite. */
+    amClassKey(s) {
         if (typeof s !== 'number' || !Number.isFinite(s)) return '';
-        return s < DataProcessor.AM_BENIGN_MAX ? 'likely benign' : s >= DataProcessor.AM_PATH_MIN ? 'likely pathogenic' : 'ambiguous';
+        return s <= DataProcessor.AM_BENIGN_MAX ? 'benign' : s > DataProcessor.AM_PATH_MIN ? 'pathogenic' : 'ambiguous';
+    },
+    amClass(s) {
+        const k = DataProcessor.amClassKey(s);
+        return k ? { benign: 'likely benign', pathogenic: 'likely pathogenic', ambiguous: 'ambiguous' }[k] : '';
+    },
+    /** 3D colouring band colour of a (position-mean) score: high (>= AM_HIGH_MIN) / pathogenic / ambiguous / benign; '' if not finite. */
+    amBandColor(s) {
+        const k = DataProcessor.amClassKey(s);
+        if (!k) return '';
+        return DataProcessor.AM_BAND_COLORS[k === 'pathogenic' && s >= DataProcessor.AM_HIGH_MIN ? 'high' : k];
     },
 
     /** Position x substitution matrix: rows = AM_ROWS, columns = residues 1..L, row-major Float32Array(20 * L).
@@ -742,7 +755,7 @@ const DataProcessor = {
     amOverlay(variants, sequence) {
         const rows = DataProcessor.AM_ROWS, L = (sequence || '').length, seen = new Set(), out = [];
         for (const v of variants || []) {
-            const i = rows.indexOf(v.mutant), j = v.position - 1;
+            const i = typeof v.mutant === 'string' && v.mutant.length === 1 ? rows.indexOf(v.mutant) : -1, j = v.position - 1;
             if (i < 0 || !Number.isInteger(j) || j < 0 || j >= L || sequence[j] === v.mutant) continue;
             if (seen.has(i * L + j)) continue;
             seen.add(i * L + j);

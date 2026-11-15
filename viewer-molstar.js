@@ -530,7 +530,7 @@ const MolstarViewer = (() => {
         this._applyTierColoring(context.distantContacts, context.distantContactsByChain, { strong: '#6a1b9a', moderate: '#ab47bc' }, base);
       } else if (mode === 'alphaMissense') {
         this.viewer.setStyle({}, { cartoon: { ...base, color: '#b9c2cf' } });
-        (context.alphaMissense || new Map()).forEach((d, pos) => { const avg = d.avg; const color = avg >= 0.78 ? '#b71c1c' : avg >= 0.564 ? '#e06666' : avg >= 0.34 ? '#b9c2cf' : '#3d85c8'; this.allChainsAddStyle(pos, { cartoon: { ...base, color } }); });
+        (context.alphaMissense || new Map()).forEach((d, pos) => { const avg = d.avg; const color = DataProcessor.amBandColor(avg) || '#b9c2cf'; this.allChainsAddStyle(pos, { cartoon: { ...base, color } }); });
       } else if (mode === 'dms') {
         this.viewer.setStyle({}, { cartoon: { ...base, color: '#b9c2cf' } });   // residues without a score
         (context.dmsColours || new Map()).forEach((color, pos) => this.allChainsAddStyle(pos, { cartoon: { ...base, color } }));
