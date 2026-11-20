@@ -3059,6 +3059,37 @@ def ramp_rgb(stops, t):
     return [int(_math.floor(a[c] + (b[c] - a[c]) * f + 0.5)) for c in range(3)]
 
 
+# ---- sequence strip: shared marking rules (mirror of data.js seqMarks / seqTextColour) ----------------------------
+BFACTOR_RAMP = ["#313695", "#f7f7f7", "#d73027"]       # B-factor colouring ramp (blue low .. red high)
+BFACTOR_MAX = 100
+SEQ_MARK_COLOURS = {"variant": "#ef5350", "ptm": "#ffab40", "nearby": "#7b1fa2", "missing_bg": "#eceff1", "missing_fg": "#b0bec5"}
+
+
+def seq_marks(seq_len, covered, ptm_pos, var_pos, shown_pos, nearby_pos, selected, faded_pos, whole=False):
+    """Per-residue flags for the sequence strip: index i = position i+1; positions outside 1..seq_len are ignored.
+    covered=None or whole=True (a whole-protein model) = nothing missing."""
+    def inset(vals):
+        return {int(v) for v in (vals or []) if v is not None and 1 <= v <= seq_len}
+    cov = None if (covered is None or whole) else inset(covered)
+    ptm, var, shown, near, fade = inset(ptm_pos), inset(var_pos), inset(shown_pos), inset(nearby_pos), inset(faded_pos)
+    return [{"missing": cov is not None and p not in cov, "ptm": p in ptm, "variant": p in var, "shown": p in shown,
+             "nearby": p in near, "selected": p == selected, "faded": p in fade} for p in range(1, seq_len + 1)]
+
+
+def seq_text_colour(colour):
+    """Letter colour on a residue cell: white on dark fills, near-black on light (WCAG relative luminance < 0.45)."""
+    import re
+    s = str(colour).strip()
+    m = re.match(r"^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$", s)
+    if m:
+        rgb = [int(g, 16) for g in m.groups()]
+    else:
+        m = re.match(r"^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$", s, re.I)
+        rgb = [int(g) for g in m.groups()] if m else [0, 0, 0]
+    lin = [(c / 255.0) / 12.92 if c / 255.0 <= 0.03928 else (((c / 255.0) + 0.055) / 1.055) ** 2.4 for c in rgb]
+    return "#ffffff" if 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2] < 0.45 else "#111827"
+
+
 def _png_chunk(typ, body):
     import struct
     import zlib
@@ -5033,6 +5064,21 @@ def _js_round1(frac):
     return _math.floor(frac * 1000 + 0.5) / 10.0
 
 
+def structure_cov_pct(modelled, mapped, seqlen):
+    """Coverage % for the structure list (mirror of data.js structureCoveragePct). RCSB's modelled-residue count is
+    per chain, so a chimeric chain also counts its fusion partner: cap it by the residues mapped to this protein
+    (`mapped` = [(uniprot_start, uniprot_end)], each residue once) and by the sequence length."""
+    if not seqlen or not modelled or modelled <= 0:
+        return 0
+    n = modelled
+    if mapped:
+        seen = set()
+        for a, b in mapped:
+            seen.update(range(a, min(b, seqlen) + 1))
+        n = min(n, len(seen))
+    return _js_round1(min(n, seqlen) / float(seqlen))
+
+
 def _js_num(x):
     """Number formatted like a JS template literal: 100 -> '100', 93.9 -> '93.9', 3.26 -> '3.26'."""
     try:
@@ -5279,7 +5325,7 @@ def _experimental_structures(uid, seqlen=0):
         for r in by_pdb[pid]:
             ch = r["chainId"]
             mc = (info.get("modelled") or {}).get(ch)
-            cov = _js_round1(mc / float(seqlen)) if (seqlen and mc) else r["cov"]
+            cov = structure_cov_pct(mc, [r["u"]], seqlen) if (seqlen and mc) else r["cov"]
             rng = "%d-%d" % r["u"]
             if merged is None:
                 merged = {"key": pid, "source": "PDB", "url": PDBe_PDB.format(pid.lower()),
@@ -10994,6 +11040,69 @@ def _op_pae(a):
     with open(path, "wb") as fh:
         fh.write(pae_png(pae, size))
     return {"ok": 1, "n": pae["n"], "path": path, "size": size, "thr": PAE_UNCERTAIN_DEFAULT, "max": PAE_RAMP_MAX, "reason": ""}
+
+
+@_serve_op("bfactor_ramp")
+def _op_bfactor_ramp(a):
+    """{n?} -> [hex] * n (default 1024): BFACTOR_RAMP sampled at n evenly spaced points (ramp_rgb, entry i = i / (n-1)),
+    the colours the VMD plugin writes into its colour scale (ids 33 .. 33+n-1) for the B-factor gradient (scale method
+    UFVBFACTOR, see vmd/ufv_palette.tcl)."""
+    n = max(2, min(4096, int(a.get("n") or 1024)))
+    return ["#%02x%02x%02x" % tuple(ramp_rgb(BFACTOR_RAMP, i / (n - 1))) for i in range(n)]
+
+
+def _seq_pos_arg(v):
+    """Positions argument from the VMD plugin: int, list, or text of tokens "a" / "a-b" joined by + , or spaces."""
+    if v is None or v == "":
+        return []
+    if isinstance(v, (int, float)):
+        return [int(v)]
+    if isinstance(v, (list, tuple)):
+        out = []
+        for x in v:
+            out.extend(_seq_pos_arg(x))
+        return out
+    out = []
+    for tok in re.split(r"[+,\s]+", str(v).strip()):
+        if not tok:
+            continue
+        a, _, b = tok.partition("-")
+        if b:
+            out.extend(range(int(a), int(b) + 1))
+        else:
+            out.append(int(a))
+    return out
+
+
+_SEQ_MARK_BITS = (("missing", 1), ("ptm", 2), ("variant", 4), ("shown", 8), ("nearby", 16), ("selected", 32), ("faded", 64))
+
+
+@_serve_op("seq_marks")
+def _op_seq_marks(a):
+    """VMD sequence strip: {n, tracks, ptm, variant, shown, nearby, selected, faded, bgs} -> {flags, fg, colours}.
+    tracks = one covered-positions text per strip track ("*" = whole protein: nothing missing); the position arguments
+    are texts like "1-5+9" (see _seq_pos_arg). flags = per track, per position (index i = position i+1) a bit mask of
+    seq_marks: missing 1, ptm 2, variant 4, shown 8, nearby 16, selected 32, faded 64. fg = {bg: seq_text_colour(bg)}
+    for the given cell colours, colours = SEQ_MARK_COLOURS."""
+    n = max(0, int(a.get("n") or 0))
+    pos = {k: _seq_pos_arg(a.get(k)) for k in ("ptm", "variant", "shown", "nearby", "faded")}
+    sel = a.get("selected")
+    sel = int(sel) if sel not in (None, "") else None
+    tracks = a.get("tracks")
+    if tracks in (None, ""):
+        tracks = ["*"]
+    elif not isinstance(tracks, list):
+        tracks = [tracks]
+    flags = []
+    for cov in tracks:
+        whole = cov in (None, "*")
+        marks = seq_marks(n, None if whole else _seq_pos_arg(cov), pos["ptm"], pos["variant"], pos["shown"],
+                          pos["nearby"], sel, pos["faded"], whole=whole)
+        flags.append([sum(bit for key, bit in _SEQ_MARK_BITS if m[key]) for m in marks])
+    bgs = a.get("bgs") or []
+    if not isinstance(bgs, list):
+        bgs = str(bgs).split()
+    return {"flags": flags, "fg": {b: seq_text_colour(b) for b in bgs}, "colours": dict(SEQ_MARK_COLOURS)}
 
 
 @_serve_op("am_heatmap")

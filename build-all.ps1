@@ -15,7 +15,7 @@ $version = (Get-Content (Join-Path $root 'manifest.json') | ConvertFrom-Json).ve
 $files = @(
   'data.js', 'api.js', 'state.js', 'export.js', 'analysis.js', 'heatmap.js', 'share.js', 'algorithms.js',
   'viewer-molstar.js', 'modal.js', 'injector.js', 'content.js',
-  'content.css', 'viewer-frame.html', 'viewer-frame.js', 'pocket-worker.js',
+  'content.css', 'viewer-frame.html', 'viewer-frame.js', 'xr-stub.js', 'pocket-worker.js',
   'options.html', 'options.js', 'LICENSE'
 )
 

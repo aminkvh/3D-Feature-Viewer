@@ -34,7 +34,7 @@ namespace eval ::ufv {
 # Status / hooks (Tk-free: the GUI subscribes with ::ufv::hook add status <cmd>)
 # ---------------------------------------------------------------------------------------------
 # Events: status {msg}, fetched {uid}, loaded {molid key}, mapped {molid}, layers {molid}, cartoon {molid mode},
-#         report {pos text}, tiers {molid}. Handlers are called as {*}$cmd {*}$args; errors are reported, not raised.
+#         report {pos text}, tiers {molid}, confidence {molid}. Handlers are called as {*}$cmd {*}$args; errors are reported, not raised.
 proc ::ufv::hook {op event {cmd ""}} {
     variable hooks
     switch -- $op {
@@ -594,6 +594,8 @@ proc ::ufv::cartoon::plain {mol} {
 
 # Categorical mode: hexgroups {hex {UniProt positions}} -> per-colour cartoon reps (layer cart:<mode>);
 # the base rep shows the remaining residues in basehex (or the neutral colour).
+# The applied groups are kept in the state ({cartoon groups} = {{colour-id chain positions} ..}, chain "" = every
+# mapped chain: hexgroups are chain-agnostic) for the sequence strip's colour read-back (ufv_seq.tcl).
 # Re-selecting an already built mode with the same data only shows it (fast path).
 proc ::ufv::cartoon::categorical {mol mode hexgroups {basehex ""} {rebuild ""}} {
     ::ufv::palette::scale_release $mol           ;# categorical modes use colour ids, not the scale
@@ -601,11 +603,13 @@ proc ::ufv::cartoon::categorical {mol mode hexgroups {basehex ""} {rebuild ""}} 
         set b [base_idx $mol]
         _hide_modes $mol $mode
         set groups {}
+        set applied {}
         set covered {}
         dict for {cid pos} [::ufv::palette::group $hexgroups] {
             set s [::ufv::map::sel $mol $pos]
             if {$s eq ""} continue
             lappend groups [list $cid $s]
+            lappend applied [list $cid "" $pos]
             lappend covered "($s)"
         }
         ::ufv::layers::define $mol "cart:$mode" $groups -style $::ufv::cartoon::style -kind cartoon -rebuild $rebuild
@@ -614,8 +618,8 @@ proc ::ufv::cartoon::categorical {mol mode hexgroups {basehex ""} {rebuild ""}} 
         mol modcolor $b $mol ColorID [expr {$basehex ne "" ? [::ufv::palette::id $basehex] : [::ufv::palette::base]}]
         mol showrep $mol $b 1
     }
-    ::ufv::st::put $mol cartoon [dict create mode $mode kind categorical basesel $bsel basehex $basehex]
-    ::ufv::st::put $mol [list modes $mode] [dict create basesel $bsel basehex $basehex]
+    ::ufv::st::put $mol cartoon [dict create mode $mode kind categorical basesel $bsel basehex $basehex groups $applied]
+    ::ufv::st::put $mol [list modes $mode] [dict create basesel $bsel basehex $basehex groups $applied]
     ::ufv::emit cartoon $mol $mode
     return [llength $groups]
 }

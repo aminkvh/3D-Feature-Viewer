@@ -112,3 +112,24 @@ assert.deepStrictEqual(S.queryToFacets('foo cat:ptm', DP).ignored, ['foo', 'cat:
 assert.strictEqual(S.facetsToQuery({ cv: new Set(f.cv), af: new Set(f.af), sub: new Set(f.sub), plddt: f.plddt }, DP), 'af:ultrarare|rare sub:stop cv:2+ plddt:<70');
 assert.strictEqual(S.facetsToQuery({ cv: new Set(Object.keys(DP.CLINVAR_CATEGORIES)), af: null, sub: null, plddt: null }, DP), '');
 console.log('share.test.js OK');
+
+// A link opened at page load must not build the Variant window before injector.js has read the page's disease
+// headings (UFVState.state.scrapedDiseases): the window would list every EBI disease (794 variants instead of 472).
+{
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'modal.js'), 'utf8');
+    const fn = src.match(/async function _waitForDiseaseScrape\(timeoutMs\) \{[\s\S]*?\n    \}/);
+    assert.ok(fn, 'modal.js defines _waitForDiseaseScrape');
+    assert.ok(/if \(mode === 'variant'\) await _waitForDiseaseScrape\(\d+\);\s*await open\(mode\);/.test(src), 'openShared waits before opening the Variant window');
+    // fake clock + state; `fill` runs on each poll (the injector reading the page while we wait)
+    const mk = (state, fill) => { let now = 0; return new Function('UFVState', 'Date', 'setTimeout', `${fn[0]}\nreturn _waitForDiseaseScrape;`)(
+        { state }, { now: () => now }, (cb, ms) => { now += ms; fill(); cb(); }); };
+    (async () => {
+        let polls = 0;
+        const st = { scrapedDiseases: [] };   // the Variant button may already exist with an empty first read
+        assert.strictEqual(await mk(st, () => { if (++polls === 3) st.scrapedDiseases = [{ id: 'DI-1', label: 'LFS' }]; })(8000), true, 'resolves once diseases were read');
+        assert.strictEqual(polls, 3);
+        assert.strictEqual(await mk({ scrapedDiseases: [] }, () => {})(1000), false, 'gives up after the timeout (entry without disease headings)');
+        assert.strictEqual(await mk({ scrapedDiseases: [{ id: 'x', label: 'y' }] }, () => { throw new Error('no poll needed'); })(1000), true);
+        console.log('share.test.js wait OK');
+    })().catch(e => { console.error(e); process.exit(1); });
+}

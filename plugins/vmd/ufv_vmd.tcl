@@ -17,6 +17,7 @@
 #   ufv_commands.tcl  the ufv_* commands ported onto the foundation                (foundation -> features)
 #   ufv_features.tcl  new annotation features                                       (features agent)
 #   ufv_traj.tcl      trajectory analyses                                           (trajectory agent)
+#   ufv_seq.tcl       sequence strip model: per-residue colour read-back             (features)
 #   ufv_gui.tcl       Tk panel                                                      (GUI agent)
 #
 # Startup cost: when this file is sourced by the user's vmd.rc (the install snippet sets ::ufv_dir), only a
@@ -29,7 +30,7 @@ namespace eval ::ufv {
     variable version 2.3.0
     # (file normalize costs ~1 ms per call on Windows: only for a relative path here, else in load_all)
     variable dir [file dirname [expr {[file pathtype [info script]] eq "absolute" ? [file join [info script]] : [file normalize [info script]]}]]
-    variable modules {ufv_backend ufv_palette ufv_layers ufv_commands ufv_features ufv_traj ufv_gui}
+    variable modules {ufv_backend ufv_palette ufv_layers ufv_commands ufv_features ufv_traj ufv_seq ufv_gui}
     # global commands that exist before the modules are loaded (stubs; the first call loads everything)
     variable stubs {ufv_align ufv_alphamissense ufv_am_heatmap ufv_backend ufv_bfactor ufv_binding ufv_burden ufv_cartoon
         ufv_chain ufv_chainmap ufv_chimera ufv_clear ufv_clinvar ufv_confidence ufv_contacthubs ufv_core ufv_csv ufv_custom ufv_diseases

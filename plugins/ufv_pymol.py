@@ -2209,9 +2209,16 @@ _PAE_DLG = {}       # object -> open PAE dialog (kept alive; one per object)
 
 
 def _pae_qt_window():
-    """PyMOL's Qt main window, or None (headless -c / no Qt)."""
+    """PyMOL's Qt main window, or None (headless -c / no Qt). cmd.get_qtwindow only exists in newer PyMOL; PyMOL 2.x
+    (e.g. Edu PyMOL 2.x) has pymol.gui.get_qtwindow."""
+    fn = getattr(cmd, "get_qtwindow", None)
+    if fn is None:
+        try:
+            from pymol.gui import get_qtwindow as fn
+        except Exception:
+            return None
     try:
-        return cmd.get_qtwindow()
+        return fn()
     except Exception:
         return None
 
@@ -2281,8 +2288,10 @@ def _hm_dialog(store, key, title, png, w, h, header, status0, on_click, row_labe
             lb.setStyleSheet("font-size: 8px;")
             cl.addWidget(lb)
         cl.addStretch(1)
+        col.setFixedWidth(col.sizeHint().width())       # letters hug the image; a wider header must not widen this column
         hl.addWidget(col, 0, QtCore.Qt.AlignTop)
         hl.addWidget(body)
+        hl.addStretch(1)                                # spare width goes after the image
         body = box
     lay.addWidget(body)
     lay.addWidget(status)
@@ -3671,6 +3680,7 @@ def ufv_clear(obj=None):
         _DIMMED.discard(obj)
     if obj:
         cmd.color("gray80", "(%s) and polymer" % obj)   # keep ligand colours intact
+    _notify_layers()                      # a recolour: open panels re-read the cartoon (Sequence strip colours)
     print("[UFV] cleared UFV overlays on %s." % obj)
 
 
@@ -3814,6 +3824,7 @@ def ufv_chimera(obj=None):
                   space={"_m": {k: idx for k in keys}})
         cmd.recolor(obj)
     _CARTOON_LAYER[obj] = "chimera"
+    _notify_layers()                      # a recolour: open panels re-read the cartoon (Sequence strip colours)
     orgs = mp.get("organisms") or []
     print("[UFV] %s: %d residue(s) of chain(s) %s have no %s mapping (blue-grey)%s."
           % (obj, len(keys), ",".join(sorted({k[0] for k in keys})), mp.get("uid", "UniProt"),
@@ -5291,6 +5302,428 @@ def _ufv_make_traj_panel(panel):
 
 
 # ----------------------------------------------------------------------------------------------
+# Sequence strip (the panel's Sequence section). Each letter carries the colour its residue has in 3D RIGHT NOW,
+# read back from PyMOL (the CA atom colour the cartoon takes, or a cartoon_color setting) - never recomputed from
+# a colouring rule - plus the marks of core seq_marks (shared with the extension and VMD).
+# ----------------------------------------------------------------------------------------------
+def _pymol_colour_hex(v, memo=None):
+    """'#rrggbb' of a colour as cmd.iterate reports it: a colour index (named / indexed colour, or 0x40RRGGBB =
+    direct RGB) or an (r, g, b) tuple in 0..1 (an object-level cartoon_color in PyMOL 3.x); None when unset or
+    special (negative indices: default / atomic / ...)."""
+    if v is None:
+        return None
+    if isinstance(v, (tuple, list)):
+        if len(v) != 3:
+            return None
+        try:
+            return "#%02x%02x%02x" % tuple(max(0, min(255, int(float(c) * 255 + 0.5))) for c in v)
+        except (TypeError, ValueError):
+            return None
+    try:
+        idx = int(v)
+    except (TypeError, ValueError):
+        return None
+    if memo is not None and idx in memo:
+        return memo[idx]
+    if idx < 0:
+        out = None
+    elif (idx & 0xC0000000) == 0x40000000:          # PyMOL cColor_TRGB_Bits: 0x40RRGGBB is the RGB itself
+        out = "#%06x" % (idx & 0xFFFFFF)
+    else:
+        try:
+            t = cmd.get_color_tuple(idx)
+        except Exception:
+            t = None
+        out = _pymol_colour_hex(tuple(t)) if t else None
+    if memo is not None:
+        memo[idx] = out
+    return out
+
+
+def _seq_colours(obj, grey="#cecece"):
+    """{chain: {uniPos: '#rrggbb'}} - the colour each mapped residue of `obj` shows in 3D: its CA atom's colour
+    (the cartoon's colour), or its cartoon_color setting when one is set. Residues without a UniProt position are
+    left out; alt-loc copies: the first CA wins (as _ca_geometry). One iterate over the CA atoms, one
+    get_color_tuple per distinct index. An unreadable colour shows as the plugin's neutral grey (gray80)."""
+    found = {}         # an assignment, not an expression: PyMOL echoes an iterate expression's value per atom
+    sel = "(%s) and name CA and polymer" % obj
+    try:
+        cmd.iterate(sel, "c[(chain, resv)] = c.get((chain, resv)) or (color, s.cartoon_color)", space={"c": found})
+    except Exception:
+        found = {}
+        try:        # a PyMOL without per-atom settings in iterate (`s.`): the atom colour alone
+            cmd.iterate(sel, "c[(chain, resv)] = c.get((chain, resv)) or (color, None)", space={"c": found})
+        except Exception:
+            return {}
+    memo, hexes, out = {}, {}, {}
+    for g in _ca_geometry(obj):                       # model order: the strip's chain order
+        pos = g.get("uniPos")
+        if pos is None:
+            continue
+        v = found.get((g["chain"], g["resi"]))
+        if v is None:
+            continue
+        try:
+            hx = hexes.get(v)
+        except TypeError:                             # an unhashable setting value
+            hx, v = None, (v[0], tuple(v[1]))
+        if hx is None:
+            col, cc = v
+            hx = hexes[v] = (_pymol_colour_hex(cc, memo) if cc is not None else None)                 or _pymol_colour_hex(col, memo) or grey
+        out.setdefault(g["chain"], {}).setdefault(pos, hx)
+    return out
+
+
+def _seq_base_grey():
+    """The plugin's neutral cartoon colour (gray80) as PyMOL shows it - the strip's colour without a structure."""
+    try:
+        return _pymol_colour_hex(tuple(cmd.get_color_tuple("gray80"))) or "#cecece"
+    except Exception:
+        return "#cecece"
+
+
+def _seq_blend(fg, bg, t=0.55):
+    """A faded (low-confidence) letter: its text colour 55 % of the way toward the cell colour (as the VMD strip)."""
+    a = [int(fg[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(bg[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02x%02x%02x" % tuple(int(x + (y - x) * t + 0.5) for x, y in zip(a, b))
+
+
+def _seq_tracks(seq, colours, ptm_pos, var_pos, shown_pos, nearby_pos, selected, faded_pos, sel_chain=None,
+                base="#cecece", cache=None):
+    """Strip model: [{"chain", "letters": [{"aa", "pos", "bg", "fg", "marks"}]}], one track per chain of `colours`
+    ({chain: {pos: hex}}, model order); no colours (no structure) = one track (chain None), every letter in `base`,
+    nothing missing. Marks (frozenset of missing / ptm / variant / shown / nearby / selected / faded) come from core
+    seq_marks; a position with no colour on a chain is missing (#eceff1 / #b0bec5). sel_chain: the selection came from
+    a click on that chain's letter - selected / nearby are marked on that track only.
+    cache (a dict kept by the caller): per chain the last flags + letters; when the sequence and the chain's colours
+    are the same objects as last time, only the letters whose seq_marks flags changed are rebuilt (a focus click on
+    titin rebuilds a handful of letters, not 2 x 34,350)."""
+    n = len(seq)
+    mc = SEQ_MARK_COLOURS
+    specs = [(c, d) for c, d in (colours or {}).items() if d] or [(None, None)]
+    styles = {}         # (flags, cell colour) -> (bg, fg, marks): a few dozen distinct styles per strip
+
+    def letter(i, f, col):
+        k = tuple(f.values())
+        miss = f["missing"]
+        bg = mc["missing_bg"] if miss else (base if col is None else col[i + 1])
+        st = styles.get((k, bg))
+        if st is None:
+            marks = frozenset(m for m, on in f.items() if on)
+            if miss:
+                st = (bg, mc["missing_fg"], marks)
+            else:
+                fg = seq_text_colour(bg)
+                st = (bg, _seq_blend(fg, bg) if f["faded"] else fg, marks)
+            styles[(k, bg)] = st
+        return {"aa": seq[i], "pos": i + 1, "bg": st[0], "fg": st[1], "marks": st[2]}
+
+    tracks = []
+    for ch, col in specs:
+        only = sel_chain is not None and ch != sel_chain
+        flags = seq_marks(n, None if col is None else list(col), ptm_pos, var_pos, shown_pos,
+                          () if only else nearby_pos, None if only else selected, faded_pos)
+        old = cache.get(ch) if cache is not None else None
+        if old is not None and old[0] is seq and old[1] is col and old[2] == base:
+            oflags, letters = old[3], list(old[4])
+            for i, f in enumerate(flags):
+                if f != oflags[i]:
+                    letters[i] = letter(i, f, col)
+        else:
+            letters = [letter(i, f, col) for i, f in enumerate(flags)]
+        if cache is not None:
+            cache[ch] = (seq, col, base, flags, letters)
+        tracks.append({"chain": ch, "letters": letters})
+    if cache is not None:
+        for ch in [c for c in cache if c not in {t["chain"] for t in tracks}]:
+            del cache[ch]
+    return tracks
+
+
+def _seq_obj_matches(obj, uid):
+    """False when `obj` was loaded / mapped for another accession than `uid` (the panel fetched a new protein
+    while the old protein's object is still active): the strip then shows the sequence without a structure."""
+    owner = (_STATE.get("obj_uid") or {}).get(obj)
+    return not owner or str(owner).upper() == str(uid or "").upper()
+
+
+def _seq_strip_model(obj, uid, ui_sel=None, click=None, colours=None, cache=None, faded=None):
+    """Strip tracks for accession `uid` on structure `obj` (None / not loaded: the sequence in neutral grey).
+    Selected + nearby: obj's residue focus (a ligand focus: its pocket as nearby), else `ui_sel` (the panel's
+    reported residue). Shown = the drawn marker layers, faded = the live confidence fade. `colours`: the cached
+    read-back ({chain: {pos: hex}}; None = read now). `click` = (obj, chain, pos) of the last strip click: when it is
+    the current selection, its marks go on that chain's track only. cache: see _seq_tracks. faded: the cached
+    _faded_set(obj) (None = read now). [] when the accession is not fetched."""
+    ann = _CACHE.get((uid or "").upper()) if uid else None
+    seq = (ann or {}).get("sequence") or ""
+    if not seq:
+        return []
+    has = bool(obj) and obj in _object_set() and _seq_obj_matches(obj, uid)
+    sel, near = None, []
+    if has:
+        f = _FOCUS_SHOWN.get(obj) or {}
+        if f.get("ligand"):
+            near = list(f.get("near") or [])
+        elif f.get("pos") is not None:
+            sel = int(f["pos"])
+            if f.get("nb"):
+                try:
+                    near = [p for p in _near_from_selection(obj, f["nb"])[0] if p != sel]
+                except Exception:
+                    near = []
+    if sel is None and ui_sel is not None:
+        sel = int(ui_sel)
+    shown = _displayed_positions(obj) if has else []
+    faded = (faded if faded is not None else _faded_set(obj)) if has else ()
+    cols = (colours if colours is not None else _seq_colours(obj)) if has else {}
+    sel_chain = None
+    if click and sel is not None and click[0] == obj and click[2] == sel and click[1] in cols:
+        sel_chain = click[1]
+    ptm = [p.get("position") for p in ann.get("ptms") or []]
+    var = [v.get("position") for v in ann.get("variants") or []]
+    return _seq_tracks(seq, cols, ptm, var, shown, near, sel, faded, sel_chain, _seq_base_grey(), cache)
+
+
+def _build_seq_strip_class(QtWidgets, QtCore, QtGui):
+    """-> _SeqStrip: the Sequence section's painted letter grid (one track per chain, a "Chain X" row before each
+    when there are several), inside its own fixed-height QScrollArea (`.area`, 4 rows high; the box never changes
+    size). Only the rows in view are painted. Cell size from the font metrics of a monospace font at the panel's
+    text size (follows display scaling). set_tracks(tracks) redraws; a press on a clickable letter calls
+    on_click(pos, chain) (a plain attribute, no Qt signal)."""
+
+    class _SeqStrip(QtWidgets.QWidget):
+        ROWS = 4                          # letter rows visible in the fixed-height box
+        LABEL_FG = "#6b7280"
+        EMPTY = "Fetch an accession to see its sequence."
+
+        def __init__(self, parent=None):
+            super(_SeqStrip, self).__init__(parent)
+            self.on_click = None
+            self.tracks, self.rows, self.trow = [], [], []
+            self.cols, self._w, self._fkey, self._lastsel = 1, 0, None, None
+            self._qc = {}
+            self.area = QtWidgets.QScrollArea()
+            self.area.setWidgetResizable(False)
+            self.area.setFrameShape(QtWidgets.QFrame.NoFrame)
+            self.area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+            self.area.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOn)   # no width flip-flop on relayout
+            self.area.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+            self.area.setWidget(self)
+            self.area.viewport().installEventFilter(self)
+            self.setToolTip("Click a letter: residue report + focus on that chain's residue")
+            self._metrics()
+
+        # ---- geometry ----
+        def _metrics(self):
+            """Fonts + cell size from the panel's text size (pixel or point); the box height = ROWS rows."""
+            f = self.font()
+            key = (f.pixelSize(), f.pointSizeF())
+            if key == self._fkey:
+                return False
+            self._fkey = key
+            mono = QtGui.QFont("Consolas")
+            mono.setStyleHint(QtGui.QFont.TypeWriter)
+            mono.setFixedPitch(True)
+            if f.pixelSize() > 0:
+                mono.setPixelSize(f.pixelSize())
+            elif f.pointSizeF() > 0:
+                mono.setPointSizeF(f.pointSizeF())
+            self.mono = mono
+            self.monob = QtGui.QFont(mono); self.monob.setBold(True)
+            self.small = QtGui.QFont(f)
+            fm = QtGui.QFontMetrics(self.monob)
+            adv = fm.horizontalAdvance("W") if hasattr(fm, "horizontalAdvance") else fm.width("W")
+            hgt = fm.height()
+            self.px = max(1, int(round(hgt / 14.0)))       # outline thickness follows the text size
+            self.bar = max(2, int(round(hgt / 6.0)))       # variant / PTM bar height
+            self.gap = 1
+            self.pad = 4
+            self.cw = max(adv, fm.boundingRect("W").width()) + 4 + self.gap
+            self.ch = hgt + 2 * self.bar
+            self.rh = self.ch + 2
+            self.area.setFixedHeight(self.ROWS * self.rh)
+            return True
+
+        def changeEvent(self, ev):
+            if ev.type() in (QtCore.QEvent.FontChange, QtCore.QEvent.StyleChange) and self._metrics():
+                self.relayout(self._w or None)
+            super(_SeqStrip, self).changeEvent(ev)
+
+        def eventFilter(self, obj, ev):
+            if ev.type() == QtCore.QEvent.Resize and obj is self.area.viewport():
+                w = ev.size().width()
+                if w > 0 and w != self._w:
+                    self.relayout(w)
+            return False
+
+        def _view_h(self):
+            return self.ROWS * self.rh
+
+        def relayout(self, width=None):
+            """Rows at `width` (default: the box's viewport): ("label", track, 0) | ("aa", track, first letter)."""
+            if width is None:
+                width = self.area.viewport().width()
+            width = max(int(width), 2 * self.pad + self.cw)
+            cols = max(1, (width - 2 * self.pad) // self.cw)
+            rows, trow = [], []
+            multi = len(self.tracks) > 1
+            for ti, tr in enumerate(self.tracks):
+                if multi:
+                    rows.append(("label", ti, 0))
+                trow.append(len(rows))
+                rows.extend(("aa", ti, i) for i in range(0, len(tr["letters"]), cols))
+            self.rows, self.trow, self.cols, self._w = rows, trow, cols, width
+            total = len(rows) * self.rh
+            self.resize(width, max(total, self._view_h()))
+            sb = self.area.verticalScrollBar()
+            sb.setRange(0, max(0, total - self._view_h()))
+            sb.setPageStep(self._view_h()); sb.setSingleStep(self.rh)
+            self.update()
+
+        # ---- model ----
+        def set_tracks(self, tracks):
+            self._metrics()
+            self.tracks = list(tracks or [])
+            self.relayout(self.area.viewport().width() if self.area.isVisible() or not self._w else self._w)
+            self._show_sel()
+            self.update()
+
+        def _show_sel(self):
+            """A newly selected residue is scrolled into view, unless a copy of it is already in view (so a click
+            never scrolls its own letter away); the first track holding the mark wins (a strip click marks only
+            the clicked chain)."""
+            sels = []
+            for ti, tr in enumerate(self.tracks):
+                for L in tr["letters"]:
+                    if "selected" in L["marks"]:
+                        sels.append((ti, L["pos"]))
+                        break
+            sel = sels[0][1] if sels else None
+            if sel is None or sel == self._lastsel:
+                self._lastsel = sel
+                return
+            self._lastsel = sel
+            sb = self.area.verticalScrollBar()
+            top, h = sb.value(), self._view_h()
+            ys = []
+            for ti, pos in sels:
+                y = (self.trow[ti] + (pos - 1) // self.cols) * self.rh
+                if y >= top and y + self.rh <= top + h:
+                    return
+                ys.append(y)
+            sb.setValue(max(0, ys[0] - self.rh))
+
+        # ---- hit testing ----
+        def pos_at(self, x, y):
+            """(pos, chain) of the clickable letter at widget point x, y; None for missing letters, labels, gaps."""
+            if not self.rows:
+                return None
+            r = int(y // self.rh)
+            if r < 0 or r >= len(self.rows) or y - r * self.rh >= self.ch:
+                return None
+            kind, ti, start = self.rows[r]
+            if kind != "aa":
+                return None
+            col = int((x - self.pad) // self.cw)
+            if col < 0 or col >= self.cols or x - self.pad - col * self.cw >= self.cw - self.gap:
+                return None
+            letters = self.tracks[ti]["letters"]
+            i = start + col
+            if i >= len(letters) or "missing" in letters[i]["marks"]:
+                return None
+            return letters[i]["pos"], self.tracks[ti]["chain"]
+
+        def xy_of(self, chain, pos):
+            """Centre of a letter's cell (tests, scripting); None when the chain has no track."""
+            for ti, tr in enumerate(self.tracks):
+                if tr["chain"] == chain:
+                    i = int(pos) - 1
+                    row = self.trow[ti] + i // self.cols
+                    col = i % self.cols
+                    return (self.pad + col * self.cw + (self.cw - self.gap) / 2.0, row * self.rh + self.ch / 2.0)
+            return None
+
+        def mousePressEvent(self, ev):
+            if ev.button() == QtCore.Qt.LeftButton:
+                p = ev.pos()
+                hit = self.pos_at(p.x(), p.y())
+                if hit is not None:
+                    ev.accept()
+                    if self.on_click is not None:
+                        self.on_click(*hit)
+                    return
+            super(_SeqStrip, self).mousePressEvent(ev)
+
+        # ---- painting ----
+        def _col(self, hx):
+            c = self._qc.get(hx)
+            if c is None:
+                c = self._qc[hx] = QtGui.QColor(hx)
+            return c
+
+        def paintEvent(self, ev):
+            p = QtGui.QPainter(self)
+            rect = ev.rect()
+            p.fillRect(rect, self._col("#ffffff"))
+            if not self.rows:
+                p.setFont(self.small); p.setPen(self._col(self.LABEL_FG))
+                p.drawText(QtCore.QRectF(self.pad, 0, max(1, self.width() - 2 * self.pad), self.rh),
+                           int(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter), self.EMPTY)
+                p.end()
+                return
+            r0 = max(0, rect.top() // self.rh)
+            r1 = min(len(self.rows) - 1, rect.bottom() // self.rh)
+            for r in range(r0, r1 + 1):
+                self._paint_row(p, r)
+            p.end()
+
+        def _paint_row(self, p, r):
+            kind, ti, start = self.rows[r]
+            tr = self.tracks[ti]
+            y0 = r * self.rh
+            if kind == "label":
+                p.setFont(self.small); p.setPen(self._col(self.LABEL_FG))
+                p.drawText(QtCore.QRectF(self.pad, y0, max(1, self._w - 2 * self.pad), self.rh),
+                           int(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter), "Chain %s" % tr["chain"])
+                return
+            mc = SEQ_MARK_COLOURS
+            w, ch, bar, px = self.cw - self.gap, self.ch, self.bar, self.px
+            centre = int(QtCore.Qt.AlignCenter)
+            x = self.pad
+            font = None
+            for L in tr["letters"][start:start + self.cols]:
+                m = L["marks"]
+                cell = QtCore.QRectF(x, y0, w, ch)
+                p.fillRect(cell, self._col(L["bg"]))
+                if "variant" in m:
+                    p.fillRect(QtCore.QRectF(x, y0, w, bar), self._col(mc["variant"]))
+                if "ptm" in m:
+                    p.fillRect(QtCore.QRectF(x, y0 + ch - bar, w, bar), self._col(mc["ptm"]))
+                f = self.monob if ("selected" in m or "shown" in m) else self.mono
+                if f is not font:
+                    p.setFont(f); font = f
+                p.setPen(self._col(L["fg"]))
+                p.drawText(cell, centre, L["aa"])
+                if "selected" in m:
+                    ow, oc = 2 * px, "#111827"
+                elif "nearby" in m:
+                    ow, oc = px, mc["nearby"]
+                elif "shown" in m:
+                    ow, oc = px, "#111827"
+                else:
+                    ow = 0
+                if ow:
+                    pen = QtGui.QPen(self._col(oc)); pen.setWidthF(ow)
+                    p.setPen(pen); p.setBrush(QtCore.Qt.NoBrush)
+                    i = ow / 2.0
+                    p.drawRect(cell.adjusted(i, i, -i, -i))
+                x += self.cw
+
+    return _SeqStrip
+
+
+# ----------------------------------------------------------------------------------------------
 # Qt control panel (PyMOL is Qt-based) + Plugin Manager hook
 # ----------------------------------------------------------------------------------------------
 _gui_ref = None  # keep a reference so the window isn't garbage-collected
@@ -5378,6 +5811,7 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
 def _build_panel_class(QtWidgets, QtCore, QtGui):
     from collections import Counter
+    _SeqStrip = _build_seq_strip_class(QtWidgets, QtCore, QtGui)
 
     class _Worker(QtCore.QThread):
         done = QtCore.Signal(object)
@@ -5568,6 +6002,7 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                 if val is not None:
                     expanded = val in (True, 1, "true", "1")
             self._expanded = None
+            self.on_toggle = None           # optional callable(expanded) run after the user expands / collapses
             self.setExpanded(expanded, save=False)
 
         def mousePressEvent(self, ev):      # clicking anywhere on the header bar toggles too
@@ -5592,6 +6027,8 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                     self._settings.setValue("sections/" + self.key, on)
                 except Exception:
                     pass
+            if getattr(self, "on_toggle", None) is not None:
+                self.on_toggle(on)
 
         def setSummary(self, text):
             self.summary.setText(text or "")
@@ -5952,6 +6389,23 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
             _keep_space(self.chim_btn)
             self._map_row = mr
 
+            # ── Sequence: one strip per mapped chain; each letter in its residue's current 3D colour + marks ──
+            self._seq_sec = self._section("sequence", "Sequence", "Each letter has its residue's current colour in 3D. "
+                                          "Red bar above = variant, orange bar below = PTM, box + bold = shown in 3D, "
+                                          "purple outline = nearby, thick outline = selected, faded letter = low "
+                                          "confidence, pale grey = not in the structure. Click a letter = residue "
+                                          "report + focus on that chain's residue")
+            self._seq_cols = {}               # obj -> ({chain: {pos: hex}} read back from PyMOL, faded set), until a
+                                              # layer / cartoon / confidence change
+            self._seq_tc = {}                 # per-chain letters of the last redraw (_seq_tracks' incremental cache)
+            self._seq_pending = False
+            self._seq_dirty = True
+            self._seq_click = None            # (obj, chain, pos) of the last strip click
+            self.seq_strip = _SeqStrip()
+            self.seq_strip.on_click = self._on_seq_click
+            self._seq_sec.body_lay.addWidget(self.seq_strip.area)
+            self._seq_sec.on_toggle = lambda on: on and self._seq_dirty and self._seq_sched()
+
             # ── Colouring: ONE cartoon-colour dropdown (+ pocket q, all pockets, apply-to-all) ──
             lgl = self._section("colour", "Colouring", "Cartoon colouring of the active structure (one mode at "
                                                        "a time); 'all' applies colouring and annotations to every "
@@ -6183,6 +6637,7 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
             self.update_traj_section()
             _ufv_wheel_guard(self)          # wheel over a combo / spin box scrolls the panel, not the value
             self._layers_changed.connect(self._sched_sync)
+            self._layers_changed.connect(self._seq_forget_colours)     # a recolour / layer change: read colours again
             self._layer_listener = self._layers_changed.emit
             _LAYER_LISTENERS.append(self._layer_listener)
             self._pae_landed.connect(self._on_pae_landed)
@@ -6227,6 +6682,7 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                     self.q_label.setVisible(pk); self.q_spin.setVisible(pk)
                 self._layers_summary()
                 self._ann_sync()
+                self._seq_sched()
             except RuntimeError:
                 pass
 
@@ -6751,6 +7207,7 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
 
         def set_active(self, name):
             _STATE["obj"] = name
+            self._seq_cols.pop(name, None)        # (re)loaded / switched object: read its colours again
             self.aff_combo.setVisible(bool(name) and _is_alphafill(name))
             self.update_colour_modes()
             ann = _CACHE.get(self.cur_uid()) or {}
@@ -6844,6 +7301,8 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
             if _STATE.get("obj") == name:
                 _STATE["obj"] = (self.loaded_objs() or [None])[0]
             self.refresh_objs()
+            self._seq_cols.pop(name, None)
+            self._seq_sched()
 
         # ---- fetch / structures ----
         def on_fetch(self):
@@ -6876,6 +7335,8 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                     self.struct_combo.setItemData(i, tip, QtCore.Qt.ToolTipRole)
             self.update_info(); self.obj_label_refresh()
             self.ann_reload(force=True)
+            self._seq_cols = {}                  # another accession: other mapped positions
+            self._seq_sched()
             note = structure_notice(_STATE.get("structures_uid"))
             if note:                             # e.g. 3D-Beacons down: say so instead of a silently short list
                 self.status.setText(note)
@@ -7194,16 +7655,19 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
             self._async(work, apply, "Computing %s ..." % choice, self.cart)
 
         # ---- report ----
-        def report_residue(self, uni_pos, focus=False, objs=None, zoom=True):
+        def report_residue(self, uni_pos, focus=False, objs=None, zoom=True, chain=None):
             """Report a residue; focus=True also shows its focus sticks, and zoom=True frames them (explicit
             view action). zoom=False is the list's single-click highlight: sticks only, layers stay shown,
-            the camera does not move."""
+            the camera does not move. chain (a Sequence-strip click on that chain's letter): every mapped copy
+            is still highlighted, the camera frames that chain's copy. No structure loaded: the report only."""
             objs, uid = objs or self.target_objs(), self.cur_uid()
-            if not objs or not uid:
+            if not uid:
                 return
             self._last_pos = uni_pos
             self._sel = {"kind": "res", "pos": uni_pos}
-            if focus:  # zoom FIRST so the view moves before any compute
+            if chain is None:
+                self._seq_click = None          # a selection made elsewhere marks every chain's track
+            if focus and objs:  # zoom FIRST so the view moves before any compute
                 fsets = []
                 with _no_undo():
                     for o in objs:
@@ -7214,11 +7678,71 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                         except Exception as exc:
                             self.status.setText("Focus error: %s" % exc)
                     if fsets and zoom:          # frame every focused copy at once (one zoom, not N)
-                        _focus_zoom(" or ".join(fsets), 3)
+                        target = " or ".join(fsets)
+                        r = _uni_to_resi(objs[0], chain, int(uni_pos)) if chain else None
+                        if r is not None:       # the clicked chain's copy + its neighbourhood only
+                            csel = "(%s) and chain %s and resi %s" % (objs[0], chain, _resi_tok(r))
+                            target = "(%s) and byres ((%s) within %g of (%s))" % (
+                                target, target, NEARBY_SETTINGS["dist"], csel)
+                        _focus_zoom(target, 3)
             # Build the report on the NEXT event-loop tick so the zoom repaints immediately instead of
             # waiting for residue_report (neighbourhood + ligand-proximity can be heavy on big models).
             self._lig_resn = None
-            QtCore.QTimer.singleShot(0, lambda p=uni_pos, o=objs[0], u=uid: self._build_report(o, u, p))
+            QtCore.QTimer.singleShot(0, lambda p=uni_pos, o=(objs[0] if objs else None), u=uid:
+                                     self._build_report(o, u, p))
+            self._seq_sched()
+
+        # ---- Sequence strip ----
+        def _seq_obj(self):
+            o = self.obj()
+            return o if o and o in _object_set() and _seq_obj_matches(o, self.cur_uid()) else None
+
+        def _seq_sched(self):
+            """Coalesced strip redraw (one per event-loop pass, however many changes asked for it)."""
+            if not self._seq_pending:
+                self._seq_pending = True
+                QtCore.QTimer.singleShot(0, self._seq_redraw)
+
+        def _seq_forget_colours(self):
+            """A layer / cartoon / confidence change: colours (and the fade) are read again on the next redraw."""
+            self._seq_cols = {}
+            self._seq_sched()
+
+        def _seq_cached(self, o):
+            """(read-back colours, faded positions) of `o`: read once until the next layer / cartoon / confidence
+            change (focus / report clicks reuse them; titin: ~0.2 s + ~0.05 s saved per click)."""
+            c = self._seq_cols.get(o)
+            if c is None:
+                c = self._seq_cols[o] = (_seq_colours(o), _faded_set(o))
+            return c
+
+        def _seq_redraw(self):
+            self._seq_pending = False
+            try:
+                if not self._seq_sec.isExpanded():
+                    self._seq_dirty = True        # redrawn when the section is expanded
+                    return
+                self._seq_dirty = False
+                o, uid = self._seq_obj(), (self.cur_uid() or "").upper()
+                s = self._sel if isinstance(self._sel, dict) and self._sel.get("kind") == "res" else None
+                cols, faded = self._seq_cached(o) if o else (None, None)
+                tracks = _seq_strip_model(o, uid, s and s.get("pos"), self._seq_click, cols, self._seq_tc, faded)
+                self.seq_strip.set_tracks(tracks)
+                n = len(tracks[0]["letters"]) if tracks else 0
+                self._seq_sec.setSummary(("%d aa" % n + (" · %d chains" % len(tracks) if len(tracks) > 1 else ""))
+                                         if n else "")
+            except RuntimeError:
+                pass                              # the panel was deleted meanwhile
+
+        def _on_seq_click(self, pos, chain):
+            """A letter click: residue report + focus on that chain's residue (the strip's only camera move);
+            no structure loaded: the report only."""
+            o = self._seq_obj()
+            self._seq_click = (o, chain, pos)
+            if o:
+                self.report_residue(pos, focus=True, objs=[o], chain=chain)
+            else:
+                self.report_residue(pos, focus=False, objs=[], chain=None)
 
         def _build_report(self, obj, uid, pos):
             if self._last_pos != pos:

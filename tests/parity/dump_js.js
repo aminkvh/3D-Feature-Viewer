@@ -143,6 +143,11 @@ const PV_POS_MAX = [[[{ position: 6, consequence: 'Pathogenic' }, { position: 10
 const PV_RES_ENTRY = DP.protvarComplexes('P04637', PV_ROWS, PV_GENES)[0];
 const PV_RES_INPUTS = [[PV_RES_ENTRY, 'B', 10], [PV_RES_ENTRY, 'A', 175], [PV_RES_ENTRY, 'C', 10], [PV_RES_ENTRY, 'B', 0], [PV_RES_ENTRY, 'B', 1.5], [PV_RES_ENTRY, 'B', null], [null, 'A', 1]];
 const PV_GENE_INPUTS = [fxRead('protvar_genes_P04637_partners.tsv'), '', null, 'Entry\tGene Names (primary)\nQ1\tA B\nQ2\t\nQ3\nq4\tGENE4;GENE5\r\n'];
+// sequence strip: [seqLen, covered, ptm, var, shown, nearby, selected, faded, whole]
+const SEQ_MARK_INPUTS = [[5, [1, 2, 3], [2], [3], [1], [5], 3, [2], false], [3, null, [], [], [], [], null, [], false], [3, [1], [], [], [], [], null, [], true],
+    [0, [1], [1], [1], [1], [1], 1, [1], false], [2, [1], [0, 9], [-1], [3], [99], 7, [5], false], [4, [], [1, 2], [2, 3], [2], [4], 4, [1, 4], false],
+    [3, [1, 2, 3], [1, 1], [], [3], [], 1, [], false], [4, [2, 3], [], [], [], [], 0, [], false]];
+const SEQ_COLOUR_INPUTS = ['#0053d6', '#ffdb13', 'rgb(49,54,149)', 'rgb(247,247,247)', '#000000', '#ffffff', '#FFDB13', 'rgb( 215 , 48 , 39 )', '#7b1fa2', '#eceff1'];
 const colors = cats => Object.fromEntries(Object.entries(cats).map(([k, v]) => [k, v.color]));
 
 console.log(JSON.stringify({
@@ -179,7 +184,9 @@ console.log(JSON.stringify({
         protvarPositions: PV_POS_INPUTS.map(x => [[x, null, null], DP.protvarQueryPositions(x)]).concat(PV_POS_MAX.map(x => [x, DP.protvarQueryPositions(...x)])),
         protvarGenes: PV_GENE_INPUTS.map(x => [x, DP.protvarParseGenes(x)]),
         protvarResidue: PV_RES_INPUTS.map(x => [x, (r => (r ? [r.acc, r.pos] : null))(DP.protvarResidueAccession(...x))]),
-        stateUrl: STATE_INPUTS.map(x => [x, stateUrl(x)]) },
+        stateUrl: STATE_INPUTS.map(x => [x, stateUrl(x)]),
+        seqMarks: SEQ_MARK_INPUTS.map(x => [x, DP.seqMarks(...x)]),
+        seqTextColour: SEQ_COLOUR_INPUTS.map(x => [x, DP.seqTextColour(x)]) },
     STATE_LAYERS: SH.LAYERS, STATE_SOURCES: SH.SOURCES, STATE_COLOURS: SH.COLOURS, STATE_MAX_PAYLOAD: SH.MAX_PAYLOAD,
     STATE_NEARBY_RANGE: SH.NEARBY_RANGE, STATE_POCKETQ_RANGE: SH.POCKETQ_RANGE, ANN_AF_TOKENS: SH.AF_TOKENS, ANN_SUB_TOKENS: SH.SUB_TOKENS, ANN_CV_TOKENS: SH.CV_TOKENS, ANN_CONS_TOKENS: SH.CONS_TOKENS, ANN_SRC_TOKENS: SH.SRC_TOKENS, DMS_FACET_BANDS: DP.DMS_FACET_BANDS,
     PLDDT_FADE_DEFAULT: DP.PLDDT_FADE_DEFAULT, PAE_UNCERTAIN_DEFAULT: DP.PAE_UNCERTAIN_DEFAULT, PAE_RAMP: DP.PAE_RAMP, PAE_RAMP_MAX: DP.PAE_RAMP_MAX,
@@ -188,6 +195,7 @@ console.log(JSON.stringify({
     PAE_DOMAIN_UNASSIGNED: DP.PAE_DOMAIN_UNASSIGNED, PAE_DOMAIN_LEGEND_TYPES: DP.PAE_DOMAIN_LEGEND_TYPES,
     AM_BENIGN_MAX: DP.AM_BENIGN_MAX, AM_PATH_MIN: DP.AM_PATH_MIN, AM_HIGH_MIN: DP.AM_HIGH_MIN, AM_BAND_COLORS: DP.AM_BAND_COLORS, AM_ROWS: DP.AM_ROWS, AM_RAMP: DP.AM_RAMP, AM_NAN_COLOR: DP.AM_NAN_COLOR,
     AM_CELL_W: DP.AM_CELL_W, AM_CELL_H: DP.AM_CELL_H, AM_MAX_COLS: DP.AM_MAX_COLS, GNOMAD_MIN_AGREEMENT: DP.GNOMAD_MIN_AGREEMENT, GNOMAD_STATUS_TEXT: DP.GNOMAD_STATUS_TEXT,
+    BFACTOR_RAMP: DP.BFACTOR_RAMP, BFACTOR_MAX: DP.BFACTOR_MAX, SEQ_MARK_COLOURS: DP.SEQ_MARK_COLOURS,
     DMS_RAMP: DP.DMS_RAMP, DMS_MIN_AGREEMENT: DP.DMS_MIN_AGREEMENT, DMS_UNCALIBRATED_LABEL: DP.DMS_UNCALIBRATED_LABEL, DMS_CALIBRATED_LABEL: DP.DMS_CALIBRATED_LABEL,
     PROTVAR_PDOCKQ_MIN: DP.PROTVAR_PDOCKQ_MIN, PROTVAR_QUERY_POSITIONS: DP.PROTVAR_QUERY_POSITIONS, PROTVAR_MIN_GAP_MS: DP.PROTVAR_MIN_GAP_MS, PROTVAR_FAIL_TTL_MS: DP.PROTVAR_FAIL_TTL_MS,
     PROTVAR_TIMEOUT_MS: DP.PROTVAR_TIMEOUT_MS, PROTVAR_GROUP: DP.PROTVAR_GROUP, PROTVAR_LOW_GROUP: DP.PROTVAR_LOW_GROUP, PROTVAR_BADGE: DP.PROTVAR_BADGE, PROTVAR_PARTNER_END: DP.PROTVAR_PARTNER_END,

@@ -133,18 +133,90 @@ proc ::ufv::palette::group {hexgroups} {
 #   SC(users)  molecules whose active UFV colouring borrowed the method
 #   SC(saved)  the method before the first borrow (restored when the last user releases)
 #   SC(ours)   the method we set ("" = the user changed it while borrowed: never override / restore it)
-namespace eval ::ufv::palette { variable SC; array set SC {users {} saved "" ours ""} }
+#   SC(ours) is a plugin method name: a VMD method, or a custom one (see custom below).
+# Custom methods: a VMD method is borrowed and its scale entries (ids [colorinfo num] .. [colorinfo max]-1, 1024 in
+# VMD 1.9.4 / 2.0) are then repainted with `color change rgb` from a backend ramp. VMD keeps the repainted entries
+# until the method is set to a DIFFERENT one (setting the current method again, or the midpoint, regenerates nothing
+# resp. everything), so leaving a custom method switches away and back when the VMD method stays the same (_regen).
+#   UFVBFACTOR  B-factor gradient: BWR repainted with core BFACTOR_RAMP (backend op bfactor_ramp)
+namespace eval ::ufv::palette {
+    variable SC; array set SC {users {} saved "" ours ""}
+    variable custom [dict create UFVBFACTOR {base BWR op bfactor_ramp}]
+    variable ramps; array set ramps {}        ;# method,n -> hex list (fetched once)
+}
 proc ::ufv::palette::_scale_now {} { return [lindex [colorinfo scale method] 0] }
+proc ::ufv::palette::_is_custom {method} { variable custom; return [dict exists $custom $method] }
+# plugin method -> the VMD method it sets
+proc ::ufv::palette::_vmd_method {method} {
+    variable custom
+    if {[dict exists $custom $method]} { return [dict get $custom $method base] }
+    return $method
+}
+# first colour id of the scale and number of scale entries
+proc ::ufv::palette::scale_first {} { return [colorinfo num] }
+proc ::ufv::palette::scale_size {} { return [expr {[colorinfo max] - [colorinfo num]}] }
+proc ::ufv::palette::_ramp {method n} {
+    variable custom; variable ramps
+    if {![info exists ramps($method,$n)]} {
+        set hexes [::ufv::backend::call [dict get $custom $method op] [dict create n $n]]
+        if {[llength $hexes] != $n} { error "scale ramp $method: [llength $hexes] colours for $n entries" }
+        set ramps($method,$n) $hexes
+    }
+    return $ramps($method,$n)
+}
+# Repaint the scale. VMD 2.0 (measured) resets the range of the scale-coloured reps to their data range when a
+# scale id changes, so every rep's `mol scaleminmax` is put back afterwards (e.g. ufv_bfactor's 0-100, a
+# trajectory colouring's -1..1 on another molecule).
+proc ::ufv::palette::_paint {method} {
+    set ranges {}
+    if {[llength [info commands molinfo]]} {
+        foreach m [molinfo list] {
+            for {set i 0} {$i < [molinfo $m get numreps]} {incr i} { lappend ranges [list $m $i [mol scaleminmax $m $i]] }
+        }
+    }
+    set id [scale_first]
+    foreach hex [_ramp $method [scale_size]] {
+        lassign [hex_rgb $hex] r g b
+        color change rgb $id [expr {$r/255.0}] [expr {$g/255.0}] [expr {$b/255.0}]
+        incr id
+    }
+    foreach x $ranges {
+        lassign $x m i mm
+        if {[mol scaleminmax $m $i] ne $mm} { mol scaleminmax $m $i {*}$mm }
+    }
+}
+# regenerate the scale of VMD method m (the current one)
+proc ::ufv::palette::_regen {m} {
+    color scale method [expr {$m eq "RWB" ? "BWR" : "RWB"}]
+    color scale method $m
+}
+# make plugin method `method` the active scale; cur = VMD's current method, prev = our previous plugin method ("" = none)
+proc ::ufv::palette::_switch {method cur prev} {
+    set v [_vmd_method $method]
+    if {$cur ne $v} {
+        color scale method $v
+    } elseif {$prev ne "" && [_is_custom $prev] && ![_is_custom $method]} {
+        _regen $v
+    }
+    if {[_is_custom $method]} { _paint $method }
+}
 proc ::ufv::palette::scale_acquire {mol method} {
     variable SC
     if {![llength [info commands color]] || $method eq ""} return
+    # a custom method's ramp is fetched (cached) BEFORE anything changes: without a backend the colouring borrows
+    # the plain base method instead, and the bookkeeping below stays consistent (the user's method comes back)
+    if {[_is_custom $method] && [catch { _ramp $method [scale_size] } err]} {
+        set base [_vmd_method $method]
+        catch { ::ufv::status "colour scale $method unavailable ($err): using VMD's $base scale." }
+        set method $base
+    }
     set cur [_scale_now]
     if {![llength $SC(users)]} {
         set SC(saved) $cur
         set SC(ours) $method
-        if {$cur ne $method} { color scale method $method }
-    } elseif {$SC(ours) ne "" && $cur eq $SC(ours)} {
-        if {$method ne $cur} { color scale method $method; set SC(ours) $method }
+        _switch $method $cur ""
+    } elseif {$SC(ours) ne "" && $cur eq [_vmd_method $SC(ours)]} {
+        if {$method ne $SC(ours)} { _switch $method $cur $SC(ours); set SC(ours) $method }
     } else {
         set SC(ours) ""                      ;# the user picked a method while ours was active: theirs wins
     }
@@ -157,7 +229,9 @@ proc ::ufv::palette::scale_release {mol} {
     if {[llength $SC(users)]} return
     if {[llength [info commands color]] && $SC(ours) ne "" && $SC(saved) ne ""} {
         set cur [_scale_now]
-        if {$cur eq $SC(ours) && $cur ne $SC(saved)} { color scale method $SC(saved) }
+        if {$cur eq [_vmd_method $SC(ours)]} {
+            if {$cur ne $SC(saved)} { color scale method $SC(saved) } elseif {[_is_custom $SC(ours)]} { _regen $cur }
+        }
     }
     set SC(saved) ""; set SC(ours) ""
 }

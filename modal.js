@@ -138,7 +138,7 @@ const UFVModal = (() => {
                                     <div class="ufv-cm-msg ufv-hidden" id="ufv-dms-msg"></div>
                                     <div id="ufv-dms-rows"></div>
                                     <div class="ufv-cm-act ufv-hidden" id="ufv-dms-clear">Remove DMS colouring</div>
-                                    <div class="ufv-cm-act ufv-hidden" id="ufv-dms-facet-row" title="Show only the variants whose residue's MaveDB score matches: dms:abnormal | dms:normal | dms:intermediate (calibrated score sets), or dms:&lt;N, dms:&gt;=N"><input type="text" id="ufv-dms-facet" class="ufv-fade-facet" style="width:130px" placeholder="dms:abnormal" spellcheck="false" autocomplete="off"></div>
+                                    <div class="ufv-cm-act ufv-hidden" id="ufv-dms-facet-row" title="Show only the variants whose residue's MaveDB score matches: dms:abnormal | dms:normal | dms:intermediate (calibrated score sets), or dms:&lt;N, dms:&gt;=N"><input type="text" id="ufv-dms-facet" class="ufv-fade-facet ufv-dms-facet" placeholder="dms:abnormal" spellcheck="false" autocomplete="off"></div>
                                 </div>
                             </div>
                             <button class="ufv-all-pockets-btn ufv-hidden" id="ufv-all-pockets-btn" title="Compute and display all predicted pockets across the whole protein">All Pockets</button>
@@ -199,6 +199,11 @@ const UFVModal = (() => {
             let el = e.target;
             while (el && el !== overlayEl) {
                 const cs = window.getComputedStyle(el);
+                // horizontal-only scrollers (the AlphaMissense map): the wheel moves them sideways
+                if (el.classList.contains('ufv-am-scroll') && el.scrollWidth > el.clientWidth) {
+                    el.scrollLeft += e.deltaX || e.deltaY;
+                    return;
+                }
                 if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') &&
                         el.scrollHeight > el.clientHeight) {
                     const down = e.deltaY > 0;
@@ -249,7 +254,8 @@ const UFVModal = (() => {
             _downOnBackdrop = false;
             e.stopPropagation();
         });
-        document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+        // Escape closes an open menu first; with no menu open it closes the viewer.
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!_closeMenus()) close(); } });
         byId('ufv-btn-theme').addEventListener('click', cycleTheme);
         byId('ufv-btn-reset').addEventListener('click', () => {
             const s = UFVState.state;
@@ -295,6 +301,7 @@ const UFVModal = (() => {
             if (paeOpt) paeOpt.style.display = paeApplies(UFVState.selectedStructure()) ? '' : 'none';
             const amOpt = byId('ufv-dl-am');
             if (amOpt) amOpt.style.display = UFVState.state.amMap?.size ? '' : 'none';
+            _closeMenus(byId('ufv-dl-menu'));
             byId('ufv-dl-menu').classList.toggle('open');
         });
         byId('ufv-dl-pae').addEventListener('click', () => {
@@ -418,14 +425,15 @@ const UFVModal = (() => {
         byId('ufv-fade-chk').addEventListener('change', e => {
             StructureViewer.confidence.enabled = e.target.checked;
             if (StructureViewer.currentStructure) applyMode();
+            renderSequence();   // faded letters follow the fade setting (marker fade does not change cartoon colours)
         });
         byId('ufv-plddt-facet').addEventListener('input', e => {
             UFVState.state.plddtFacet = DataProcessor.parsePlddtFacet(e.target.value);
             e.target.classList.toggle('ufv-fade-bad', !!e.target.value.trim() && !UFVState.state.plddtFacet);
             if (StructureViewer.currentStructure) applyMode();
         });
-        byId('ufv-cs-btn').addEventListener('click', e => { e.stopPropagation(); byId('ufv-cs').classList.toggle('open'); });
-        byId('ufv-cm-btn').addEventListener('click', e => { e.stopPropagation(); byId('ufv-cm').classList.toggle('open'); });
+        byId('ufv-cs-btn').addEventListener('click', e => { e.stopPropagation(); _closeMenus(byId('ufv-cs')); byId('ufv-cs').classList.toggle('open'); });
+        byId('ufv-cm-btn').addEventListener('click', e => { e.stopPropagation(); _closeMenus(byId('ufv-cm')); byId('ufv-cm').classList.toggle('open'); });
         byId('ufv-dms-find').addEventListener('click', e => { e.stopPropagation(); dmsFind(); });
         byId('ufv-dms-clear').addEventListener('click', e => { e.stopPropagation(); dmsClear(); });
         byId('ufv-dms-facet-row').addEventListener('click', e => e.stopPropagation());
@@ -787,6 +795,15 @@ const UFVModal = (() => {
 
     // "Overlay" dropdown in the title row: superpose other structures of this protein onto the loaded one
     // as translucent, uniformly coloured cartoons. Display only — annotations stay on the main structure.
+    // Header menus (Tractability / Overlay / Partners) arrive asynchronously; mount them in one fixed order so the
+    // header does not reshuffle depending on which request finished first.
+    const TITLE_MENU_ORDER = ['ufv-tract-wrap', 'ufv-overlay-wrap', 'ufv-partner-toggle-wrap'];
+    function _mountTitleMenu(host, wrap) {
+        const rank = id => { const i = TITLE_MENU_ORDER.indexOf(id); return i < 0 ? TITLE_MENU_ORDER.length : i; };
+        const next = [...host.children].find(c => TITLE_MENU_ORDER.includes(c.id) && rank(c.id) > rank(wrap.id));
+        host.insertBefore(wrap, next || null);
+    }
+
     // A new main structure clears all overlays (the frame drops them on load).
     const OVERLAY_COLORS = ['#ff8a65', '#ba68c8', '#4db6ac', '#ffd54f'];
     let _overlayOn = new Map(); // structure index -> colour
@@ -818,7 +835,7 @@ const UFVModal = (() => {
         note.className = 'ufv-overlay-note';
         note.textContent = `Fitted on Cα atoms of shared UniProt residues; up to ${OVERLAY_COLORS.length} at once. Display only: annotations stay on the main structure.`;
         menu.appendChild(note);
-        host.appendChild(wrap);
+        _mountTitleMenu(host, wrap);
         wireDropdown(wrap, wrap.querySelector('.ufv-dropdown-btn'));
         menu.addEventListener('click', e => e.stopPropagation()); // ticking keeps the menu open
     }
@@ -919,7 +936,7 @@ const UFVModal = (() => {
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
             const open = host.classList.contains('open');
-            document.querySelectorAll('.ufv-dropdown.open').forEach(d => { if (d !== host) d.classList.remove('open'); });
+            _closeMenus(host);
             host.classList.toggle('open', !open);
         });
     }
@@ -961,7 +978,7 @@ const UFVModal = (() => {
             wrap.innerHTML = '<button type="button" class="ufv-dropdown-btn" title="Show annotations of the other proteins in this complex">Partners <span class="ufv-dropdown-caret">▾</span></button>'
                 + '<div class="ufv-dropdown-menu">' + cats.map(([k, lbl]) =>
                     `<label class="ufv-dropdown-check"><input type="checkbox" data-layer="${k}"><span>${lbl}</span></label>`).join('') + '</div>';
-            host.appendChild(wrap);
+            _mountTitleMenu(host, wrap);
             const btn = wrap.querySelector('.ufv-dropdown-btn');
             const menu = wrap.querySelector('.ufv-dropdown-menu');
             wireDropdown(wrap, btn);
@@ -2390,7 +2407,7 @@ const UFVModal = (() => {
         const panel = document.createElement('div');
         panel.id = 'ufv-am-panel'; panel.className = 'ufv-pae-panel ufv-am-panel';
         panel.innerHTML = '<div class="ufv-pae-hdr"><span>AlphaMissense map</span><button type="button" class="ufv-pae-close" title="Close">&#10005;</button></div>'
-            + '<div class="ufv-am-body"><div class="ufv-am-axis"></div><div class="ufv-am-scroll"><canvas class="ufv-am-canvas"></canvas></div></div>'
+            + '<div class="ufv-amap-body"><div class="ufv-am-axis"></div><div class="ufv-am-scroll"><canvas class="ufv-am-canvas"></canvas></div></div>'
             + '<div class="ufv-pae-bar"></div>'
             + `<div class="ufv-am-scale"><span style="left:0">0</span><span style="left:25%">${DP.AM_BENIGN_MAX}</span><span style="left:75%">${DP.AM_PATH_MIN}</span><span style="right:0">1</span></div>`
             + '<div class="ufv-pae-status"></div>';
@@ -2925,10 +2942,12 @@ const UFVModal = (() => {
 
     function buildVariantFilters() {
         const s = UFVState.state;
-        Object.entries(VARIANT_AXES).forEach(([dim, ax]) =>
-            fillFilterList(ax.list, DataProcessor.getCategorySummary(s.variants, dim, ax.cats), s[ax.set], dim));
-        buildVariantPtmFilters();
         const { names: diseasesToShow, ds } = diseaseNamesToShow();
+        // Row counts over the variants this window can draw (a disease list hides variants without one of its diseases).
+        const countable = DataProcessor.variantsInDiseases(s.variants, diseasesToShow);
+        Object.entries(VARIANT_AXES).forEach(([dim, ax]) =>
+            fillFilterList(ax.list, DataProcessor.getCategorySummary(countable, dim, ax.cats), s[ax.set], dim));
+        buildVariantPtmFilters();
         const dis = byId('ufv-dis-section');
         const list = byId('ufv-dis-list');
         list.textContent = '';
@@ -2956,8 +2975,12 @@ const UFVModal = (() => {
         });
     }
 
+    function renderSequenceFromViewer() { if (byId('ufv-sequence-wrap')) renderSequence(); }
+
     function renderSequence() {
         const s = UFVState.state;
+        // Re-render the strip whenever the 3D cartoon colours change (the viewer debounces to one call per frame).
+        if (StructureViewer.onCartoonChange !== renderSequenceFromViewer) StructureViewer.onCartoonChange = renderSequenceFromViewer;
         const wrap = byId('ufv-sequence-wrap');
         wrap.textContent = '';
         if (!s.sequence) return;
@@ -2977,21 +3000,27 @@ const UFVModal = (() => {
         }
     }
 
-    /** Build one sequence-ribbon track (a chain, or the whole structure when chain is null). */
+    /** Build one sequence-ribbon track (a chain, or the whole structure when chain is null). Each letter carries the
+     *  residue's current 3D cartoon colour (StructureViewer.cartoonColours); marks come from DataProcessor.seqMarks. */
     function buildSequenceTrack(chain, mappedResi, isAlphaFold, label) {
         const s = UFVState.state;
         const hasCoverage = mappedResi !== null;
-        const coverage = new Set(mappedResi || s.sequence.split('').map((_, i) => i + 1));
-        const ptmPos = new Set(activePtms().map(p => p.position));
-        const varPos = new Set(s.variants.map(v => v.position));
-        const displayed = new Set(s.displayedPositions);
-        // Per-chain structure-dependent tiers reflected directly in the ribbon.
-        const mode = getColorMode();
-        const tierColors = mode === 'hotspots' ? { strong: '#b71c1c', moderate: '#e64a19', weak: '#ffa726' }
-                         : mode === 'distantContacts' ? { strong: '#6a1b9a', moderate: '#ab47bc' } : null;
-        let tierMap = null;
-        if (mode === 'hotspots') tierMap = chain != null ? s.analysis.hotspotsByChain?.get(chain) : s.analysis.hotspots;
-        else if (mode === 'distantContacts') tierMap = chain != null ? s.analysis.distantContactsByChain?.get(chain) : s.analysis.distantContacts;
+        const ptmPos = activePtms().map(p => p.position);
+        const varPos = s.variants.map(v => v.position);
+        const faded = [];
+        if (StructureViewer._isFaded && StructureViewer.confidence?.enabled) {
+            const st = UFVState.selectedStructure();
+            const ranges = (chain != null && st?.chainMappings?.[chain]) || st?.mappedRanges || [];
+            (mappedResi || Array.from({ length: s.sequence.length }, (_, i) => i + 1)).forEach(pos => {
+                const r = ranges.find(rg => pos >= rg.uniprotStart && pos <= rg.uniprotEnd);
+                const resi = r ? StructureViewer._resiToPdb(pos, r, chain) : pos;
+                if (StructureViewer._isFaded(chain, resi)) faded.push(pos);
+            });
+        }
+        const marks = DataProcessor.seqMarks(s.sequence.length, mappedResi, ptmPos, varPos, s.displayedPositions, s.nearbyResidues, s.selectedResidue, faded, !hasCoverage || isAlphaFold);
+        let colours = null;
+        try { colours = StructureViewer.cartoonColours ? StructureViewer.cartoonColours(chain) : null; } catch (_) { colours = null; }
+        const model = DataProcessor.seqTrackModel(s.sequence, colours, marks);
 
         const track = document.createElement('div');
         track.className = 'ufv-seq-track';
@@ -3004,29 +3033,18 @@ const UFVModal = (() => {
         }
         const row = document.createElement('div');
         row.className = 'ufv-seq-aas';
-        s.sequence.split('').forEach((aa, idx) => {
-            const pos = idx + 1;
+        model.forEach(({ aa, pos, bg, fg, classes }) => {
             const span = document.createElement('button');
             span.className = 'ufv-seq-aa';
+            classes.forEach(c => span.classList.add(c));
             span.textContent = aa;
             span.title = `${aa}${pos}`;
-            const missing = hasCoverage && !isAlphaFold && !coverage.has(pos);
+            const missing = classes.includes('missing');
             if (missing) {
-                span.classList.add('missing');
                 span.disabled = true;
                 span.title = `${aa}${pos} — not resolved in this ${chain != null ? 'chain' : 'structure'}`;
-            } else if (coverage.has(pos)) {
-                span.classList.add('covered');
             }
-            if (ptmPos.has(pos)) span.classList.add('ptm');
-            if (varPos.has(pos)) span.classList.add('variant');
-            if (displayed.has(pos)) span.classList.add('visible');
-            if (s.nearbyResidues.has(pos)) span.classList.add('nearby');
-            if (s.selectedResidue === pos) span.classList.add('selected');
-            if (!missing && tierMap && tierColors) {
-                const tier = tierMap.get(pos);
-                if (tier) { span.classList.add('feature'); span.style.boxShadow = `inset 0 -3px 0 ${tierColors[tier]}`; }
-            }
+            if (bg) { span.style.background = bg; span.style.color = fg; }
             span.dataset.pos = pos;
             if (!missing) {
                 span.addEventListener('click', () => onClick({ position: pos, variants: s.variants.filter(v => v.position === pos) }, 'sequence', chain));
@@ -3158,7 +3176,8 @@ const UFVModal = (() => {
             bar.style.background = `linear-gradient(to right, ${DataProcessor.DMS_RAMP.join(', ')})`;
             bar.title = d.label;
             const ends = d.mode === 'calibrated' ? ['normal', 'abnormal'] : ['low score', 'high score'];
-            item.append(`${ends[0]} `, bar, ends[1]);
+            bar.style.margin = '0 4px';     // flex drops the text's trailing space, so the gap goes on the ramp itself
+            item.append(ends[0], bar, ends[1]);
             legend.appendChild(item);
             appendLegendItem('#b9c2cf', 'no score');
             const brk = document.createElement('span'); brk.className = 'ufv-legend-break'; legend.appendChild(brk);
@@ -3498,7 +3517,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
                 chk.classList.add('ufv-gnomad-chk');
                 const st = document.createElement('span');
                 st.className = 'ufv-gnomad-status';
-                st.style.cssText = 'font-size:11px;color:var(--ufv-text-secondary);';
+                st.style.cssText = 'font-size:11px;color:var(--ufv-text-secondary);margin-left:8px;';   // gap after the switch
                 gRow.querySelector('.ufv-detail-val').append(lbl, st);
                 chk.addEventListener('change', async () => {
                     _gnomadOn = chk.checked;
@@ -4513,7 +4532,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
             a.href = ot.url; a.textContent = `${ot.symbol} on Open Targets ↗`;
             src.appendChild(a); menu.appendChild(src);
             wrap.append(btn, menu);
-            host.appendChild(wrap);
+            _mountTitleMenu(host, wrap);
             wireDropdown(wrap, btn);
             menu.addEventListener('click', e => e.stopPropagation()); // clicks inside keep the menu open
         }).catch(() => {});
@@ -5539,7 +5558,19 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         }, 1200);
     }
 
+    // Close every open header / sidebar menu except `keep`; returns whether any was open. The menu buttons stop
+    // propagation, so the overlay's outside-click handler never sees them: each opener calls this instead.
+    function _closeMenus(keep) {
+        if (!overlayEl) return false;
+        let any = false;
+        overlayEl.querySelectorAll('#ufv-dl-menu.open, #ufv-cs.open, #ufv-cm.open, .ufv-dropdown.open').forEach(el => {
+            if (el !== keep) { el.classList.remove('open'); any = true; }
+        });
+        return any;
+    }
+
     function close() {
+        _closeMenus();
         _hostScrollLock = false;
         if (overlayEl) overlayEl.style.display = 'none';
         document.documentElement.style.overflow = '';
@@ -5773,6 +5804,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         StructureViewer.confidence.enabled = fade;
         if (fade) StructureViewer.confidence.thr = st.confidenceFade;
         syncFadeLabel();
+        renderSequence();
         StructureViewer.nearbyDistance = st.nearby;
         sensThreshold = st.pocketQ;
         const sl = byId('ufv-sens-slider'); if (sl) sl.value = String(Math.round(st.pocketQ * 100));
@@ -5827,6 +5859,20 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         if (notes.length) shareToast('Shared view restored; ' + notes.join('; '));
     }
 
+    // A link opened at page load can run before injector.js has read the page's "Involvement in disease" headings
+    // (UFVState.state.scrapedDiseases; read when it places the Variant button, and again when UniProt re-renders the
+    // section, which can still be empty the first time). Building the Variant window first would offer every EBI disease
+    // instead of the page's, i.e. a different variant set than the view the link was copied from. Resolves true once
+    // diseases were read, false after `timeoutMs` (an entry without disease headings: the window opens with what it has).
+    async function _waitForDiseaseScrape(timeoutMs) {
+        const t0 = Date.now();
+        while (!(UFVState.state.scrapedDiseases || []).length) {
+            if (Date.now() - t0 >= timeoutMs) return false;
+            await new Promise(r => setTimeout(r, 200));
+        }
+        return true;
+    }
+
     /** Open the viewer in a shared state (`payload` = the #ufv= value). Refuses links for another entry. */
     async function openShared(payload) {
         let st;
@@ -5835,6 +5881,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         if (!chk.ok) { shareToast('3D Feature Viewer: ' + chk.message); return false; }
         const layer = ['var', 'ptm', 'site', 'dom'].find(l => st.layers.includes(l));
         const mode = { var: 'variant', ptm: 'ptm', site: 'sites', dom: 'domains' }[layer] || 'structure';
+        if (mode === 'variant') await _waitForDiseaseScrape(8000);
         await open(mode);
         await applyShareState(st, _openSeq);
         return true;

@@ -46,6 +46,32 @@ PubChem / DrugBank / 2D-3D similarity / ChEMBL links, the pocket's mean pLDDT or
 functional sites, residue character and the closest-contact clash band (AlphaFill: donor identity
 and clash score). The CSV's `nearby_ligands` column lists ligands within 5 Å of each residue.
 
+## Sequence strip (PyMOL and VMD)
+
+The panel's Sequence section sits below Structures, one track per chain in a fixed-height box
+that scrolls. Each letter's background is that residue's current 3D colour, read back from what
+the viewer shows (white or dark text by contrast).
+
+| Mark | Meaning |
+|---|---|
+| red bar above | variant |
+| orange bar below | PTM |
+| bold box | shown in 3D |
+| purple outline | nearby |
+| thick outline | selected |
+| faded letter | low confidence (faded in 3D, see `ufv_confidence`) |
+| pale grey | not in the structure (not clickable) |
+
+Click a letter for the residue report and to focus that chain's residue; this is the only camera
+move. There is no hover. With no structure loaded the sequence is grey and a click gives the
+report only. In PyMOL a `color` typed in the console reaches the strip at the next panel or layer
+action (PyMOL has no colour-change callback).
+
+VMD `ufv_bfactor` colours with the extension gradient #313695, #f7f7f7, #d73027 over B 0 to 100
+(clamped; above 100 is full red) using a borrowed colour scale, restored when the colouring is
+removed. Without the plugin backend it falls back to VMD's BWR scale. Changing VMD's colour-scale
+midpoint, min or max while it is on restores plain BWR; re-apply `ufv_bfactor`.
+
 ## Search facets, share links and complexes
 
 The search box of the annotation list (and `ufv_show_annotations ... search=`, `FeatureViewer.filter`) takes free text plus `facet:value` terms; `+` separates several values of one facet, and terms combine with AND. Facets: `cons:` `src:` `dis:` `cat:` `pos:` `af:` `sub:` `cv:` `plddt:` `dms:`.

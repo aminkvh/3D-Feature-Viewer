@@ -28,6 +28,8 @@ const MolstarViewer = (() => {
   let _partnerCartoon = [];       // multichain: partner-protein cartoon overrides by PDB author residue {chain, resi, color}
   let _chimericCartoon = [];      // chimeric-partner highlighting overrides {chain, resi, color}
   let cartoonDirty = false, markersDirty = false;
+  let _resolvedCartoon = new Map(); // 'chain|resi' -> colour after the last cartoon flush (see cartoonColours)
+  let _cartoonNotifyQueued = false;
   let lastCartoonJSON = '', lastMarkersJSON = '', lastLabelsJSON = '';  // dedup: skip unchanged sends
   let _clickFn = null, _hoverFn = null, _hoverOutFn = null;  // native-pick handlers (from _bindHover)
   let _focusRegion = null;        // Set of 'chain|pdbResi' shown as sticks in focus → their spheres are excluded
@@ -434,6 +436,17 @@ const MolstarViewer = (() => {
       ranges.forEach(r => { for (let i = r.uniprotStart; i <= r.uniprotEnd; i++) { if (!obs) residues.push(i); else { const pdbResi = this._resiToPdb(i, r, chain); if (obs.has(pdbResi)) residues.push(i); } } });
       return residues.length > 0 ? residues : null;
     },
+    /** UniProt position -> colour each mapped residue of chain (null = single-chain / all) shows after the last flush
+     *  (resolved overrides incl. partner/chimeric, else the cartoon base colour). */
+    cartoonColours(chain = null) {
+      const s = this.currentStructure;
+      let reverse = this._reverseResidueMapForChain(chain);
+      if (!reverse.size && !s?.mappedRanges?.length) {   // no PDB->UniProt mapping (AlphaFold model): PDB numbering IS UniProt numbering
+        reverse = new Map(); atoms.forEach(a => { if (a.atom === 'CA' && (chain == null || a.chain === chain)) reverse.set(a.resi, a.resi); });
+      }
+      const eff = chain != null ? chain : (s?.chainIds?.[0] ?? s?.chainId ?? null);
+      return DataProcessor.uniColours(_resolvedCartoon, cartoonBase, reverse, eff);
+    },
     _reverseResidueMapForChain(chain = null) {
       const out = new Map(); const s = this.currentStructure; if (!s) return out;
       // A partner chain (a DIFFERENT protein in a complex) must NOT inherit our protein's mapping — doing
@@ -518,9 +531,7 @@ const MolstarViewer = (() => {
         this.viewer.setStyle({}, { cartoon: { ...base, colorfunc: atom => { const b = atom.b; if (b >= 90) return '#0053d6'; if (b >= 70) return '#65cbf3'; if (b >= 50) return '#ffdb13'; return '#ff7d45'; } } });
       } else if (mode === 'bfactor') {
         this.viewer.setStyle({}, { cartoon: { ...base, colorfunc: atom => {
-          const v = Math.max(0, Math.min(100, atom.b));
-          if (v <= 50) { const t = v / 50; return `rgb(${Math.round(49 + 198 * t)},${Math.round(54 + 193 * t)},${Math.round(149 + 98 * t)})`; }
-          const t = (v - 50) / 50; return `rgb(${Math.round(247 - 32 * t)},${Math.round(247 - 199 * t)},${Math.round(247 - 208 * t)})`;
+          return DataProcessor.bfactorColour(atom.b, UFVHeatmap.rampRgb);
         } } });
       } else if (mode === 'hotspots') {
         this.viewer.setStyle({}, { cartoon: { ...base, color: '#b9c2cf' } });
@@ -584,7 +595,16 @@ const MolstarViewer = (() => {
         for (const o of resColor.values()) { if (!byColor.has(o.color)) byColor.set(o.color, []); byColor.get(o.color).push([o.chain, o.resi]); }
         const payload = { base: cartoonBase || '#d0d0d0', groups: [...byColor.entries()].map(([color, residues]) => ({ color, residues })) };
         const j = JSON.stringify(payload);
-        if (j !== lastCartoonJSON) { lastCartoonJSON = j; send('setCartoon', payload).catch(() => {}); }
+        _resolvedCartoon = new Map(); resColor.forEach((o, k) => _resolvedCartoon.set(k, o.color));
+        if (j !== lastCartoonJSON) {
+          lastCartoonJSON = j; send('setCartoon', payload).catch(() => {});
+          // One notification per animation frame so the sequence strip re-reads the new colours.
+          // The modal drives the live object (StructureViewer after Object.assign), not api: read the hook from there.
+          if (typeof (liveRef || api).onCartoonChange === 'function' && !_cartoonNotifyQueued) {
+            _cartoonNotifyQueued = true;
+            requestAnimationFrame(() => { _cartoonNotifyQueued = false; try { (liveRef || api).onCartoonChange(); } catch (_) {} });
+          }
+        }
         cartoonDirty = false;
       }
       if (markersDirty) {

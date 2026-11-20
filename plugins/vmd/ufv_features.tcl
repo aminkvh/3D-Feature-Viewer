@@ -50,7 +50,8 @@ proc ::ufv::feat::_joined {id name ok res} {
 }
 
 # Categorical cartoon mode from explicit selections (residues without a UniProt position, e.g. chimera):
-# groups {{colour-id seltext} ..}; same state handling as ::ufv::cartoon::categorical.
+# groups {{colour-id seltext} ..}; same state handling as ::ufv::cartoon::categorical (the groups are kept as
+# {cartoon selgroups} for the sequence strip's colour read-back).
 proc ::ufv::feat::cartoon_sel {mol mode groups {rebuild ""}} {
     ::ufv::layers::batch {
         set b [::ufv::cartoon::base_idx $mol]
@@ -63,8 +64,8 @@ proc ::ufv::feat::cartoon_sel {mol mode groups {rebuild ""}} {
         mol modcolor $b $mol ColorID [::ufv::palette::base]
         mol showrep $mol $b 1
     }
-    ::ufv::st::put $mol cartoon [dict create mode $mode kind categorical basesel $bsel basehex ""]
-    ::ufv::st::put $mol [list modes $mode] [dict create basesel $bsel basehex ""]
+    ::ufv::st::put $mol cartoon [dict create mode $mode kind categorical basesel $bsel basehex "" selgroups $groups]
+    ::ufv::st::put $mol [list modes $mode] [dict create basesel $bsel basehex "" selgroups $groups]
     ::ufv::emit cartoon $mol $mode
     return [llength $groups]
 }

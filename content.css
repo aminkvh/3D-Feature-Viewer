@@ -206,10 +206,12 @@
 }
 
 /* --- Modal Header --- */
+/* Three fixed columns: the structure selector keeps its place when the Tractability / Overlay menus
+   appear next to the title after their data loads (a flex row shifted it sideways). */
 .ufv-modal-header {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 400px) minmax(0, 1fr);
     align-items: center;
-    justify-content: space-between;
     gap: 12px;
     padding: 12px 20px;
     background: var(--ufv-bg-secondary);
@@ -221,9 +223,19 @@
     display: flex;
     align-items: center;
     gap: 10px;
+    min-width: 0;
 }
+/* One line in the fixed-width left column: on narrow windows the heading truncates (…)
+   instead of wrapping and growing the header; the menu buttons stay whole (a clipped control looks broken). */
+.ufv-modal-title .ufv-badge { flex-shrink: 0; }
+.ufv-modal-title .ufv-dropdown { flex-shrink: 0; }
+.ufv-modal-title .ufv-dropdown-btn { white-space: nowrap; }
 
 .ufv-modal-title h2 {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: 15px;
     font-weight: 600;
     margin: 0;
@@ -588,6 +600,7 @@ button.ufv-clinvar-details:disabled { cursor: progress; opacity: .6; }
 .ufv-modal-actions {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 6px;
 }
 
@@ -918,7 +931,10 @@ button.ufv-clinvar-details:disabled { cursor: progress; opacity: .6; }
     border: 1px solid var(--ufv-border-hover);
     border-radius: 5px;
     box-shadow: 0 4px 12px var(--ufv-shadow);
-    overflow: hidden;
+    /* the MaveDB score-set list can be long: scroll inside the menu instead of running off the modal */
+    max-height: min(520px, 55vh);
+    overflow-x: hidden;
+    overflow-y: auto;
 }
 
 .ufv-cm.open .ufv-cm-drop {
@@ -964,10 +980,29 @@ button.ufv-clinvar-details:disabled { cursor: progress; opacity: .6; }
 
 /* pLDDT fade toggle + facet (AlphaFold models) */
 .ufv-fade-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-.ufv-fade-lbl { font-size: 10.5px; color: var(--ufv-text-secondary); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ufv-fade-facet { width: 84px; font-size: 10.5px; padding: 2px 5px; border: 1px solid var(--ufv-border); border-radius: 4px; background: var(--ufv-bg-tertiary); color: var(--ufv-text-secondary); }
+.ufv-fade-lbl { font-size: 10.5px; color: var(--ufv-text-secondary); flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Facet boxes (plddt: / dms:): same look as the other modal text inputs (.ufv-cpdb-url). The !important
+   rules are needed because uniprot.org styles every text input (white, full width, tall). */
+.ufv-fade-facet {
+    flex: none;
+    width: 84px !important;
+    height: 22px !important;
+    margin: 0 !important;
+    padding: 2px 6px !important;
+    box-sizing: border-box !important;
+    font-size: 10.5px !important;
+    font-family: inherit !important;
+    background: var(--ufv-bg-secondary) !important;
+    border: 1px solid var(--ufv-border-hover) !important;
+    border-radius: 4px !important;
+    box-shadow: none !important;
+    color: var(--ufv-text-primary) !important;
+}
+.ufv-fade-facet.ufv-dms-facet { width: 130px !important; }
+.ufv-fade-facet::placeholder { color: var(--ufv-text-muted); }
+.ufv-fade-facet:focus { outline: none !important; border-color: var(--ufv-accent-border) !important; }
 .ufv-fade-row.ufv-fade-off { visibility: hidden; }
-.ufv-fade-facet.ufv-fade-bad { border-color: #d32f2f; }
+.ufv-fade-facet.ufv-fade-bad { border-color: #e53935 !important; }
 
 /* Sensitivity slider (FDR q-value threshold for the constraint-pocket mode) */
 .ufv-sens-slider {
@@ -1041,19 +1076,19 @@ button.ufv-clinvar-details:disabled { cursor: progress; opacity: .6; }
 
 .ufv-seq-aa.covered { color: var(--ufv-text-primary); background: var(--ufv-bg-hover); }
 .ufv-seq-aa.missing {
-    color: var(--ufv-text-muted) !important;
-    background: transparent !important;
+    color: #b0bec5 !important;
+    background: #eceff1 !important;
     border-color: transparent !important;
-    opacity: 0.38;
     cursor: not-allowed;
     /* pointer-events left on so the title tooltip still shows on hover */
 }
+.ufv-seq-aa.faded { opacity: 0.45; }
 .ufv-seq-aa.ptm { border-bottom-color: #ffab40; }
 .ufv-seq-aa.variant { border-top-color: #ef5350; }
-.ufv-seq-aa.visible { background: var(--ufv-accent-bg); color: var(--ufv-accent); }
+.ufv-seq-aa.visible { font-weight: 700; box-shadow: inset 0 0 0 1.5px #111827, 0 0 0 1px #ffffff; }
 .ufv-seq-aa.nearby { outline: 1px solid #7b1fa2; }
 .ufv-seq-aa.hovered, .ufv-seq-aa:not(:disabled):hover { outline: 2px solid var(--ufv-accent); outline-offset: -1px; }
-.ufv-seq-aa.selected { background: #ffffff; color: #111827; border-color: var(--ufv-accent); }
+.ufv-seq-aa.selected { outline: 3px solid #111827; outline-offset: -1px; box-shadow: 0 0 0 1px #ffffff; font-weight: 700; z-index: 1; position: relative; }
 
 .ufv-legend {
     position: absolute;
@@ -1161,15 +1196,20 @@ button.ufv-clinvar-details:disabled { cursor: progress; opacity: .6; }
 
 .ufv-toast {
     position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 2147483647;
-    max-width: min(560px, 90vw); padding: 10px 16px; border-radius: 8px; font: 13px/1.4 system-ui, sans-serif;
-    background: #263238; color: #fff; box-shadow: 0 4px 16px rgba(0, 0, 0, .35); pointer-events: none;
+    max-width: min(560px, 90vw); padding: 8px 14px; border-radius: 6px;
+    font: 12px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--ufv-bg-secondary); color: var(--ufv-text-primary); border: 1px solid var(--ufv-border-hover);
+    box-shadow: 0 4px 12px var(--ufv-shadow); pointer-events: none;
 }
 .ufv-dl-opt {
     display: block;
     width: 100%;
     text-align: left;
     padding: 8px 12px;
-    font-size: 12px;
+    font-size: 12px !important;      /* uniprot.org's button rules otherwise enlarge it (~17px) */
+    line-height: 1.4 !important;
+    white-space: nowrap;
+    margin: 0 !important;
     color: var(--ufv-text-primary);
     background: none;
     border: none;
@@ -1412,6 +1452,7 @@ button.ufv-clinvar-details:disabled { cursor: progress; opacity: .6; }
     min-height: 0;          /* allow the flex child to shrink so overflow-y actually scrolls (was clipping the last item) */
     overflow-y: auto;
     overscroll-behavior: contain;
+    scrollbar-gutter: stable;   /* expanding a section must not shift the rows sideways when the scrollbar appears */
     padding: 6px 6px 16px;  /* extra bottom padding so the last item clears the footer / isn't flush */
 }
 
@@ -1667,8 +1708,13 @@ button.ufv-clinvar-details:disabled { cursor: progress; opacity: .6; }
     left: 0;
     right: 0;
     z-index: 10;
+    /* Fixed height: sections that load late (binding, predictions) or expand scroll inside the panel instead of
+       moving its top edge, so the header and the rows under the pointer stay put. */
+    height: min(440px, calc(100% - 90px));
     max-height: calc(100% - 90px);
+    box-sizing: border-box;
     overflow-y: auto;
+    scrollbar-gutter: stable;   /* the scrollbar appearing on expand must not shift the rows sideways */
     border-top: 1px solid var(--ufv-border);
     background: var(--ufv-bg-tertiary);
     box-shadow: 0 -4px 16px var(--ufv-shadow);
@@ -2773,15 +2819,17 @@ input.ufv-lig-eye[type="checkbox"]:checked::after {
     color: var(--ufv-text-primary);
     font-size: 12px;
 }
-.ufv-pae-hdr { display: flex; align-items: center; justify-content: space-between; height: 20px; font-weight: 600; }
-.ufv-pae-close { background: none; border: none; color: inherit; cursor: pointer; font-size: 12px; padding: 0 4px; }
+.ufv-pae-hdr { display: flex; align-items: center; justify-content: space-between; height: 20px; flex: none; font-size: 12.5px; font-weight: 600; }
+/* panel close buttons: same box as the residue panel's close (.ufv-details-close) */
+.ufv-pae-close, .ufv-prov-close { width: 20px; height: 20px; padding: 0; display: flex; align-items: center; justify-content: center; border-radius: 4px; background: none; border: 1px solid var(--ufv-border-hover); color: var(--ufv-text-secondary); cursor: pointer; font-size: 12px; }
+.ufv-pae-close:hover, .ufv-prov-close:hover { background: #ff1744; border-color: #ff1744; color: #fff; }
 .ufv-pae-canvas { width: 320px; height: 320px; flex: none; cursor: crosshair; border: 1px solid var(--ufv-border); }
 .ufv-pae-bar { height: 8px; flex: none; border-radius: 2px; }
 .ufv-pae-scale { display: flex; justify-content: space-between; height: 14px; font-size: 10px; opacity: 0.8; }
 .ufv-pae-status { height: 32px; overflow: hidden; font-size: 11px; opacity: 0.9; }
 /* --- AlphaMissense map panel (fixed size; the canvas scrolls horizontally for long proteins) --- */
 .ufv-am-panel { width: 520px; height: 332px; }
-.ufv-am-body { display: flex; flex: none; height: 216px; }
+.ufv-amap-body { display: flex; flex: none; height: 216px; }
 .ufv-am-axis { flex: none; width: 14px; font-size: 9px; line-height: 10px; text-align: center; padding-top: 0; opacity: 0.85; }
 .ufv-am-scroll { flex: 1; min-width: 0; overflow-x: scroll; overflow-y: hidden; border: 1px solid var(--ufv-border); }
 .ufv-am-canvas { display: block; cursor: crosshair; }
@@ -2808,8 +2856,7 @@ input.ufv-lig-eye[type="checkbox"]:checked::after {
     color: var(--ufv-text-primary);
     font-size: 12px;
 }
-.ufv-prov-hdr { display: flex; align-items: center; justify-content: space-between; height: 20px; flex: none; font-weight: 600; }
-.ufv-prov-close { background: none; border: none; color: inherit; cursor: pointer; font-size: 12px; padding: 0 4px; }
+.ufv-prov-hdr { display: flex; align-items: center; justify-content: space-between; height: 20px; flex: none; font-size: 12.5px; font-weight: 600; }
 .ufv-prov-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .ufv-prov-table { width: 100%; border-collapse: collapse; font-size: 11px; }
 .ufv-prov-table th { text-align: left; font-weight: 600; padding: 2px 4px; border-bottom: 1px solid var(--ufv-border); }

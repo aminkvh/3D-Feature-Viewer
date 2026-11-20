@@ -72,6 +72,9 @@ PARITY = [
     ("ANN_CONS_TOKENS", "ANN_CONS_TOKENS"),     # cons: / src: facets (extension checkbox sets <-> tokens) and the dms: facet bands
     ("ANN_SRC_TOKENS", "ANN_SRC_TOKENS"),
     ("DMS_FACET_BANDS", "DMS_FACET_BANDS"),
+    ("BFACTOR_RAMP", "BFACTOR_RAMP"),           # sequence strip
+    ("BFACTOR_MAX", "BFACTOR_MAX"),
+    ("SEQ_MARK_COLOURS", "SEQ_MARK_COLOURS"),
 ]
 # (classifier key in dump_js.js output, function in ufv_core.py)
 CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"),
@@ -84,8 +87,9 @@ CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"
                ("clinvarIds", "clinvar_ids"), ("clinvarSummary", "clinvar_parse_summary"), ("clinvarDetailText", "clinvar_detail_text"),
                ("protvarComplexes", "protvar_complex_rows"), ("protvarPositions", "protvar_query_positions"), ("protvarGenes", "protvar_parse_genes"),
                ("protvarResidue", "protvar_residue_accession"),
-               ("stateUrl", "state_url_or_error")]
-MULTI_ARG = {"isLowConfidence", "paeBetween", "paeDomains", "paeDomainLegend", "rampRgb", "maveOffset", "dmsSummary", "dmsFacet", "provenanceHeader", "provenanceUsed", "amMatrixSha", "amOverlay", "amCell", "clinvarSummary", "clinvarDetailText", "protvarComplexes", "protvarResidue", "protvarPositions"}      # classifiers called with the input list spread as arguments
+               ("stateUrl", "state_url_or_error"),
+               ("seqMarks", "seq_marks"), ("seqTextColour", "seq_text_colour")]
+MULTI_ARG = {"isLowConfidence", "paeBetween", "paeDomains", "paeDomainLegend", "rampRgb", "maveOffset", "dmsSummary", "dmsFacet", "provenanceHeader", "provenanceUsed", "amMatrixSha", "amOverlay", "amCell", "clinvarSummary", "clinvarDetailText", "protvarComplexes", "protvarResidue", "protvarPositions", "seqMarks"}      # classifiers called with the input list spread as arguments
 # (key in ::ufv::gui::FACTOK, name in ufv_core.py)
 TOKEN_LISTS = [("af", "ANN_AF_TOKENS"), ("sub", "ANN_SUB_TOKENS"), ("cv", "ANN_CV_TOKENS")]
 

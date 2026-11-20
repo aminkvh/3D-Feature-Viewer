@@ -1153,6 +1153,10 @@ const DataProcessor = {
     DMS_MIN_AGREEMENT: 0.95,
     // Diverging ramp over the unit interval: 0 = normal / low score (blue), 1 = abnormal / high score (red).
     DMS_RAMP: ['#2166ac', '#67a9cf', '#f7f7f7', '#ef8a62', '#b2182b'],
+    // Sequence strip (mirrored in ufv_core.py seq_marks / seq_text_colour): B-factor ramp and mark colours.
+    BFACTOR_RAMP: ['#313695', '#f7f7f7', '#d73027'],
+    BFACTOR_MAX: 100,
+    SEQ_MARK_COLOURS: { variant: '#ef5350', ptm: '#ffab40', nearby: '#7b1fa2', missing_bg: '#eceff1', missing_fg: '#b0bec5' },
     DMS_UNCALIBRATED_LABEL: 'uncalibrated: higher = ? (see assay)',
     DMS_CALIBRATED_LABEL: 'calibrated: blue = normal, red = abnormal',
     // Data provenance: the tool version written to every export header and the sources in canonical order.
@@ -1277,6 +1281,67 @@ const DataProcessor = {
         const out = new Map();
         this.dmsUnits(agg).forEach((u, pos) => out.set(pos, '#' + rampRgb(this.DMS_RAMP, u).map(x => x.toString(16).padStart(2, '0')).join('')));
         return out;
+    },
+
+    /** Per-residue flags for the sequence strip (index i = position i+1; positions outside 1..seqLen ignored; args are arrays or Sets).
+     *  covered null/undefined or whole = nothing missing. Mirrors ufv_core.py seq_marks. */
+    seqMarks(seqLen, covered, ptmPos, varPos, shownPos, nearbyPos, selected, fadedPos, whole) {
+        const inset = v => new Set(Array.from(v || []).filter(p => Number.isInteger(p) && p >= 1 && p <= seqLen));
+        const cov = covered == null || whole ? null : inset(covered);
+        const ptm = inset(ptmPos), vr = inset(varPos), shown = inset(shownPos), near = inset(nearbyPos), fade = inset(fadedPos);
+        const out = [];
+        for (let p = 1; p <= seqLen; p++) out.push({ missing: cov !== null && !cov.has(p), ptm: ptm.has(p), variant: vr.has(p), shown: shown.has(p), nearby: near.has(p), selected: p === selected, faded: fade.has(p) });
+        return out;
+    },
+
+    /** Letter colour on a residue cell: '#ffffff' when the WCAG relative luminance of '#rrggbb' / 'rgb(r,g,b)' is < 0.45, else '#111827'. */
+    seqTextColour(colour) {
+        const s = String(colour).trim();
+        let m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(s), rgb;
+        if (m) rgb = [1, 2, 3].map(i => parseInt(m[i], 16));
+        else { m = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i.exec(s); rgb = m ? [1, 2, 3].map(i => parseInt(m[i], 10)) : [0, 0, 0]; }
+        const [r, g, bl] = rgb.map(c => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * bl < 0.45 ? '#ffffff' : '#111827';
+    },
+
+    /** B-factor cartoon colour: 'rgb(r,g,b)' along BFACTOR_RAMP at clamp(b,0,100)/BFACTOR_MAX (rampRgb = UFVHeatmap.rampRgb). */
+    bfactorColour(b, rampRgb) {
+        const v = Math.max(0, Math.min(this.BFACTOR_MAX, Number(b)));
+        return 'rgb(' + rampRgb(this.BFACTOR_RAMP, v / this.BFACTOR_MAX).join(',') + ')';
+    },
+
+    /** UniProt position -> cartoon colour for one chain. resolved: Map 'chain|resi' ('' chain = any) -> colour; reverse: Map pdbResi -> uniprotPos
+     *  (the structure's mapped residues); base: colour of residues with no override (default '#d0d0d0'). */
+    uniColours(resolved, base, reverse, chain) {
+        const out = new Map(), key = chain == null ? '' : chain;
+        // No chain known (an AlphaFold model has no chainIds): per-atom colorfunc modes (pLDDT, B-factor) still key
+        // their colours by the atom's chain ('A|resi') -> fall back to any chain's colour for that residue number.
+        let anyChain = null;
+        if (chain == null) {
+            anyChain = new Map();
+            resolved.forEach((c, k) => { const i = k.indexOf('|'); if (i > 0) { const r = k.slice(i + 1); if (!anyChain.has(r)) anyChain.set(r, c); } });
+        }
+        reverse.forEach((uni, pdb) => out.set(uni, resolved.get(key + '|' + pdb) ?? resolved.get('|' + pdb) ??
+            (anyChain && anyChain.get(String(pdb))) ?? base ?? '#d0d0d0'));
+        return out;
+    },
+
+    /** Render model of one sequence-strip track: [{aa, pos, bg, fg, classes}] (colours: object or Map by position -> css colour; missing cells carry no inline colours). */
+    seqTrackModel(sequence, colours, marks) {
+        const get = p => (colours instanceof Map ? colours.get(p) : (colours || {})[p]);
+        return Array.from(sequence).map((aa, i) => {
+            const pos = i + 1, mk = marks[i] || {}, classes = [];
+            if (mk.missing) classes.push('missing');
+            if (mk.ptm) classes.push('ptm');
+            if (mk.variant) classes.push('variant');
+            if (mk.shown) classes.push('visible');
+            if (mk.nearby) classes.push('nearby');
+            if (mk.selected) classes.push('selected');
+            if (mk.faded) classes.push('faded');
+            if (mk.missing) return { aa, pos, bg: this.SEQ_MARK_COLOURS.missing_bg, fg: this.SEQ_MARK_COLOURS.missing_fg, classes };
+            const c = get(pos);
+            return { aa, pos, bg: c || null, fg: c ? this.seqTextColour(c) : null, classes };
+        });
     },
 
     // ---- dms: search facet (mirrored in ufv_core.py parse_dms_facet / dms_facet_match; tokens in DMS_FACET_BANDS) ---------------
@@ -1519,6 +1584,28 @@ const DataProcessor = {
     },
 
     /** Summary counts for any categorical variant field (category order kept, 0-count skipped). */
+    /** Coverage (% of the sequence, 1 decimal) for the structure selector. RCSB's modelled-residue count is per chain,
+     *  so a chimeric chain also counts its fusion partner: cap it by the residues mapped to this protein (each counted
+     *  once) and by the sequence length. */
+    structureCoveragePct(modelled, mappedRanges, sequenceLength) {
+        if (!(sequenceLength > 0) || !(modelled > 0)) return 0;
+        let n = modelled;
+        if (mappedRanges && mappedRanges.length) {
+            const seen = new Set();
+            mappedRanges.forEach(r => { for (let i = r.uniprotStart; i <= r.uniprotEnd && i <= sequenceLength; i++) seen.add(i); });
+            n = Math.min(n, seen.size);
+        }
+        return Math.round((Math.min(n, sequenceLength) / sequenceLength) * 1000) / 10;
+    },
+
+    /** Variants a disease-filtered window can draw: those with one of `names` (null / empty = no disease filter, all).
+     *  Sidebar row counts use this, so a row never promises variants that ticking it cannot show. */
+    variantsInDiseases(variants, names) {
+        if (!names || !names.length) return variants;
+        const set = new Set(names);
+        return variants.filter(v => (v.diseases || []).some(d => set.has(d)));
+    },
+
     getCategorySummary(variants, field, categories) {
         const s = {};
         for (const cat of Object.keys(categories)) s[cat] = { count: 0, color: categories[cat].color };

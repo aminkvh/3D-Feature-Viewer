@@ -87,20 +87,33 @@ proc ::ufv::gui::theme {} {
     } elseif {$cur in {default classic} && "clam" in $names} {
         catch { ttk::style theme use clam }
     }
-    ttk::style configure Ufv.Treeview -rowheight 20 -font ufvSmall -background white -fieldbackground white -borderwidth 0
+    # Row heights follow the font (line height + 7 px): fixed pixel heights were cramped once Windows display scaling
+    # enlarges the point-sized fonts.
+    set rh  [expr {[font metrics ufvSmall -linespace] + 7}]
+    set rhs [expr {[font metrics ufvSymSmall -linespace] + 7}]
+    ttk::style configure Ufv.Treeview -rowheight $rh -font ufvSmall -background white -fieldbackground white -borderwidth 0
     ttk::style map Ufv.Treeview -background [list selected $C(sel)] -foreground [list selected $C(fg)]
     ttk::style configure Ufv.Treeview.Heading -font ufvSmallB -padding {4 1}
     # annotation list: check boxes are symbol glyphs (Segoe UI Symbol has them + Latin); heading = tri-state box
-    ttk::style configure Ufv.Ann.Treeview -rowheight 19 -font ufvSymSmall -background white -fieldbackground white -borderwidth 0
+    ttk::style configure Ufv.Ann.Treeview -rowheight $rhs -font ufvSymSmall -background white -fieldbackground white -borderwidth 0
     ttk::style map Ufv.Ann.Treeview -background [list selected $C(sel)] -foreground [list selected $C(fg)]
     ttk::style configure Ufv.Ann.Treeview.Heading -font ufvSymSmallB -padding {3 1}
     # loaded-molecule list: tick boxes / delete cross are symbol glyphs
-    ttk::style configure Ufv.Struct.Treeview -rowheight 20 -font ufvSymSmall -background white -fieldbackground white -borderwidth 0
+    ttk::style configure Ufv.Struct.Treeview -rowheight $rhs -font ufvSymSmall -background white -fieldbackground white -borderwidth 0
     ttk::style map Ufv.Struct.Treeview -background [list selected $C(sel)] -foreground [list selected $C(fg)]
     # uniform 24 px control height (the flat buttons are 24 px)
     ttk::style configure Ufv.TCombobox -padding {5 3 4 4}
     ttk::style configure Ufv.TSpinbox -padding {4 2 2 2}
     ttk::style configure Ufv.TEntry -padding {5 2 4 3}
+}
+
+# Inputs are created with the panel font explicitly: VMD sets an app-wide pixel font option (Helvetica -12, not scaled with
+# the display) at a priority that beats option-database defaults, so combos / entries / spin boxes looked smaller than the
+# rest. A combobox's pop-down list is a separate listbox: it gets the font too.
+proc ::ufv::gui::combo {w args} {
+    ttk::combobox $w -font ufvNorm {*}$args
+    if {![catch { ttk::combobox::PopdownWindow $w } pd]} { catch { $pd.f.l configure -font ufvNorm } }
+    return $w
 }
 
 # hover tint for the flat classic buttons (Tk on Windows has no hover state for them)
@@ -576,7 +589,7 @@ proc ::ufv::gui::build {} {
             varA "Var" 2 30 "Report: pathogenic variants within this CA distance" \
             nearby "Nearby" 3 15 "Residue / ligand focus neighbourhood (any-atom distance) and the report's Nearby list - ufv_nearby"] {
         label $r.l$k -text $lbl -bg $C(drawer) -font ufvSmall
-        ttk::spinbox $r.$k -from $lo -to $hi -increment 1 -width 3 -textvariable ::ufv::gui::v($k) \
+        ttk::spinbox $r.$k -font ufvNorm -from $lo -to $hi -increment 1 -width 3 -textvariable ::ufv::gui::v($k) \
             -command [list ::ufv::gui::on_radius $k] -style Ufv.TSpinbox
         bind $r.$k <Return> [list ::ufv::gui::on_radius $k]
         pack $r.l$k $r.$k -side left -padx {4 0}
@@ -610,7 +623,7 @@ proc ::ufv::gui::build {} {
     # ---- Protein: accession + Fetch + more (UniProt page, AI name, re-fetch)
     set b [section protein "Protein" "UniProt accession, entry summary, ProtNLM name, tractability"]
     set r [frame $b.r -bg $C(bg)]
-    ttk::entry $r.e -textvariable ::ufv::gui::v(uid) -width 12 -style Ufv.TEntry
+    ttk::entry $r.e -font ufvNorm -textvariable ::ufv::gui::v(uid) -width 12 -style Ufv.TEntry
     bind $r.e <Return> ::ufv::gui::fetch
     tip $r.e "UniProt accession - press Enter to fetch"
     btn $r.f "Fetch" ::ufv::gui::fetch "Fetch UniProt annotations and the list of structures (Enter)" -primary 1
@@ -634,7 +647,7 @@ proc ::ufv::gui::build {} {
     # ---- Structures: combo + Load + more (Load all, Align, Numbering, unmapped)
     set b [section structures "Structures" "Choose / load / align structures; click a loaded molecule to make it active"]
     set r [frame $b.r -bg $C(bg)]
-    ttk::combobox $r.c -textvariable ::ufv::gui::v(struct) -state readonly -width 8 -style Ufv.TCombobox
+    ::ufv::gui::combo $r.c -textvariable ::ufv::gui::v(struct) -state readonly -width 8 -style Ufv.TCombobox
     tip $r.c "Structures of this accession (AlphaFold, PDB, AlphaFill, isoforms)"
     btn $r.l "Load" ::ufv::gui::load_selected "Download and load the selected structure"
     set m [mbtn $r.mo $U(more) "More: load all, align, residue numbering, unmapped residues" -font ufvSymB -padx 7]
@@ -663,18 +676,22 @@ proc ::ufv::gui::build {} {
     pack $r2.l -side left -fill x -expand 1
     set S(maplabel) $r2.l
 
+    # ---- Sequence: the letters in their current 3D colours + annotation marks; click a letter = focus + zoom
+    set b [section sequence "Sequence" "The protein sequence in the colours the 3D view shows. Red bar above = variant, orange bar below = PTM, dark box = shown in 3D, purple box = nearby, thick box = selected residue, pale letter = low confidence, grey = not in the structure. Click a letter to show and zoom to that residue (of that chain)."]
+    pack [::ufv::seq::build $b] -fill x
+
     # ---- Colouring: cartoon colouring (one drop-down), AlphaFill identity (AlphaFill models only)
     set b [section layers "Colouring" "Cartoon colouring of the active structure (the annotation spheres are in Annotations)"]
     set f0 [frame $b.f0 -bg $C(bg)]
     label $f0.l -text "Colour" -bg $C(bg) -fg $C(grey) -font ufvSmall
     set labels {}
     foreach {lbl md} $cartmodes { lappend labels $lbl }
-    ttk::combobox $f0.c -textvariable ::ufv::gui::v(cart) -values $labels -state readonly -width 15 -style Ufv.TCombobox \
+    ::ufv::gui::combo $f0.c -textvariable ::ufv::gui::v(cart) -values $labels -state readonly -width 15 -style Ufv.TCombobox \
         -height 12
     bind $f0.c <<ComboboxSelected>> ::ufv::gui::apply_cartoon
     tip $f0.c "Cartoon colouring of the active structure (analyses run in the background, then are cached)"
     label $f0.ql -text "q $U(le)" -bg $C(bg) -fg $C(grey) -font ufvSmall
-    ttk::spinbox $f0.q -from 0.01 -to 0.40 -increment 0.01 -format %.2f -width 5 -textvariable ::ufv::gui::v(q) \
+    ttk::spinbox $f0.q -font ufvNorm -from 0.01 -to 0.40 -increment 0.01 -format %.2f -width 5 -textvariable ::ufv::gui::v(q) \
         -command ::ufv::gui::on_q -style Ufv.TSpinbox
     bind $f0.q <Return> ::ufv::gui::on_q
     tip $f0.q "Constraint-pocket sensitivity: FDR threshold (BH q)"
@@ -687,7 +704,7 @@ proc ::ufv::gui::build {} {
     pack $f0 -fill x
     set fa [frame $b.aff -bg $C(bg)]
     label $fa.l -text "AlphaFill donor identity" -bg $C(bg) -fg $C(grey) -font ufvSmall
-    ttk::combobox $fa.c -textvariable ::ufv::gui::v(aff) -state readonly -width 9 -style Ufv.TCombobox \
+    ::ufv::gui::combo $fa.c -textvariable ::ufv::gui::v(aff) -state readonly -width 9 -style Ufv.TCombobox \
         -values [lmap p {25 30 40 50 60 70 80 90} { format "%s %d%%" $U(ge) $p }]
     set v(aff) [format "%s 25%%" $U(ge)]
     bind $fa.c <<ComboboxSelected>> ::ufv::gui::aff_select
@@ -704,10 +721,10 @@ proc ::ufv::gui::build {} {
     # ---- Annotations v3: category drop-down + search + reset + Filters; the list with check boxes (checked = in 3D)
     set b [section annotations "Annotations" "Tick a row to show it in 3D (the header box ticks every row shown). Click a row for its report, double-click (or Enter) to zoom; Space ticks the selected rows. Search: free text, positions (1378, 100-200), mutations (N1378H), \"phrases\", cons: src: dis: cat: (a|b = either)."]
     set r [frame $b.r -bg $C(bg)]
-    ttk::combobox $r.k -textvariable ::ufv::gui::v(kind) -state readonly -width 16 -style Ufv.TCombobox -height 10
+    ::ufv::gui::combo $r.k -textvariable ::ufv::gui::v(kind) -state readonly -width 16 -style Ufv.TCombobox -height 10
     bind $r.k <<ComboboxSelected>> ::ufv::gui::ann_cat_selected
     tip $r.k "Category (checked / total rows shown in 3D) - switching never changes the 3D"
-    ttk::entry $r.f -textvariable ::ufv::gui::v(filter) -width 6 -style Ufv.TEntry
+    ttk::entry $r.f -font ufvNorm -textvariable ::ufv::gui::v(filter) -width 6 -style Ufv.TEntry
     tip $r.f "Search: words (AND), 1378 or 100-200, N1378H, \"a phrase\", cons:pathogenic|likely src:clinvar dis:... cat:..."
     bind $r.f <KeyRelease> {::ufv::gui::ann_search_later %K}
     bind $r.f <Return> {::ufv::gui::ann_search_now}
@@ -996,6 +1013,8 @@ proc ::ufv::gui::sync_layers {} {
     set chim [expr {$m ne "" && [::ufv::st::has $m] && [llength [info commands ufv_chimera]] && [::ufv::map::mode $m] ne "identity"}]
     $S(structmenu) entryconfigure $S(chimidx) -state [expr {$chim ? "normal" : "disabled"}]
     ann_follow
+    # the Sequence strip follows the active molecule (coalesced; its own hooks cover colour / mark changes)
+    if {[llength [info commands ::ufv::seq::redraw_later]]} { ::ufv::seq::redraw_later }
     fit_later
 }
 
@@ -1229,10 +1248,10 @@ proc ::ufv::gui::numbering_dialog {} {
     pack $d.cur -fill x -padx 8 -pady {6 2}
     set r [frame $d.r -bg $C(bg)]
     label $r.al -text "Accession" -bg $C(bg) -font ufvSmall
-    ttk::entry $r.a -textvariable ::ufv::gui::v(num,uid) -width 10
+    ttk::entry $r.a -font ufvNorm -textvariable ::ufv::gui::v(num,uid) -width 10
     btn $r.id "Identity" [list ::ufv::gui::num_identity] "resid == UniProt position on every protein chain"
     label $r.pl -text "PDB" -bg $C(bg) -font ufvSmall
-    ttk::entry $r.p -textvariable ::ufv::gui::v(num,pdb) -width 6
+    ttk::entry $r.p -font ufvNorm -textvariable ::ufv::gui::v(num,pdb) -width 6
     btn $r.sf "SIFTS" [list ::ufv::gui::num_sifts] "Map with SIFTS for this PDB id (checked against the model's residues)"
     pack $r.al $r.a $r.id $r.pl $r.p $r.sf -side left -padx 2
     pack $r -fill x -padx 6 -pady 2
@@ -1276,9 +1295,9 @@ proc ::ufv::gui::numbering_fill {m} {
         set v(num,$k,acc) [expr {[dict exists $c accession] ? [dict get $c accession] : ""}]
         label $t.c$row -text $ch -bg $C(bg) -font ufvBold
         label $t.r$row -text "[llength $rl] ($first-$last)" -bg $C(bg) -font ufvSmall
-        ttk::combobox $t.m$row -values {auto offset adopt ignore} -state readonly -width 7 -textvariable ::ufv::gui::v(num,$k,mode)
-        ttk::entry $t.v$row -width 8 -textvariable ::ufv::gui::v(num,$k,val)
-        ttk::entry $t.a$row -width 10 -textvariable ::ufv::gui::v(num,$k,acc)
+        ::ufv::gui::combo $t.m$row -values {auto offset adopt ignore} -state readonly -width 7 -textvariable ::ufv::gui::v(num,$k,mode)
+        ttk::entry $t.v$row -font ufvNorm -width 8 -textvariable ::ufv::gui::v(num,$k,val)
+        ttk::entry $t.a$row -font ufvNorm -width 10 -textvariable ::ufv::gui::v(num,$k,acc)
         set note ""
         if {[dict exists $notes $ch]} { set note [dict get $notes $ch] }
         if {[dict exists $accs $ch] && [dict get $accs $ch] ne ""} { set note "[dict get $accs $ch] $note" }
@@ -2258,11 +2277,21 @@ proc ::ufv::gui::ann_show {id zoom} {
         }
     }
 }
-proc ::ufv::gui::zoom_residue {pos m} {
+# chain (the sequence strip's tracks): with several mapped chains, the camera goes to THAT chain's residue and its
+# neighbourhood (the focus highlight itself marks every copy, as before).
+proc ::ufv::gui::zoom_residue {pos m {chain ""}} {
     variable S
     if {$m eq "" || ![::ufv::st::has $m]} return
     if {![info exists S(curpos)] || $S(curpos) ne $pos} { show_residue $pos $m }
-    if {[catch { ::ufv::feat::focus $m $pos 1 } err]} { status "focus: $err" 1 }
+    if {$chain eq "" || [llength [::ufv::map::chains $m]] < 2} {
+        if {[catch { ::ufv::feat::focus $m $pos 1 } err]} { status "focus: $err" 1 }
+        return
+    }
+    if {[catch { ::ufv::feat::focus $m $pos 0 } err]} { status "focus: $err" 1; return }
+    set r [::ufv::map::resids $m $chain [list $pos]]
+    if {![llength $r]} { status "position $pos is not mapped on chain $chain." 1; return }
+    set s "chain [::ufv::map::chain_token $chain] and resid [::ufv::map::compress $r]"
+    ::ufv::zoom_to $m "same residue as ($::ufv::poly_base[::ufv::feat::notx $m] and within $::ufv::nearby of ($s))" 3
 }
 proc ::ufv::gui::_table_menu {tv x y X Y} {
     variable S
@@ -2718,6 +2747,7 @@ proc ::ufv::gui::reset_view {} {
     set m [amol]
     if {$m eq ""} return
     run "reset view" [list ufv_resetview $m]
+    if {[llength [info commands ::ufv::seq::redraw_later]]} { ::ufv::seq::redraw_later }
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -3186,24 +3216,55 @@ proc ::ufv::gui::chimera_toggle {} {
 # ---------------------------------------------------------------------------------------------
 namespace eval ::ufv::hm {
     variable img
+    variable zoom
 }
 
 proc ::ufv::hm::show {W title png w h header status0 clickcmd {labels {}} {maxw 0}} {
     variable img
+    variable zoom
+    # Text uses the panel fonts (VMD's app-wide pixel font option would make it tiny on a scaled display). A map with
+    # row labels is drawn at the display's scale (whole factor: 2x at 150 %; 10 px rows under 21 px letters overlapped)
+    # and the row letters shrink to the row height if still taller; clicks are mapped back to image pixels.
+    set fs [expr {"ufvSmall" in [font names] ? "ufvSmall" : "TkDefaultFont"}]
+    set fl $fs
+    set z 1
+    if {[llength $labels]} {
+        set z [expr {max(1, int(ceil([tk scaling] / 1.3333 - 0.25)))}]   ;# 100-125 % -> 1, 150-200 % -> 2, 250 % -> 3
+        set pitch [expr {$h * $z / [llength $labels]}]
+        if {[font metrics $fs -linespace] > $pitch} {
+            catch { font delete ufvHmRow }
+            font create ufvHmRow -family [font actual $fs -family] -size [expr {-$pitch}]
+            while {[font metrics ufvHmRow -linespace] > $pitch && -[font configure ufvHmRow -size] > 6} {
+                font configure ufvHmRow -size [expr {[font configure ufvHmRow -size] + 1}]
+            }
+            set fl ufvHmRow
+        }
+    }
+    set zoom($W) $z
     if {[info exists img($W)]} { catch { image delete $img($W) } }
-    set img($W) [image create photo -file $png -format png]
+    set src [image create photo -file $png -format png]
+    if {$z > 1} {
+        set img($W) [image create photo -width [expr {$w * $z}] -height [expr {$h * $z}]]
+        $img($W) copy $src -zoom $z $z
+        image delete $src
+    } else {
+        set img($W) $src
+    }
+    set w [expr {$w * $z}]; set h [expr {$h * $z}]
+    if {$maxw > 0} { set maxw [expr {min($maxw * $z, [winfo screenwidth .] - 160)}] }
     if {[winfo exists $W]} { destroy $W }
     toplevel $W
     wm title $W $title
     wm resizable $W 0 0
     set vw [expr {$maxw > 0 && $w > $maxw ? $maxw : $w}]
-    label $W.t -text $header -anchor w -justify left -wraplength [expr {$vw + 16}]
+    label $W.t -text $header -anchor w -justify left -wraplength [expr {$vw + 16}] -font $fs
     frame $W.f
     if {[llength $labels]} {
-        canvas $W.l -width 14 -height $h -highlightthickness 0
-        set rh [expr {$h / [llength $labels]}]
+        set lw [expr {[font measure $fl W] + 6}]
+        canvas $W.l -width $lw -height $h -highlightthickness 0
+        set rh [expr {double($h) / [llength $labels]}]
         set k 0
-        foreach t $labels { $W.l create text 7 [expr {$k * $rh + $rh / 2}] -text $t -font {Helvetica 7}; incr k }
+        foreach t $labels { $W.l create text [expr {$lw / 2}] [expr {int($k * $rh + $rh / 2)}] -text $t -font $fl; incr k }
         pack $W.l -in $W.f -side left -anchor n
     }
     frame $W.g
@@ -3216,14 +3277,17 @@ proc ::ufv::hm::show {W title png w h header status0 clickcmd {labels {}} {maxw 
         pack $W.x -in $W.g -side top -fill x
     }
     pack $W.g -in $W.f -side left -anchor n
-    label $W.s -text $status0 -anchor nw -justify left -height 2 -wraplength [expr {$vw + 16}]
+    label $W.s -text $status0 -anchor nw -justify left -height 2 -wraplength [expr {$vw + 16}] -font $fs
     pack $W.t $W.f $W.s -side top -fill x
     bind $W.c <Button-1> [list ::ufv::hm::click $W $clickcmd %x %y]
     return $W
 }
 
+# Click at window pixel (x, y): canvas coordinates (scroll included) divided by the zoom = the core PNG's pixel.
 proc ::ufv::hm::click {W cmd x y} {
-    uplevel #0 [list {*}$cmd [$W.c canvasx $x] [$W.c canvasy $y]]
+    variable zoom
+    set z [expr {[info exists zoom($W)] ? $zoom($W) : 1}]
+    uplevel #0 [list {*}$cmd [expr {[$W.c canvasx $x] / $z}] [expr {[$W.c canvasy $y] / $z}]]
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -3351,11 +3415,13 @@ proc ::ufv::am::show {mol uid r} {
     set note [dict get $r note]
     set cw [dict get $r cw]
     set ch [dict get $r ch]
-    bind $W <Destroy> [list ::ufv::am::closed %W $uid]
-    return [::ufv::hm::show $W "AlphaMissense - mol $mol ($uid)" [dict get $r path] [dict get $r w] [dict get $r h] \
+    ::ufv::hm::show $W "AlphaMissense - mol $mol ($uid)" [dict get $r path] [dict get $r w] [dict get $r h] \
         "AlphaMissense (rows: [join [split [dict get $r rows] {}] { }]): blue = likely benign (<=[dict get $r benign]), red = likely pathogenic (>[dict get $r path_min]), outline = observed variant" \
         "[dict get $r n] residues[expr {$note ne "" ? " ($note)" : ""}] - click a cell to focus the residue" \
-        [list ::ufv::am::click $mol $uid $cw $ch] [split [dict get $r rows] {}] 640]
+        [list ::ufv::am::click $mol $uid $cw $ch] [split [dict get $r rows] {}] 640
+    # bound after hm::show has created the toplevel (binding first failed with "bad window path name" on the first open)
+    bind $W <Destroy> [list ::ufv::am::closed %W $uid]
+    return $W
 }
 
 # Click at image pixel (x, y): cell (row y / ch, residue x / cw) -> remember the substitution (backend am_pick) and focus its residue.

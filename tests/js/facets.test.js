@@ -104,4 +104,14 @@ assert.strictEqual(DP.provenanceHeader('P04637', entries, DP.provenanceUsed(fals
     '# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | gnomAD gnomad_r4 | retrieved 2026-11-13');
 assert.strictEqual(DP.provenanceHeader('P04637', entries, DP.provenanceUsed(false, DP.hasGnomadCounts(DP.extractVariants(variation, null)), false, false)),
     '# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | retrieved 2026-11-12');
+
+// Sidebar row counts count only the variants the window can show: with a disease list, a variant without one of
+// those diseases is never drawn, so it must not inflate e.g. "3* expert panel (48)" when ticking it shows 14.
+const vs = [{ diseases: ['LFS'], cvBin: '3★ expert panel' }, { diseases: ['__other__'], cvBin: '3★ expert panel' }, { diseases: [], cvBin: '3★ expert panel' }, { diseases: ['ADCC', 'LFS'], cvBin: 'Not in ClinVar' }];
+assert.deepStrictEqual(DP.variantsInDiseases(vs, ['LFS', 'ADCC']), [vs[0], vs[3]]);
+assert.strictEqual(DP.variantsInDiseases(vs, null), vs, 'no disease list: every variant counts');
+assert.strictEqual(DP.variantsInDiseases(vs, []), vs);
+assert.strictEqual(DP.getCategorySummary(DP.variantsInDiseases(vs, ['LFS']), 'cvBin', DP.CLINVAR_CATEGORIES)['3★ expert panel'].count, 1);
+const modalSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'modal.js'), 'utf8');
+assert.ok(/fillFilterList\(ax\.list, DataProcessor\.getCategorySummary\(countable, dim, ax\.cats\)/.test(modalSrc), 'sidebar counts use the countable variants');
 console.log('facets.test.js OK');

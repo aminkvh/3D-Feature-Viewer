@@ -145,6 +145,8 @@ proc ufv_confidence {{mode ""} {thr ""} {molid ""}} {
         if {$thr ne ""} { dict set c thr $thr }
         ::ufv::st::put $mol conf $c
         ::ufv::conf::redraw $mol
+        # the faded set changed even when no marker layer is drawn (the sequence strip marks faded letters)
+        ::ufv::emit confidence $mol
     }
     set s [::ufv::conf::state $mol]
     set n [dict size [dict get $s faded]]
@@ -1704,18 +1706,20 @@ proc ufv_plddt {{molid ""}} {
             ::ufv::layers::define $mol cart:plddt $groups -style $::ufv::cartoon::style -kind cartoon
             mol modselect $b $mol "none"
         }
-        ::ufv::st::put $mol cartoon [dict create mode plddt kind categorical basesel none basehex ""]
-        ::ufv::st::put $mol {modes plddt} [dict create basesel none basehex ""]
+        ::ufv::st::put $mol cartoon [dict create mode plddt kind categorical basesel none basehex "" selgroups $groups]
+        ::ufv::st::put $mol {modes plddt} [dict create basesel none basehex "" selgroups $groups]
         ::ufv::emit cartoon $mol plddt
     }
     ::ufv::status "mol $mol: coloured by pLDDT (AlphaFold DB bands)."
 }
 
-# B-factor (experimental): continuous colour scale on Beta.
+# B-factor (experimental): continuous colour scale on Beta, fixed range 0-100 (core BFACTOR_MAX), the B-factor
+# gradient of the extension / PyMOL plugin (core BFACTOR_RAMP, blue - white - red) through the borrowed scale method
+# UFVBFACTOR (ufv_palette.tcl; the user's method comes back when the colouring goes away).
 proc ufv_bfactor {{molid ""}} {
     set mol [::ufv::resolve $molid]
-    ::ufv::cartoon::continuous $mol bfactor Beta
-    ::ufv::status "mol $mol: coloured by B-factor (colour scale, auto range)."
+    ::ufv::cartoon::continuous $mol bfactor Beta 0 100 UFVBFACTOR
+    ::ufv::status "mol $mol: coloured by B-factor (blue - white - red, 0-100)."
 }
 
 # ufv_cartoon plain|<mode>   (plain = remove the cartoon colouring)

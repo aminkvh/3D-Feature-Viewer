@@ -631,7 +631,7 @@ const UFVApi = (() => {
                 try {
                     const modelled = await fetchModelledResidueCount(s.pdbId, s.chainId);
                     if (modelled != null && modelled > 0)
-                        s.coverage = Math.round((modelled / sequenceLength) * 1000) / 10;
+                        s.coverage = DataProcessor.structureCoveragePct(modelled, s.mappedRanges, sequenceLength);
                 } catch (_) {}
             }
         });

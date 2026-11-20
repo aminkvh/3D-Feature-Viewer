@@ -1660,6 +1660,13 @@ proc ufv_traj_cancel {} { ::ufv::traj::cancel }
 # ---------------------------------------------------------------------------------------------
 # Tk panel: ::ufv::traj::panel <parent>  -> the panel frame (embedded by ufv_gui.tcl)
 # ---------------------------------------------------------------------------------------------
+# combobox with font fn, its pop-down list too
+proc ::ufv::traj::_combo {w fn args} {
+    ::ttk::combobox $w -font $fn {*}$args
+    if {![catch { ::ttk::combobox::PopdownWindow $w } pd]} { catch { $pd.f.l configure -font $fn } }
+    return $w
+}
+
 proc ::ufv::traj::panel {parent} {
     variable pw
     variable P
@@ -1672,39 +1679,42 @@ proc ::ufv::traj::panel {parent} {
     set P(kind) rmsf; set P(param) ""; set P(series) ""; set P(data) ""; set P(mol) ""; set P(job) ""
     set P(nf) ""; set P(hint) ""
     # flat white look (matches the ufv_gui panel it is embedded in)
+    # fonts set explicitly: VMD's app-wide pixel font option (Helvetica -12) would otherwise shrink labels and inputs
+    # (panel font when ufv_gui is loaded)
+    set fn [expr {"ufvNorm" in [font names] ? "ufvNorm" : "TkDefaultFont"}]
     ::ttk::style configure UfvTraj.TFrame -background white
     ::ttk::style configure UfvTraj.TLabel -background white
     ::ttk::frame $w -padding 2 -style UfvTraj.TFrame
     # window
     set f [::ttk::frame $w.win -style UfvTraj.TFrame]
-    ::ttk::label $f.l -text "Frames" -style UfvTraj.TLabel
-    ::ttk::entry $f.s -width 5 -textvariable ::ufv::traj::cfg(start)
-    ::ttk::label $f.t -text "to" -style UfvTraj.TLabel
-    ::ttk::entry $f.e -width 5 -textvariable ::ufv::traj::cfg(stop)
-    ::ttk::label $f.k -text "step" -style UfvTraj.TLabel
-    ::ttk::spinbox $f.st -from 1 -to 100000 -width 4 -textvariable ::ufv::traj::cfg(stride)
-    ::ttk::label $f.r -text "ref" -style UfvTraj.TLabel
-    ::ttk::entry $f.re -width 5 -textvariable ::ufv::traj::cfg(ref)
-    ::ttk::label $f.n -textvariable ::ufv::traj::P(nf) -foreground #666 -style UfvTraj.TLabel
+    ::ttk::label $f.l -font $fn -text "Frames" -style UfvTraj.TLabel
+    ::ttk::entry $f.s -font $fn -width 5 -textvariable ::ufv::traj::cfg(start)
+    ::ttk::label $f.t -font $fn -text "to" -style UfvTraj.TLabel
+    ::ttk::entry $f.e -font $fn -width 5 -textvariable ::ufv::traj::cfg(stop)
+    ::ttk::label $f.k -font $fn -text "step" -style UfvTraj.TLabel
+    ::ttk::spinbox $f.st -font $fn -from 1 -to 100000 -width 4 -textvariable ::ufv::traj::cfg(stride)
+    ::ttk::label $f.r -font $fn -text "ref" -style UfvTraj.TLabel
+    ::ttk::entry $f.re -font $fn -width 5 -textvariable ::ufv::traj::cfg(ref)
+    ::ttk::label $f.n -font $fn -textvariable ::ufv::traj::P(nf) -foreground #666 -style UfvTraj.TLabel
     pack $f.l $f.s $f.t $f.e $f.k $f.st $f.r $f.re $f.n -side left -padx 1
     # analysis + actions
     set a [::ttk::frame $w.run -style UfvTraj.TFrame]
     set names {}; foreach {lab k hint} $LABELS { lappend names $lab }
-    ::ttk::combobox $a.kind -state readonly -width 18 -values $names
+    _combo $a.kind $fn -state readonly -width 18 -values $names
     $a.kind set [lindex $names 0]
     bind $a.kind <<ComboboxSelected>> ::ufv::traj::_panel_kind
-    ::ttk::entry $a.param -width 12 -textvariable ::ufv::traj::P(param)
+    ::ttk::entry $a.param -font $fn -width 12 -textvariable ::ufv::traj::P(param)
     ::ttk::button $a.go -text Run -width 6 -command ::ufv::traj::_panel_run
     ::ttk::button $a.csv -text CSV -width 4 -command ::ufv::traj::_panel_csv
     ::ttk::button $a.b -text B-PDB -width 6 -command ::ufv::traj::_panel_bpdb
     pack $a.kind $a.param -side left -padx 1
     pack $a.b $a.csv $a.go -side right -padx 1
-    ::ttk::label $w.hint -textvariable ::ufv::traj::P(hint) -foreground #666 -style UfvTraj.TLabel
-    ::ttk::label $w.sum -text "" -wraplength 340 -justify left -style UfvTraj.TLabel
+    ::ttk::label $w.hint -font $fn -textvariable ::ufv::traj::P(hint) -foreground #666 -style UfvTraj.TLabel
+    ::ttk::label $w.sum -font $fn -text "" -wraplength 340 -justify left -style UfvTraj.TLabel
     # plot
     set s [::ttk::frame $w.ser -style UfvTraj.TFrame]
-    ::ttk::label $s.l -text "Plot" -style UfvTraj.TLabel
-    ::ttk::combobox $s.c -state readonly -width 30
+    ::ttk::label $s.l -font $fn -text "Plot" -style UfvTraj.TLabel
+    _combo $s.c $fn -state readonly -width 30
     bind $s.c <<ComboboxSelected>> ::ufv::traj::_panel_plot
     pack $s.l $s.c -side left -padx 1
     canvas $w.plot -height 120 -width 340 -background white -highlightthickness 1 -highlightbackground #e0e5e8

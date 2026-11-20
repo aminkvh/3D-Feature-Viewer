@@ -20,6 +20,7 @@
 - Data sources panel with versions and retrieval dates, and shareable links that reopen the same view (structure, colouring, layers, filters).
 - Export residue sets and annotation data to CSV.
 - **PyMOL and VMD plugins:** the same annotations and analyses on your own structures and MD trajectories, with matching commands (`ufv_gnomad`, `ufv_confidence`, `ufv_pae`, `ufv_pae_domains`, `ufv_mavedb`, `ufv_provenance`, `ufv_state`, `ufv_am_heatmap`, `ufv_clinvar`, `ufv_traj_ions`; see [plugins/REFERENCE.md](plugins/REFERENCE.md)).
+- **Sequence strip:** the PyMOL and VMD panels (like the extension) show the protein sequence coloured as the 3D view, with variant, PTM, nearby and selected marks; click a letter for the residue report and focus.
 - **pip package and Jupyter widget:** `ufv3d` (Python 3.9+), with `ufv3d[notebook]` for a widget limited to the canonical AlphaFold model.
 
 ## Install
