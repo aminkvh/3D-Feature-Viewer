@@ -4,7 +4,8 @@
    annotated catalytic residue. Per enzyme: precision = proximal flags / flags; expected precision of a random
    same-sized residue set = proximal residues / all residues (exact); enrichment = precision / expected;
    one-sided hypergeometric p.
-   Control: the same Gi* clustering on raw mean AlphaMissense (no burial normalization), flagging the SAME NUMBER
+   Control: the tool's raw-AlphaMissense basis (computePockets options.basis = 'raw': the same statistic, PAE weights,
+   permutations and BH, with the protein mean in place of the burial curve), flagging the SAME NUMBER
    of residues as PRISM in that enzyme (top-k by p, then Gi*), so a difference is not a flag-count artifact.
    Also printed for reference: the control at its own q <= 0.10 flag count, the older fraction-pathogenic (>0.564)
    control, and the recall metric used up to 2.3.0.
@@ -124,7 +125,7 @@ let rs = 42; const rng = () => { rs|=0; rs=(rs+0x6D2B79F5)|0; let t=Math.imul(rs
 const expRecall = (k,gt,caByPos,allPos) => { if(!gt.size||!k) return 0; let s=0; for(let d=0;d<100;d++){const pool=allPos.slice();for(let i=0;i<k;i++){const j=i+Math.floor(rng()*(pool.length-i));[pool[i],pool[j]]=[pool[j],pool[i]];}s+=recallOf(pool.slice(0,k),gt,caByPos);} return s/100; };
 const flagsAt = (res, q) => [...res.byPos.entries()].filter(([,v]) => v.q <= q).map(([k]) => k);
 // The k most significant residues (p ascending, then Gi* descending): the flag-count-matched control.
-const topK = (res, k) => [...res.byPos.entries()].sort((a, b) => a[1].p - b[1].p || b[1].gi - a[1].gi).slice(0, k).map(([pos]) => pos);
+const topK = (res, k) => [...res.byPos.entries()].sort((a, b) => a[1].p - b[1].p || (b[1].gi ?? b[1].score) - (a[1].gi ?? a[1].score)).slice(0, k).map(([pos]) => pos);
 // SI metric: precision of flags against the catalytic-proximal set, enrichment over the exact random expectation.
 function precisionStats(flags, proxSet, N) {
     const k = flags.length, K = proxSet.size;
@@ -180,7 +181,9 @@ const pctile = (arr, p) => { const s = arr.slice().sort((a,b)=>a-b); if (!s.leng
             if (pae) paeUsed++;
             const P = UFVPocket.computePockets(geometry, am, seq, pae);
             if (P.reason) continue;
-            const R = computeRawAM(geometry, am, seq, 'mean');
+            // Raw control = the tool's own raw-AlphaMissense basis (2.3.3): same statistic, PAE weights,
+            // permutations and BH as the burial-adjusted method; only the burial regression is removed.
+            const R = UFVPocket.computePockets(geometry, am, seq, pae, { basis: 'raw' });
             const RF = computeRawAM(geometry, am, seq, 'frac');
 
             // Catalytic-proximal residues: CA within 5 A of any catalytic CA (the catalytic residues included).

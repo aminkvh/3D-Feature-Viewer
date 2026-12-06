@@ -205,11 +205,21 @@ const UFVPocket = (() => {
         if (prep.reason) return { byPos: new Map(), reason: prep.reason };
         const { recs, n, neigh, hseUp, hseDown, cn, hasPae } = prep;
 
-        // Residual pathogenicity vs a per-protein burial (coordination-number) baseline.
+        // Residual pathogenicity vs a per-protein burial (coordination-number) baseline, or, with
+        // options.basis === 'raw', vs the protein mean (raw AlphaMissense constraint, burial included).
+        // A constant shift leaves the permutation p-values unchanged, so the two bases differ only in
+        // which residues are candidates (above the burial curve vs above the protein mean).
+        const basis = options.basis === 'raw' ? 'raw' : 'burial';
         const am = recs.map(r => r.am);
         const cnArr = Array.from(cn);
-        const expected = loess(cnArr, am, 0.3);
-        const rp = am.map((v, i) => v - expected[i]);
+        let rp;
+        if (basis === 'raw') {
+            const mean = am.reduce((s, v) => s + v, 0) / n;
+            rp = am.map(v => v - mean);
+        } else {
+            const expected = loess(cnArr, am, 0.3);
+            rp = am.map((v, i) => v - expected[i]);
+        }
 
         // Getis-Ord Gi*_i = Σ_j w_ij x_j (self included via a w_ii ≈ 1 term).
         const giObs = new Float64Array(n);
@@ -256,7 +266,7 @@ const UFVPocket = (() => {
         cands.forEach(c => byPos.set(recs[c.i].uniPos, {
             cat: categorise(hseUp[c.i], hseDown[c.i], cn[c.i], medCn), p: c.p, q: c.q, score: rp[c.i],
         }));
-        return { byPos, reason: null, hasPae, n };
+        return { byPos, reason: null, hasPae, n, basis };
     }
 
     return { computePockets };
