@@ -147,7 +147,7 @@ occupancy 0.5 s.
 
 ## CSV provenance line
 
-Exported CSVs start with one `# 3D Feature Viewer ...` provenance line (version, protein, each data source whose data is in the file with its version, or with `(no version; retrieved <date>)` when the source publishes none, and the latest retrieval date) before the column header. Example: `# 3D Feature Viewer 2.3.1 | P04637 | UniProt 2026_04 | EBI variation (no version; retrieved 2026-12-05) | AlphaFold DB v6 | AlphaMissense (no version; retrieved 2026-12-05) | retrieved 2026-12-05`. The provenance line is always exactly one line, so skip it by count: `pandas.read_csv(path, skiprows=1)` or R `read.csv(path, skip=1)`. Avoid `comment='#'` / `comment.char='#'`: they also cut a row at any `#` inside a text cell.
+Exported CSVs start with one `# 3D Feature Viewer ...` provenance line (version, protein, each data source whose data is in the file with its version, or with `(no version; retrieved <date>)` when the source publishes none, and the latest retrieval date) before the column header. Example: `# 3D Feature Viewer 2.3.2 | P04637 | UniProt 2026_04 | EBI variation (no version; retrieved 2026-12-05) | AlphaFold DB v6 | AlphaMissense (no version; retrieved 2026-12-05) | retrieved 2026-12-05`. The provenance line is always exactly one line, so skip it by count: `pandas.read_csv(path, skiprows=1)` or R `read.csv(path, skip=1)`. Avoid `comment='#'` / `comment.char='#'`: they also cut a row at any `#` inside a text cell.
 
 ## Cache
 
@@ -209,6 +209,11 @@ the current molecule, which is the last one loaded or the one chosen with `ufv_u
 - **Cartoon colourings** are exclusive, and switching between them is instant. `ufv_cartoon plain`
   removes them.
 - **`ufv_clear`** removes only the plugin's representations.
+- **Text size on scaled Windows displays.** VMD 2's Tk assumes 96 dpi, so on a 150 % display the panel text
+  was two-thirds of the normal Windows size. Since 2.3.2 the panel sets Tk's scaling from the Windows display
+  DPI (VMD 2 only; VMD 1.9.x is enlarged by Windows itself), and a panel size saved by an earlier version is
+  enlarged to match. `UFV_TK_SCALING=<pixels per point>` (for example `2.0` at 150 %) sets the scaling yourself;
+  `UFV_TK_SCALING=off` keeps Tk's own value.
 - **Your own files.** To annotate a molecule you loaded yourself, use `ufv_use <molid> <uid>`. If
   the file is a local copy (or an MD topology) of a listed structure, add its key, for example
   `ufv_use 0 P35498 AF-P35498`. That structure's entry then applies, including the AlphaFold PAE

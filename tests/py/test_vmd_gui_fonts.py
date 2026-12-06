@@ -29,9 +29,10 @@ class TestPanelFonts(unittest.TestCase):
         src = open(GUI, encoding="latin-1").read()
         t = self.tk.tk
         t.eval("namespace eval ::ufv::gui { variable C; array set C {sel #ddd fg #000} }")
-        for name in ("::ufv::gui::fonts", "::ufv::gui::theme", "::ufv::gui::combo"):
+        for name in ("::ufv::gui::_dpi_from_reg", "::ufv::gui::_dpi_set", "::ufv::gui::k", "::ufv::gui::dpi_fix", "::ufv::gui::fonts", "::ufv::gui::theme",
+                     "::ufv::gui::combo"):
             t.eval(_proc(src, name))
-        t.eval("tk scaling 2.0")  # 144 dpi (150 % Windows display scaling), as VMD runs here
+        t.eval("tk scaling 2.0")  # 144 dpi (150 % Windows display scaling), as ::ufv::gui::dpi_fix sets it in VMD 2
         # VMD sets an app-wide pixel font at a high priority (seen in VMD 2.0: option get -> "Helvetica -12"), which beats
         # widgetDefault option-database entries: the panel must set its input fonts explicitly.
         t.eval("option add *font {Helvetica -12} interactive")
@@ -71,3 +72,82 @@ class TestPanelFonts(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDisplayScaling(unittest.TestCase):
+    """2.3.2: VMD 2's Tk reports 96 dpi (tk scaling 1.33) on a 150 % Windows display although its windows are not
+    enlarged by Windows, so the panel text was 2/3 of normal size. dpi_fix sets tk scaling from the display DPI."""
+
+    def setUp(self):
+        try:
+            import tkinter
+            self.tk = tkinter.Tk()
+        except Exception as e:
+            self.skipTest(f"Tk unavailable: {e}")
+        self.tk.withdraw()
+        src = open(GUI, encoding="latin-1").read()
+        self.t = self.tk.tk
+        self.t.eval("namespace eval ::ufv::gui {}")
+        for name in ("::ufv::gui::_dpi_from_reg", "::ufv::gui::_dpi_set", "::ufv::gui::k", "::ufv::gui::dpi_fix"):
+            self.t.eval(_proc(src, name))
+        self._env = os.environ.pop("UFV_TK_SCALING", None)
+        self.t.eval("catch {unset ::env(UFV_TK_SCALING)}; tk scaling 1.3333")
+
+    def tearDown(self):
+        if hasattr(self, "tk"):
+            self.t.eval("catch {unset ::env(UFV_TK_SCALING)}")   # Tcl writes the process environment
+            self.tk.destroy()
+        if self._env is not None:
+            os.environ["UFV_TK_SCALING"] = self._env
+
+    def _scaling(self):
+        return float(self.t.eval("tk scaling"))
+
+    def test_reg_output_parsed(self):
+        out = "\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\\WindowMetrics\r\n    AppliedDPI    REG_DWORD    0x90\r\n"
+        self.assertEqual(self.t.call("::ufv::gui::_dpi_from_reg", out), 144)
+        self.assertEqual(self.t.call("::ufv::gui::_dpi_from_reg", "ERROR: not found"), 0)
+
+    def test_env_override(self):
+        self.t.eval("set ::env(UFV_TK_SCALING) 2.0; ::ufv::gui::dpi_fix")
+        self.assertAlmostEqual(self._scaling(), 2.0, places=2)
+
+    def test_env_off_keeps_tk_value(self):
+        self.t.eval("set ::env(UFV_TK_SCALING) off; ::ufv::gui::dpi_fix")
+        self.assertAlmostEqual(self._scaling(), 1.3333, places=2)
+
+    def test_not_vmd_2_left_alone(self):
+        # no vmdinfo (plain Tk), or VMD 1.9.x, which Windows already enlarges: never changed
+        self.t.eval("::ufv::gui::dpi_fix")
+        self.assertAlmostEqual(self._scaling(), 1.3333, places=2)
+        self.t.eval("unset ::ufv::gui::dpiDone; proc ::vmdinfo {args} { return 1.9.4a57 }; ::ufv::gui::dpi_fix")
+        self.assertAlmostEqual(self._scaling(), 1.3333, places=2)
+
+    @unittest.skipUnless(os.name == "nt", "Windows display DPI")
+    def test_vmd_2_on_windows_follows_display_dpi(self):
+        import subprocess
+        out = subprocess.run(["reg", "query", r"HKCU\Control Panel\Desktop\WindowMetrics", "/v", "AppliedDPI"],
+                             capture_output=True, text=True).stdout
+        dpi = int(self.t.call("::ufv::gui::_dpi_from_reg", out))
+        self.t.eval("proc ::vmdinfo {args} { return 2.0.0a6 }; ::ufv::gui::dpi_fix")
+        want = dpi / 72.0 if dpi > 96 else 1.3333
+        self.assertAlmostEqual(self._scaling(), want, places=2)
+
+    def test_saved_panel_size_follows_scaling(self):
+        # A size saved before 2.3.2 ("WxH", at Tk's 96-dpi default) is enlarged by the same factor as the text;
+        # a size saved with its scaling ("WxH@s") is converted from that scaling.
+        import tempfile
+        src = open(GUI, encoding="latin-1").read()
+        for name in ("::ufv::gui::geom_file", "::ufv::gui::geom_initial"):
+            self.t.eval(_proc(src, name))
+        d = tempfile.mkdtemp()
+        self.t.eval(f"set ::env(UFV_CACHE_DIR) {{{d}}}; tk scaling 2.0; set ::ufv::gui::dpiRatio 1.5")
+        self.t.eval("proc winfo {what args} { if {$what eq {screenheight}} { return 720 }; return 1280 }")
+        with open(os.path.join(d, "ufv_vmd_panel.geom"), "w") as fh:
+            fh.write("420x600\n")
+        self.assertEqual(self.t.eval("::ufv::gui::geom_initial"), "630x900")
+        self.t.eval("unset ::ufv::gui::geom")
+        with open(os.path.join(d, "ufv_vmd_panel.geom"), "w") as fh:
+            fh.write("630x900@" + self.t.eval("format %.4g [tk scaling]") + "\n")   # as _geom_write saves it
+        self.assertEqual(self.t.eval("::ufv::gui::geom_initial"), "630x900")
+        self.t.eval("unset ::env(UFV_CACHE_DIR)")

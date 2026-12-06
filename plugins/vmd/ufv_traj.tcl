@@ -1717,7 +1717,8 @@ proc ::ufv::traj::panel {parent} {
     _combo $s.c $fn -state readonly -width 30
     bind $s.c <<ComboboxSelected>> ::ufv::traj::_panel_plot
     pack $s.l $s.c -side left -padx 1
-    canvas $w.plot -height 120 -width 340 -background white -highlightthickness 1 -highlightbackground #e0e5e8
+    set kk 1.0; catch { set kk [::ufv::gui::k] }
+    canvas $w.plot -height [expr {int(120 * $kk)}] -width [expr {int(340 * $kk)}] -background white -highlightthickness 1 -highlightbackground #e0e5e8
     bind $w.plot <Button-1> [list ::ufv::traj::_panel_click %x]
     bind $w.plot <B1-Motion> [list ::ufv::traj::_panel_click %x]
     bind $w.plot <Configure> ::ufv::traj::_panel_plot
@@ -1821,12 +1822,13 @@ proc ::ufv::traj::_panel_show {r} {
     set tv $pw.tab.tv
     $tv delete [$tv children {}]
     set hd [dict get $r header]
+    set kk 1.0; catch { set kk [::ufv::gui::k] }
     set ids {}; set i 0; foreach h $hd { lappend ids c$i; incr i }
     $tv configure -columns $ids
     set i 0
     foreach h $hd {
         $tv heading c$i -text $h
-        $tv column c$i -width [expr {$i == 0 ? 110 : ($h in {top {top ligand} {top {other chain}} {top neighbour}} ? 160 : 52)}] -stretch [expr {$i == 0}]
+        $tv column c$i -width [expr {int(($i == 0 ? 110 : ($h in {top {top ligand} {top {other chain}} {top neighbour}} ? 160 : 52)) * $kk)}] -stretch [expr {$i == 0}]
         incr i
     }
     set i 0

@@ -51,7 +51,44 @@ namespace eval ::ufv::gui {
 # ---------------------------------------------------------------------------------------------
 # Look: fonts, ttk theme + styles, flat widget helpers
 # ---------------------------------------------------------------------------------------------
+# Display scaling (2.3.2). VMD 2 on Windows is DPI-aware (Windows does not enlarge its windows), but its Tk keeps the
+# 96-dpi default (tk scaling 1.33), so point-sized text came out at 2/3 size on a 150 % display. Set tk scaling from
+# the Windows display DPI. VMD 1.9.x is not DPI-aware (Windows already enlarges it), so it is left alone.
+# UFV_TK_SCALING=<pixels per point> (e.g. 2.0) overrides; UFV_TK_SCALING=off keeps Tk's own value.
+proc ::ufv::gui::_dpi_from_reg {out} {
+    if {[regexp {AppliedDPI\s+REG_DWORD\s+0x([0-9a-fA-F]+)} $out -> hex]} { scan $hex %x v; return $v }
+    return 0
+}
+
+proc ::ufv::gui::dpi_fix {} {
+    variable dpiDone; variable dpiRatio
+    if {[info exists dpiDone]} return
+    set dpiDone 1
+    set dpiRatio 1.0
+    set s0 [tk scaling]
+    _dpi_set
+    # Tk keeps its screen size in the uncorrected units: the panel's size limits scale it back (geom_initial)
+    set dpiRatio [expr {[tk scaling] / $s0}]
+}
+
+# Pixel lengths of the 96-dpi layout scaled to the display (1 at 100 %, 1.5 at 150 %)
+proc ::ufv::gui::k {} { expr {[tk scaling] / 1.3333} }
+
+proc ::ufv::gui::_dpi_set {} {
+    if {[info exists ::env(UFV_TK_SCALING)] && $::env(UFV_TK_SCALING) ne ""} {
+        set s $::env(UFV_TK_SCALING)
+        if {[string is double -strict $s] && $s > 0} { tk scaling $s }
+        return
+    }
+    if {$::tcl_platform(platform) ne "windows"} return
+    if {[catch {vmdinfo version} ver] || [package vcompare [lindex [split $ver ab] 0] 2.0] < 0} return
+    if {[catch {exec reg query {HKCU\Control Panel\Desktop\WindowMetrics} /v AppliedDPI} out]} return
+    set dpi [_dpi_from_reg $out]
+    if {$dpi > 96 && $dpi / 72.0 > [tk scaling] * 1.1} { tk scaling [expr {$dpi / 72.0}] }
+}
+
 proc ::ufv::gui::fonts {} {
+    if {[info commands ::ufv::gui::dpi_fix] ne ""} { dpi_fix }
     if {"ufvSymSmallB" in [font names]} return
     foreach n [font names] { if {[string match ufv* $n]} { catch { font delete $n } } }
     array set f [font actual TkDefaultFont]
@@ -556,7 +593,7 @@ proc ::ufv::gui::build {} {
     # Fixed window size: set once (remembered size, else 420 x screen), never driven by the content afterwards.
     # Everything that changes (sections, report, table, trajectory panel) lives in the scrolling body or elides.
     wm geometry $W [geom_initial]
-    wm minsize $W 340 360
+    wm minsize $W [expr {int(340 * [k])}] [expr {int(360 * [k])}]
     bind $W <Configure> {if {"%W" eq $::ufv::gui::W} { ::ufv::gui::_geom_seen %w %h }}
     wm protocol $W WM_DELETE_WINDOW [list wm withdraw $W]
     theme
@@ -663,10 +700,10 @@ proc ::ufv::gui::build {} {
     pack $r -fill x
     set S(structcombo) $r.c
     ttk::treeview $b.list -columns {vis name map x} -show {} -height 1 -selectmode browse -style Ufv.Struct.Treeview
-    $b.list column vis -width 22 -stretch 0 -anchor center
-    $b.list column name -width 150 -stretch 1
-    $b.list column map -width 90 -stretch 0
-    $b.list column x -width 22 -stretch 0 -anchor center
+    $b.list column vis -width [expr {int(22 * [k])}] -stretch 0 -anchor center
+    $b.list column name -width [expr {int(150 * [k])}] -stretch 1
+    $b.list column map -width [expr {int(90 * [k])}] -stretch 0
+    $b.list column x -width [expr {int(22 * [k])}] -stretch 0 -anchor center
     $b.list tag configure active -font ufvSymSmallB -foreground $C(tealdk)
     bind $b.list <ButtonRelease-1> {::ufv::gui::_structclick %W %x %y}
     tip $b.list "Loaded molecules: tick = shown, click a name to make it active, $U(x) deletes"
@@ -755,10 +792,10 @@ proc ::ufv::gui::build {} {
     $tf.tv heading cat -text "Cat" -anchor w
     $tf.tv heading pos -text "Pos" -anchor w
     $tf.tv heading ann -text "Annotation" -anchor w
-    $tf.tv column chk -width 24 -minwidth 24 -stretch 0 -anchor center
-    $tf.tv column cat -width 40 -minwidth 30 -stretch 0
-    $tf.tv column pos -width 50 -minwidth 30 -stretch 0
-    $tf.tv column ann -width 200 -stretch 1
+    $tf.tv column chk -width [expr {int(24 * [k])}] -minwidth [expr {int(24 * [k])}] -stretch 0 -anchor center
+    $tf.tv column cat -width [expr {int(40 * [k])}] -minwidth [expr {int(30 * [k])}] -stretch 0
+    $tf.tv column pos -width [expr {int(50 * [k])}] -minwidth [expr {int(30 * [k])}] -stretch 0
+    $tf.tv column ann -width [expr {int(200 * [k])}] -stretch 1
     # the pool: every row lives under this detached item; the view = the root's child list
     $tf.tv insert {} end -id pool
     $tf.tv detach pool
@@ -835,19 +872,27 @@ proc ::ufv::gui::geom_file {} {
     set d [expr {[info exists ::env(UFV_CACHE_DIR)] && $::env(UFV_CACHE_DIR) ne "" ? $::env(UFV_CACHE_DIR) : [file normalize ~]}]
     return [file join $d ufv_vmd_panel.geom]
 }
+# The file holds "WxH@scaling" (2.3.2) or "WxH" (earlier versions, saved at Tk's 96-dpi default): a size saved at
+# another scaling is converted, so a panel sized before the display-scaling fix keeps the same content.
 proc ::ufv::gui::geom_initial {} {
-    variable geom
+    variable geom; variable dpiRatio
+    if {![info exists dpiRatio]} { set dpiRatio 1.0 }
     if {![info exists geom]} {
         catch {
             set fh [open [geom_file]]; set g [string trim [read $fh]]; close $fh
-            if {[regexp {^\d+x\d+$} $g]} { set geom $g }
+            if {[regexp {^(\d+)x(\d+)(?:@([0-9.]+))?$} $g -> w h s]} {
+                set f [expr {$s ne "" && $s > 0 ? [tk scaling] / $s : $dpiRatio}]
+                set geom [expr {int(round($w * $f))}]x[expr {int(round($h * $f))}]
+            }
         }
     }
-    set sh [expr {[winfo screenheight .] - 60}]; set sw [winfo screenwidth .]
+    set k [k]
+    set sh [expr {int([winfo screenheight .] * $dpiRatio - 60 * $k)}]; set sw [expr {int([winfo screenwidth .] * $dpiRatio)}]
+    set mw [expr {int(340 * $k)}]; set mh [expr {int(360 * $k)}]
     if {[info exists geom] && [regexp {^(\d+)x(\d+)$} $geom -> w h]} {
-        return "[expr {max(340, min($w, $sw))}]x[expr {max(360, min($h, $sh))}]"
+        return "[expr {max($mw, min($w, $sw))}]x[expr {max($mh, min($h, $sh))}]"
     }
-    return 420x[expr {min(800, $sh)}]
+    return [expr {int(420 * $k)}]x[expr {min(int(800 * $k), $sh)}]
 }
 proc ::ufv::gui::_geom_seen {w h} {
     variable geom; variable S
@@ -860,7 +905,7 @@ proc ::ufv::gui::_geom_seen {w h} {
 proc ::ufv::gui::_geom_write {} {
     variable geom
     if {![info exists geom]} return
-    catch { set fh [open [geom_file] w]; puts $fh $geom; close $fh }
+    catch { set fh [open [geom_file] w]; puts $fh $geom@[format %.4g [tk scaling]]; close $fh }
 }
 
 proc ::ufv::gui::swatch {key hex} {
@@ -1854,7 +1899,7 @@ proc ::ufv::gui::sugg_show {items} {
     $w.l configure -height [expr {min(8, [llength $items])}]
     set e $S(annentry)
     set x [winfo rootx $e]; set y [expr {[winfo rooty $e] + [winfo height $e]}]
-    wm geometry $w [winfo width $e]x[expr {min(8, [llength $items]) * 16 + 4}]+$x+$y
+    wm geometry $w [winfo width $e]x[expr {min(8, [llength $items]) * ([font metrics [$w.l cget -font] -linespace] + 1) + 4}]+$x+$y
     wm deiconify $w; raise $w
     set S(suggshown) $items
 }
@@ -3261,6 +3306,7 @@ proc ::ufv::hm::show {W title png w h header status0 clickcmd {labels {}} {maxw 
     set fl $fs
     set z 1
     if {[llength $labels]} {
+        catch { ::ufv::gui::dpi_fix }
         set z [expr {max(1, int(ceil([tk scaling] / 1.3333 - 0.25)))}]   ;# 100-125 % -> 1, 150-200 % -> 2, 250 % -> 3
         set pitch [expr {$h * $z / [llength $labels]}]
         if {[font metrics $fs -linespace] > $pitch} {

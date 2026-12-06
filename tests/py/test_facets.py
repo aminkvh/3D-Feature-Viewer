@@ -196,9 +196,9 @@ class HeaderAfterGnomadMerge(unittest.TestCase):
         entries = [E("UniProt", "2026_04", "2026-11-12"), E("gnomAD", "gnomad_r4", "2026-11-13"), E("MaveDB", "urn:mavedb:00000068-b-1", "2026-11-13")]
         # identical to tests/js/facets.test.js (the extension CSV header after mergeGnomad)
         self.assertEqual(core.provenance_header_text("P04637", entries, core.provenance_used(False, core.has_gnomad_counts(variants), False, False)),
-                         "# 3D Feature Viewer 2.3.1 | P04637 | UniProt 2026_04 | gnomAD gnomad_r4 | retrieved 2026-11-13")
+                         "# 3D Feature Viewer 2.3.2 | P04637 | UniProt 2026_04 | gnomAD gnomad_r4 | retrieved 2026-11-13")
         self.assertEqual(core.provenance_header_text("P04637", entries, core.provenance_used(False, False, False, False)),
-                         "# 3D Feature Viewer 2.3.1 | P04637 | UniProt 2026_04 | retrieved 2026-11-12")
+                         "# 3D Feature Viewer 2.3.2 | P04637 | UniProt 2026_04 | retrieved 2026-11-12")
 
 
 if __name__ == "__main__":
