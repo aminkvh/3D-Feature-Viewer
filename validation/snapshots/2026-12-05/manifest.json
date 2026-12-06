@@ -4077,6 +4077,366 @@
    "retrieved": "2026-12-05T07:36:23.298Z",
    "bytes": 390401,
    "sha256": "edef99631da83f9e618741ca13817e78686e7da6c174a1aef1975643f819f57e"
+  },
+  "e14ad86de4e29a87077f51c01344e7810d21bfe1": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P15559-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:39.821Z",
+   "bytes": 151903,
+   "sha256": "93ff6045cc8d0e2bdd33b7b2eabd2b0fc25baf0de3fc262271a1efd6328335f0"
+  },
+  "5caf769a4f7e94ce6f8aaa73d152d6d758154943": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P00390-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:40.991Z",
+   "bytes": 604617,
+   "sha256": "8ec618e7649321ad2f64af646c65a2657b69ca16bd489d82bdae2884205aaa7d"
+  },
+  "68bc6503c3831bfc0c3105b0677d7d08ab1746c5": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P31153-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:41.708Z",
+   "bytes": 323490,
+   "sha256": "d606356169f4fc7b71aed00ab65a244f5f97ec1725ecea4b2f1657616e15b018"
+  },
+  "3feef7cf109f651b5a5caba2ed79566fb3799830": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P00480-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:42.290Z",
+   "bytes": 274403,
+   "sha256": "06d1890e27c70fa595e14af62ae2d000331411ebd00ac34cb0faf20b72521aee"
+  },
+  "bcbc38448d816e60d3fdd875335633d1b17c1700": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P00491-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:42.821Z",
+   "bytes": 172113,
+   "sha256": "b3a8c16c677ecb222ed726d18edaf4c27bed5106690257b9336bbf5cdb007662"
+  },
+  "f2be277d6770b75d22ded0404085235e34e2457d": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P50440-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:43.405Z",
+   "bytes": 406395,
+   "sha256": "957fa0e898dad9ecfaba11cf3148962e530166ddf2bdfc0d67a734a6090e442c"
+  },
+  "9889a8c2fbe7082ad3578538fb0c9540db2b45db": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-Q9UKM7-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:44.918Z",
+   "bytes": 1255403,
+   "sha256": "db9331e309c2665442c4f242aa549267dd298cf3472a32abb5299b30aa2dd3b9"
+  },
+  "ebfa58881baa29c0ce72e390a02fc4e4e6a445a3": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P23368-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:45.892Z",
+   "bytes": 719959,
+   "sha256": "b5e15270d5c36f3900f084174ecc8b68a5cf7499fc35695682a970b824f01b72"
+  },
+  "c5b6fa155eabc40f9eeaa189b8e01e68d361cbe2": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-Q04760-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:46.576Z",
+   "bytes": 71799,
+   "sha256": "cace6526caf21ff88cc36ed4e5c8468bd7fd51189ef3c14e8a3fba487860b397"
+  },
+  "5f9388021b9a37dc6493217d15f7142b8c645393": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P00492-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:46.952Z",
+   "bytes": 101791,
+   "sha256": "15849d6a9d0cba845c7505a60b300dd5cb8955b5c93d86d8f1b4cd22c037e541"
+  },
+  "27fd5d3aea6eeb62e16575f35c842e60bca68609": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P26440-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:47.370Z",
+   "bytes": 391320,
+   "sha256": "708ef395dcc23567c42fb8b0f94b4f8b48c5084c55fb0d8b3bfdbc4ce29e5a7f"
+  },
+  "c8a3bfecfc50f7a53a158880df6039084aee166f": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P04035-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:49.370Z",
+   "bytes": 2155318,
+   "sha256": "b4635e80f411a381ae81c938757f98c56446433af301c6ca9aeb4b297f2d559d"
+  },
+  "9694e6106f6620379b464f1e1168b1663ade4ec0": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P49789-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:50.418Z",
+   "bytes": 44992,
+   "sha256": "7a9e0ca35faaa94e7382c6bd6fde7bea95c2a0effc7a5a55a00d60de6ef41d33"
+  },
+  "b687d2eb21dba8788377123cfc89e5687c0af735": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-Q02127-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:51.338Z",
+   "bytes": 325319,
+   "sha256": "6e45dfb48ef99f42c935327b7278a892df2336dba6d4ee4a2b3ca39f4828cd6c"
+  },
+  "0f1afc3cbcafd2688d53c88b1f48a1eb13bfc77f": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P49888-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:51.950Z",
+   "bytes": 176710,
+   "sha256": "ffae47d384732136bfd99181414e7fcf59e325e0cf914cf8106b14faa08a6670"
+  },
+  "1a1388558a192c15fa05f7fc9cc6cf85f92573be": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-Q16775-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:52.391Z",
+   "bytes": 212317,
+   "sha256": "511b4d4f1da1d01e53d5859b0212700ecefeed79d62c8ffb526fe9fad4168d27"
+  },
+  "f69d73eb6a151558d0413bfa9f724d8071d8ddd3": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P15289-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:52.958Z",
+   "bytes": 537469,
+   "sha256": "46e6daa10f0ec34cef9f160489649608e3d4f7a6798928ce9d9a3a4e73a9bff7"
+  },
+  "bb0a9203003d92f9cd18764fc22a8e45688a98c2": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P09960-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:54.021Z",
+   "bytes": 757443,
+   "sha256": "3903a49b2143d85fcb953a806e32893ec1e6c81d6088924a3e480db6395cea7c"
+  },
+  "18c6e8a4711550cf0cd4aacfb6a1af22b8b146d1": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P16444-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:55.159Z",
+   "bytes": 370297,
+   "sha256": "f76a336327723ca836c528a18d5fad4715ce7ee19ffb65d9b9971bff0ddc3c33"
+  },
+  "50b0cd81afeb422edc5684c2ebea5e917326e475": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P27487-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:56.809Z",
+   "bytes": 1239733,
+   "sha256": "121e42a03cecc232a6b00e8611c4cede876e97035ffbd920e716f8119505e5c0"
+  },
+  "c9cae65b59a9488a7ce2246cb6a11d3efe733b5f": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P12821-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:40:59.168Z",
+   "bytes": 4395101,
+   "sha256": "24dbaf60499efbde92d618638ebf5e01aa02e1975bffe819e44b00700ccce4d8"
+  },
+  "7d089a014c84b96166278bbd7ecd5d09656c1202": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-O15527-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:00.875Z",
+   "bytes": 259482,
+   "sha256": "11a0201cd0036a64baa5ce8b851750be00ee7d58f199334f39f652c6f8d13adf"
+  },
+  "26196815a820b31b7ca1d920414d6f67b39029e8": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P62937-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:01.305Z",
+   "bytes": 55181,
+   "sha256": "9de1492abcd0c62730944e4ce0866c5e38c98aad5add87e136c0ba1a8d2940ae"
+  },
+  "af301a40256325dba1a0acd4a1fcdaf0e18f18b7": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P07237-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:01.994Z",
+   "bytes": 677564,
+   "sha256": "91a1764c70072fa619b3c396e309828d2b6e69433b701b5e8fb97b0423a4c36c"
+  },
+  "f4426848a8a5350eedfc53c7ef92daddfd4e240a": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P00918-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:02.590Z",
+   "bytes": 136911,
+   "sha256": "ba14d0eb75493cfe524a2e695159839fc9b361078a55dc5fc2d4ea16c422ebda"
+  },
+  "1e5f109251d541b4bc91594b3c802ab0f24c9fa5": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-Q13126-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:03.053Z",
+   "bytes": 170736,
+   "sha256": "6080479d4476f75fad076e23d6a51c353b8dd9071402a7d37f65293db99b9984"
+  },
+  "a6916a9477a824b9d4d3ad6b47262ec45bcac755": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P06213-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:05.893Z",
+   "bytes": 5491217,
+   "sha256": "54aefea9506da5b217d674fd9943b9be930a06ca0f149ba102840ce6c07d21e0"
+  },
+  "ca497f3bc16c2d5835fc04dee3cb40135cea332a": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P16455-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:07.317Z",
+   "bytes": 101443,
+   "sha256": "22d4b651912967a627dd6b7c5ed7df19955eb15d86e7a277fdcaa54047d24952"
+  },
+  "4540e8bbfed06ce6a0a7fdd37a017b5a86e1e2d8": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P37268-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:07.863Z",
+   "bytes": 403555,
+   "sha256": "d1565e5b725a183a85d6a3d0973b44e6a11b73f210501cd6b9437d4ba32ff0d0"
+  },
+  "085af057a4a381a8ac9fb11972364d45dfc235bc": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P20933-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:08.874Z",
+   "bytes": 263290,
+   "sha256": "573c30cd8daa6cd1e7a4d6d26ddfa617ad8450abf37a4a20e64feff5c6a47521"
+  },
+  "7542eb19bb831dde06c3ebf5f6a2a3d7570531ce": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P36507-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:09.510Z",
+   "bytes": 383694,
+   "sha256": "f20a675c3cf6508e699c85378746fd507a1303320719138ff07e03e325c0f260"
+  },
+  "e4a6ee9831efa9d8b233c660b9b6d817b7fcf6f7": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-Q16836-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:10.160Z",
+   "bytes": 209352,
+   "sha256": "77fe06c6f732b89af9aa7d086ed37dd67b4fa8be7c0182a59b57c941f33c49e4"
+  },
+  "6330a8ea381968aa3b0bcd3bad8c85ddbbd3a906": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P42126-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:12.051Z",
+   "bytes": 206460,
+   "sha256": "e0cbac5dbe6b4ef0981a779d287e5ca4b8b9cd6a88746ba1a25271440b0593f4"
+  },
+  "9c052ed6cc88ecc06a395a0cecf51740402eff01": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-Q13825-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:13.134Z",
+   "bytes": 273409,
+   "sha256": "3e1f0224058db42f218ca8a41e126bf3c4b5fa689d02d2f23fa28b7e34fae5f9"
+  },
+  "451432cb7370ece17420ef8e5abe729ddfb38265": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-Q9Y232-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:14.109Z",
+   "bytes": 1001304,
+   "sha256": "5ff8429d6616c6c0e40db2f0c1218aa37dc715cf02817b1b6ca8e3b94287074e"
+  },
+  "d44d0340933247b610b3597a9100be22410c69be": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-Q6NVY1-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:14.816Z",
+   "bytes": 323943,
+   "sha256": "bcefdc701bde4fb7d8e8bdb3baf24c7e9644c73bd0374a950cd587761046b7d3"
+  },
+  "45548c76e942ea3b73673900f08c9a10a80de74f": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-Q8WTS6-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:15.335Z",
+   "bytes": 288246,
+   "sha256": "c95e3e5bb935bb7b1cc6002c8ef6c857468bd9e7c853235f76756689ac816eb3"
+  },
+  "7ad93ab3d760ca0695e3275d9ed54b887b3800be": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-Q96C23-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:15.936Z",
+   "bytes": 236458,
+   "sha256": "1924b0f4362f00f9b408804255ca020c11fc11ae348420f08858aabdb80bd71f"
+  },
+  "971ecf46932b39fcf539d37a0c9c7840cf0f8d90": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-P62942-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:16.795Z",
+   "bytes": 23800,
+   "sha256": "a0e33a6a1feedc5abfae5dc4f331fd51ccf5df85ec3e201eb5934a742d05e828"
+  },
+  "f78e1f73fb83f462e69ced7fa513c292ac307281": {
+   "url": "https://alphafold.ebi.ac.uk/files/AF-O75164-F1-predicted_aligned_error_v6.json",
+   "method": "GET",
+   "status": 200,
+   "type": "application/octet-stream",
+   "retrieved": "2026-12-06T18:41:18.997Z",
+   "bytes": 3215125,
+   "sha256": "bd762aedad047f7edb5067e70606f7294c1922d955d3d31657509d5ad03a5404"
   }
  }
 }

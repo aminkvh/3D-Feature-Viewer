@@ -8,7 +8,9 @@
    of residues as PRISM in that enzyme (top-k by p, then Gi*), so a difference is not a flag-count artifact.
    Also printed for reference: the control at its own q <= 0.10 flag count, the older fraction-pathogenic (>0.564)
    control, and the recall metric used up to 2.3.0.
-   Run:  node validation/validate-mcsa2.js [N]   (N = target, default 40; frozen data: see snapshot.js)
+   PAE: as in the app, the AlphaFold PAE matrix weights each residue pair (e^(-PAE/10); not used above 2,500
+   residues, as in the app); --no-pae reproduces the runs before 2026-12-06, which used distance weights only.
+   Run:  node validation/validate-mcsa2.js [N] [--no-pae]   (N = target, default 40; frozen data: see snapshot.js)
    ============================================================================ */
 const fs = require('fs');
 const path = require('path');
@@ -16,7 +18,17 @@ const code = fs.readFileSync(path.join(__dirname, '..', 'algorithms.js'), 'utf8'
 let UFVPocket; eval(code.replace('const UFVPocket', 'UFVPocket'));
 const { hyperUpper, fmtP, runHeader, logChoose } = require('./stats.js');
 
-const TARGET = parseInt(process.argv[2]) || 40;
+const TARGET = parseInt(process.argv.slice(2).find(a => /^\d+$/.test(a))) || 40;
+const USE_PAE = !process.argv.includes('--no-pae');
+// Same parsing and size cap as api.js parsePae (current AFDB format): { n, data } indexed by model order.
+function parsePae(json) {
+    const obj = Array.isArray(json) ? json[0] : json;
+    const m = obj && obj.predicted_aligned_error;
+    if (!Array.isArray(m) || !Array.isArray(m[0]) || m.length === 0 || m.length > 2500) return null;
+    const n = m.length, data = new Float32Array(n * n);
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) data[i * n + j] = +m[i][j] || 0;
+    return { n, data };
+}
 const Q = 0.10;
 
 async function txt(u) { const r = await fetch(u); if (!r.ok) throw new Error(r.status); return r.text(); }
@@ -135,16 +147,20 @@ const pctile = (arr, p) => { const s = arr.slice().sort((a,b)=>a-b); if (!s.leng
 
 (async () => {
     runHeader('S4 (SI): constraint pockets vs M-CSA catalytic residues',
-        [`Structures: AlphaFold DB models; AlphaMissense: AlphaFold DB; catalytic residues: M-CSA API. q <= ${Q}; target ${TARGET} enzymes`]);
+        [`Structures: AlphaFold DB models; AlphaMissense: AlphaFold DB; catalytic residues: M-CSA API. q <= ${Q}; target ${TARGET} enzymes`,
+         USE_PAE ? 'Pair weights: distance x AlphaFold PAE (as in the app)' : 'Pair weights: distance only (--no-pae; runs before 2026-12-06)']);
     const enzymes = await gatherEnzymes(TARGET);
     console.log(`\nRunning ${enzymes.length} enzymes...\n`);
 
     const rows = [];
+    let paeUsed = 0;
     for (const e of enzymes) {
+        let pdbUrl = '';
         try {
             const [amT, pdb] = await Promise.all([
                 txt(`https://alphafold.ebi.ac.uk/files/AF-${e.id}-F1-aa-substitutions.csv`),
-                txt(`https://alphafold.ebi.ac.uk/files/AF-${e.id}-F1-model_v6.pdb`).catch(() => txt(`https://alphafold.ebi.ac.uk/files/AF-${e.id}-F1-model_v4.pdb`)),
+                txt(`https://alphafold.ebi.ac.uk/files/AF-${e.id}-F1-model_v6.pdb`).then(s => { pdbUrl = 'model_v6'; return s; })
+                    .catch(() => txt(`https://alphafold.ebi.ac.uk/files/AF-${e.id}-F1-model_v4.pdb`).then(s => { pdbUrl = 'model_v4'; return s; })),
             ]);
             const am = parseAmCsv(amT), seq = seqFromAm(am), cas = pdbCA(pdb);
             if (cas.length > 1400) continue;
@@ -155,7 +171,14 @@ const pctile = (arr, p) => { const s = arr.slice().sort((a,b)=>a-b); if (!s.leng
             const allPos = geometry.map(g => g.uniPos);
             const n = geometry.length;
 
-            const P = UFVPocket.computePockets(geometry, am, seq, null);
+            let pae = null;
+            if (USE_PAE) {
+                const ver = /model_v4/.test(pdbUrl) ? 4 : 6;
+                pae = parsePae(JSON.parse(await txt(`https://alphafold.ebi.ac.uk/files/AF-${e.id}-F1-predicted_aligned_error_v${ver}.json`)));
+                if (pae && pae.n !== n) pae = null;      // model and PAE must describe the same residues
+            }
+            if (pae) paeUsed++;
+            const P = UFVPocket.computePockets(geometry, am, seq, pae);
             if (P.reason) continue;
             const R = computeRawAM(geometry, am, seq, 'mean');
             const RF = computeRawAM(geometry, am, seq, 'frac');
@@ -208,6 +231,7 @@ const pctile = (arr, p) => { const s = arr.slice().sort((a,b)=>a-b); if (!s.leng
 
     // ---- summary ----
     console.log(`\n=== Summary (${rows.length} enzymes run; ${valid.length} with >= 1 PRISM flag) ===`);
+    console.log(`  PAE weighting: ${USE_PAE ? `used for ${paeUsed} of ${rows.length} enzymes` : 'off (--no-pae)'}`);
     console.log(`  PRISM median enrichment ${fx(med(enr))}x (IQR ${fx(pctile(enr, 0.25))}-${fx(pctile(enr, 0.75))}); ` +
         `> chance in ${pct(enr.filter(e => e > 1).length, enr.length)}; nominal p < 0.05 in ${pct(valid.filter(r => r.prism.p < 0.05).length, valid.length)}`);
     console.log(`  Median flag rate ${fx(med(rows.map(r => r.flagRate * 100)))}%; median precision ${fx(med(valid.map(r => r.prism.precision)))} vs expected ${fx(med(valid.map(r => r.prism.expected)))}`);

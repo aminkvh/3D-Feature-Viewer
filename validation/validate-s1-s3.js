@@ -90,7 +90,16 @@ async function validateS1(id, label) {
     const hotspots = UFVAnalysis.computeHotspots(viewer, variants, AF_STRUCTURE, 8, [], { includePredicted: S1_INCLUDE_PREDICTED });
     const hotPos = hotspots.merged;  // Map<uniPos, tier>
 
-    if (!hotPos || hotPos.size === 0) { console.log('  No hotspots detected (too few classified variants)'); return { protein: label.split(' ')[0] }; }
+    if (!hotPos || hotPos.size === 0) {
+        // Say why: too few classified residues for the test (validity gate) is different from a test that ran and found nothing.
+        const caseRe = UFVAnalysis.hotspotCaseRe(S1_INCLUDE_PREDICTED);
+        const cases = new Set(variants.filter(v => caseRe.test(v.consequence || '')).map(v => v.position));
+        const benign = new Set(variants.filter(v => !cases.has(v.position) && /benign/i.test(v.consequence || '')).map(v => v.position));
+        const why = cases.size < 3 ? 'too few case residues for the test (validity gate)'
+            : `the test ran (${hotspots.method || 'n/a'}) and found no significant cluster`;
+        console.log(`  No hotspots: ${why}; ${cases.size} case positions, ${benign.size} benign-only positions`);
+        return { protein: label.split(' ')[0] };
+    }
 
     // Classify positions by star rating and hotspot status
     const pathPositions = new Map(); // uniPos -> {maxStars, inHotspot}

@@ -94,7 +94,7 @@ a.set_xticks(list(x), prots)
 a.set_ylabel("≥2-star enrichment at hotspots")
 a.set_ylim(0, 2.5)
 a.legend([hA1, hA2], ["clinical only (default)", "+ predicted deleterious"], frameon=False, fontsize=6, loc="upper left")
-a.set_title("A  Hotspots (S1)", loc="left", fontsize=8, fontweight="bold")
+a.set_title("A  Hotspots", loc="left", fontsize=8, fontweight="bold")
 
 # B. S1 0-star share, clinical-only
 a = ax[1]
@@ -104,7 +104,7 @@ a.set_xticks(list(x), prots)
 a.set_ylabel("0-star positions, %")
 a.legend(["in hotspots", "all pathogenic"], frameon=False, fontsize=6, loc="upper right", borderaxespad=0)
 a.set_ylim(0, max(s1c[p]["all0"] for p in prots) * 1.6)
-a.set_title("B  Low-evidence share (S1)", loc="left", fontsize=8, fontweight="bold")
+a.set_title("B  Low-evidence share, hotspots", loc="left", fontsize=8, fontweight="bold")
 
 # C. S2 strongest-quintile fraction
 pr2 = [p for p in ("TP53", "BRCA1") if p in s2]
@@ -119,7 +119,7 @@ a.set_xticks(list(range(len(pr2))), pr2)
 a.set_ylabel("in strongest DMS quintile, %")
 a.set_ylim(0, 80)
 a.legend(["burden-positive", "other variant pos."], frameon=False, fontsize=6, loc="upper right", borderaxespad=0)
-a.set_title("C  Burden vs DMS (S2)", loc="left", fontsize=8, fontweight="bold")
+a.set_title("C  Recurrent phenotype vs DMS", loc="left", fontsize=8, fontweight="bold")
 
 # D. S4 per-enzyme enrichment over random (log2): PRISM vs raw mean AlphaMissense at the same flag count
 import math
@@ -136,16 +136,16 @@ for x0, m in ((0, s4med), (1, rawmed)):
            ha="right" if x0 == 0 else "left", fontsize=6.5, color=INK)
 a.axhline(0, color=INK2, lw=0.6, ls="--", zorder=0)
 a.set_xlim(-0.6, 1.6)
-a.set_xticks([0, 1], ["constraint\npockets", "raw mean\nAlphaMissense"])
+a.set_xticks([0, 1], ["burial-adjusted\nclusters", "raw mean\nAlphaMissense"])
 a.set_yticks([FLOOR, -1, 0, 1, 2, 3, 4], ["0", "0.5", "1", "2", "4", "8", "16"])
 a.set_ylim(FLOOR - 0.4, 5.6)
 a.set_ylabel("enrichment over random")
 n_above = sum(v > 1 for v in s4)
 if sign:
     w, l, tie, sp = sign.groups()
-    a.text(0.5, 1.0, f"n = {len(s4)} enzymes, same flag count\npockets higher in {w}, raw AM in {l}, tied {tie}\nsign test p = {sp}",
+    a.text(0.5, 1.0, f"n = {len(s4)} enzymes, same flag count\nclusters higher in {w}, raw AM in {l}, tied {tie}\nsign test p = {sp}",
            transform=a.transAxes, ha="center", va="top", fontsize=6, color=INK2)
-a.set_title("D  Catalytic sites (S4)", loc="left", fontsize=8, fontweight="bold")
+a.set_title("D  Constraint clusters: catalytic sites", loc="left", fontsize=8, fontweight="bold")
 
 # E. Where the flags sit: share of each method's flags in the protein core (top-quartile coordination number)
 a = ax[4]
@@ -162,14 +162,14 @@ a.text(1.6, ms, "core share\nof residues", va="center", ha="right", fontsize=5.5
 a.set_xlim(-0.6, 1.6)
 a.set_ylim(0, 125)
 a.set_yticks([0, 25, 50, 75, 100])
-a.set_xticks([0, 1], ["constraint\npockets", "raw mean\nAlphaMissense"])
+a.set_xticks([0, 1], ["burial-adjusted\nclusters", "raw mean\nAlphaMissense"])
 a.set_ylabel("flags in the protein core, %")
 if bsign and btot:
     w, l, tie, sp = bsign.groups()
-    a.text(0.5, 1.0, f"catalytic-site flags outside the core:\npockets {btot.group(1)}, raw AM {btot.group(2)}; "
+    a.text(0.5, 1.0, f"catalytic-site flags outside the core:\nclusters {btot.group(1)}, raw AM {btot.group(2)}; "
            f"more in {w} of {int(w) + int(l) + int(tie)} enzymes (p = {sp})",
            transform=a.transAxes, ha="center", va="top", fontsize=6, color=INK2)
-a.set_title("E  Burial of the flags (S4)", loc="left", fontsize=8, fontweight="bold")
+a.set_title("E  Constraint clusters: burial", loc="left", fontsize=8, fontweight="bold")
 
 fig.text(0.995, 0.005, f"data snapshot {DATE}", ha="right", fontsize=5.5, color=INK2)
 fig.savefig(os.path.join(OUT, "Fig4.tiff"), dpi=600, bbox_inches="tight", pad_inches=0.04, pil_kwargs={"compression": "tiff_lzw"})

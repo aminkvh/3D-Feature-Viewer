@@ -1,6 +1,6 @@
 === S1 (SI): pathogenic-variant enrichment hotspots vs ClinVar review status ===
-Run 2026-12-05 07:31:59 UTC | 3D Feature Viewer 2.3.1 | Node v20.20.1
-Data: snapshot 2026-12-05 (created 2026-12-05; mode record)
+Run 2026-12-06 18:42:18 UTC | 3D Feature Viewer 2.3.2 | Node v20.20.1
+Data: snapshot 2026-12-05 (created 2026-12-05; mode replay)
 Cases: clinical pathogenic + predicted deleterious (--include-predicted)
 Variants: EBI Proteins variation API; structure: AlphaFold DB; review status: NCBI ClinVar
 
@@ -14,7 +14,7 @@ Variants: EBI Proteins variation API; structure: AlphaFold DB; review status: NC
   Low-evidence (0★) fraction in hotspots: 17.9%  vs overall: 33.5%  → hotspots deplete low-evidence variants
 
 --- S1: KRAS (cancer driver, G12 hotspot) (P01116) ---
-  No hotspots detected (too few classified variants)
+  No hotspots: the test ran (casecontrol) and found no significant cluster; 162 case positions, 6 benign-only positions
 
 --- S1: BRCA1 (hereditary breast cancer) (P38398) ---
   Pathogenic positions in model: 982 | in hotspot: 14 | not in hotspot: 968
@@ -45,4 +45,3 @@ BRCA1	982	14	7/288	1.70	0.082	3/203	1.04	0.58	7.1%	46.9%
   DMS |effect| from neutral (median): burden+ 0.372   non-burden 0.243  → burden+ effects are LARGER (expected)
   Fraction in top-20% strongest DMS effect: burden+ 42.9%   non-burden 15.0%
   Enrichment of strong-effect DMS at burden+ positions: 2.86×
-[snapshot] record: 10 replayed, 0 recorded -> validation/snapshots/2026-12-05
