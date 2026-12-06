@@ -4393,7 +4393,10 @@ PRISM_TAU = 10.0     # Å PAE gate scale
 PRISM_MAXN = 3000
 AM_AAS = "ACDEFGHIKLMNPQRSTVWY"
 POCKET_Q_DEFAULT = 0.10                 # display threshold (modal.js sensitivity slider default)
-POCKET_SETTINGS = {"q": POCKET_Q_DEFAULT}   # current sensitivity (0.01-0.40); recolours without recompute
+POCKET_BASES = ("burial", "raw")         # constraint basis: residual vs the burial curve (default) / vs the protein mean
+POCKET_BASIS_LABELS = {"burial": "Burial-adjusted", "raw": "Raw AlphaMissense"}
+POCKET_SETTINGS = {"q": POCKET_Q_DEFAULT,   # current sensitivity (0.01-0.40); recolours without recompute
+                   "basis": "burial"}       # current constraint basis; a different statistic, so it recomputes
 PAE_URL = "https://alphafold.ebi.ac.uk/files/AF-{}-F1-predicted_aligned_error_v{}.json"
 PAE_MAXN = 2500
 _PAE_CACHE = {}      # (ID, version) -> {"n", "data" (numpy float32 n*n)} or None (LRU, _PAE_CACHE_MAX matrices)
@@ -4699,14 +4702,17 @@ def _loess_block(X, Y, np, n, kk, pred, blk=256):
     return pred
 
 
-def _compute_pockets(geom, am_map, sequence, pae=None, max_n=PRISM_MAXN):
+def _compute_pockets(geom, am_map, sequence, pae=None, max_n=PRISM_MAXN, basis="burial"):
     """algorithms.js computePockets. geom = every Cα of the model in model order (partner chains with
     uniPos None are burial context only); scored residues = mapped residues with an AlphaMissense mean.
     PAE (AlphaFold, {"n","data"}) gates the spatial weights by the residue's absolute model-order index.
     Returns {"byPos": {uniPos: {"cat","p","q","score"}} for EVERY positive-residual candidate (the
     display threshold is applied when colouring), "reason", "hasPae", "n"} — identical to the extension
-    (mulberry32 permutations)."""
-    empty = {"byPos": {}, "reason": None, "hasPae": False, "n": 0}
+    (mulberry32 permutations).
+    basis: "burial" (default; residual vs the LOESS burial curve) or "raw" (residual vs the protein mean,
+    i.e. raw AlphaMissense constraint): same as algorithms.js options.basis."""
+    basis = "raw" if basis == "raw" else "burial"
+    empty = {"byPos": {}, "reason": None, "hasPae": False, "n": 0, "basis": basis}
     np = _numpy()
     if np is None:
         return dict(empty, reason="numpy is required for the constraint-pocket analysis.")
@@ -4813,7 +4819,13 @@ def _compute_pockets(geom, am_map, sequence, pae=None, max_n=PRISM_MAXN):
     np.fill_diagonal(W, 0.0)
     W[W <= 1e-6] = 0.0
 
-    rp = am - _loess(cn, am, np, 0.3)
+    if basis == "raw":
+        s = 0.0
+        for v in am.tolist():          # sequential sum, the same order as the JS reduce
+            s += v
+        rp = am - s / n
+    else:
+        rp = am - _loess(cn, am, np, 0.3)
     np.fill_diagonal(W, 1.0)          # M = W + I in place (diagonal 0 + 1, off-diagonal w + 0 == w): no 2nd n x n
     M = W                             # Gi*_i = rp[i] + Σ w_ij rp[j]
     gi_obs = M.dot(rp)
@@ -4851,7 +4863,7 @@ def _compute_pockets(geom, am_map, sequence, pae=None, max_n=PRISM_MAXN):
         concavity = hse_up[k] / (hse_down[k] + 1)
         by_pos[c["u"]] = {"cat": "pocket" if (cn[k] >= med_cn or concavity >= 1.3) else "exposed",
                           "p": c["p"], "q": c["q"], "score": float(rp[k])}
-    return {"byPos": by_pos, "reason": None, "hasPae": bool(pae), "n": n}
+    return {"byPos": by_pos, "reason": None, "hasPae": bool(pae), "n": n, "basis": basis}
 
 
 def _pocket_classes(res, q=None):
@@ -6439,6 +6451,23 @@ def _resolve_partner_points(geom, points):
 def _tiers_for(kind, res):
     """Colourable {uniPos: tier} for an analysis result (pockets: q <= the sensitivity threshold)."""
     return _pocket_classes(res) if kind == "pockets" else (res or {})
+
+
+def _pocket_basis(b=None):
+    """Validate a constraint basis: 'burial' | 'raw' (case-insensitive; None / '' = the current setting).
+    Raises ValueError for anything else."""
+    if b is None or (isinstance(b, str) and not b.strip()):
+        return POCKET_SETTINGS["basis"]
+    v = str(b).strip().lower()
+    if v not in POCKET_BASES:
+        raise ValueError("constraint basis must be 'burial' or 'raw' (got %r)" % (b,))
+    return v
+
+
+def _set_pocket_basis(b):
+    """Set the current constraint basis ('burial' | 'raw'); raises ValueError for anything else."""
+    POCKET_SETTINGS["basis"] = _pocket_basis(b)
+    return POCKET_SETTINGS["basis"]
 
 
 def _set_pocket_q(q):
@@ -8980,7 +9009,7 @@ def _emit_tcl_sifts(pdb_id, uid):
     sys.stdout.write("\n".join(out) + "\n")
 
 
-def _emit_tcl_tiers(uid, coords_file):
+def _emit_tcl_tiers(uid, coords_file, basis="burial"):
     """Compute hotspot / betweenness-hub / constraint-pocket tiers from exported Cα coordinates
     (written as JSON by the VMD plugin) and emit the results as Tcl variable assignments so the
     VMD plugin can colour the cartoon without PyMOL.  The three analyses run together in one call
@@ -9003,8 +9032,8 @@ def _emit_tcl_tiers(uid, coords_file):
     pocket = {}
     if ann.get("amMap"):
         try:
-            pocket = _pocket_classes(_compute_pockets(geom, ann["amMap"], ann.get("sequence") or ""),
-                                     POCKET_Q_DEFAULT)
+            pocket = _pocket_classes(_compute_pockets(geom, ann["amMap"], ann.get("sequence") or "",
+                                                      basis=_pocket_basis(basis)), POCKET_Q_DEFAULT)
         except Exception:
             pass
 
@@ -9561,7 +9590,8 @@ def _op_residue(a):
 @_serve_op("tiers")
 def _op_tiers(a):
     """Hotspot / hub / constraint-pocket tiers from Cα geometry: `coords` = path of the JSON the plugin writes
-    ([{uniPos, chain, resi, x, y, z}]) or `geom` inline. q = pocket sensitivity (default 0.10)."""
+    ([{uniPos, chain, resi, x, y, z}]) or `geom` inline. q = pocket sensitivity (default 0.10); basis = constraint
+    basis ('burial' default | 'raw')."""
     uid = _arg_uid(a)
     ann = fetch_annotations(uid)
     if a.get("map") is not None or a.get("struct") is not None:
@@ -9589,7 +9619,8 @@ def _op_tiers(a):
     if ann.get("amMap"):
         try:
             q = float(a.get("q") or POCKET_Q_DEFAULT)
-            out["pockets"] = _pocket_classes(_compute_pockets(geom, ann["amMap"], ann.get("sequence") or ""), q)
+            out["pockets"] = _pocket_classes(_compute_pockets(geom, ann["amMap"], ann.get("sequence") or "",
+                                                              basis=_pocket_basis(a.get("basis") or "burial")), q)
         except Exception as e:
             out["errors"]["pockets"] = str(e)
     return out
@@ -9700,16 +9731,20 @@ def _arg_bool(v):
     return v is True or str(v).strip().lower() in ("1", "true", "yes", "on")
 
 
-def _vmd_an_key(vobj, ghash, kind, pred=False):
-    """_VMD_AN key; hotspots computed with predicted-deleterious cases are memoised separately."""
+def _vmd_an_key(vobj, ghash, kind, pred=False, basis="burial"):
+    """_VMD_AN key; hotspots computed with predicted-deleterious cases and raw-basis pockets are memoised separately."""
+    if kind == "pockets" and basis == "raw":
+        return (vobj, ghash, "pockets+raw")
     return (vobj, ghash, "hotspots+pred" if (kind == "hotspots" and pred) else kind)
 
 
-def _vmd_analysis(vobj, uid, geom, ghash, kind, ann=None, pred=False):
+def _vmd_analysis(vobj, uid, geom, ghash, kind, ann=None, pred=False, basis="burial"):
     """The PyMOL glue's _analysis for a VMD molecule (memoised per virtual object + geometry):
     hotspots / hubs -> {tiers, byChain}; pockets -> the full computePockets result (every candidate's q).
-    pred: hotspots also count predicted-deleterious variants (the plugin's switch, sent per request)."""
-    key = _vmd_an_key(vobj, ghash, kind, pred)
+    pred: hotspots also count predicted-deleterious variants (the plugin's switch, sent per request).
+    basis: constraint basis of the pockets ('burial' | 'raw'; memoised per basis)."""
+    basis = "raw" if basis == "raw" else "burial"
+    key = _vmd_an_key(vobj, ghash, kind, pred, basis)
     hit = _VMD_AN.get(key)
     if hit is not None:
         return hit
@@ -9739,7 +9774,7 @@ def _vmd_analysis(vobj, uid, geom, ghash, kind, ann=None, pred=False):
                     pae = _pae_matrix(*info)
                 except Exception:
                     pae = None
-            res = _compute_pockets(geom, ann.get("amMap") or {}, ann.get("sequence") or "", pae)
+            res = _compute_pockets(geom, ann.get("amMap") or {}, ann.get("sequence") or "", pae, basis=basis)
             if pae is None and info and ann.get("amMap") and _pae_recently_failed(str(info[0]).upper()):
                 return res              # the PAE miss was a network failure: do not keep this PAE-less result for the session
         else:
@@ -9752,7 +9787,8 @@ def _vmd_analysis(vobj, uid, geom, ghash, kind, ann=None, pred=False):
 
 def _vmd_pockets_reply(res):
     return {"byPos": {u: {"q": v.get("q"), "cat": v.get("cat")} for u, v in (res.get("byPos") or {}).items()},
-            "hasPae": bool(res.get("hasPae")), "reason": res.get("reason"), "n": res.get("n") or 0}
+            "hasPae": bool(res.get("hasPae")), "reason": res.get("reason"), "n": res.get("n") or 0,
+            "basis": res.get("basis") or "burial"}
 
 
 @_serve_op("analyses")
@@ -9765,15 +9801,16 @@ def _op_analyses(a):
     vobj = _vmd_vobj(a, uid)
     geom, gh = _vmd_geom(a)
     kinds = a.get("kinds") or "hotspots hubs pockets"
+    basis = _pocket_basis(a.get("basis") or "burial")
     kinds = re.split(r"[ ,]+", kinds.strip()) if isinstance(kinds, str) else list(kinds)
     out = {"errors": {}}
     for k in kinds:
         try:
             if k == "pockets" and not ann.get("amMap"):
                 out["pockets"] = {"byPos": {}, "hasPae": False, "reason": "No AlphaMissense data for this protein.",
-                                  "n": 0}
+                                  "n": 0, "basis": basis}
                 continue
-            r = _vmd_analysis(vobj, uid, geom, gh, k, ann, _arg_bool(a.get("hotspot_pred")))
+            r = _vmd_analysis(vobj, uid, geom, gh, k, ann, _arg_bool(a.get("hotspot_pred")), basis)
             if k == "pockets":
                 out[k] = _vmd_pockets_reply(r)
             else:
@@ -10114,7 +10151,8 @@ def _vmd_report(a):
         if k == "burden":
             on = None if ann.get("burden") is None else pos in ann["burden"]
         elif vobj and gh and (ran is None or kind in ran):
-            r = _VMD_AN.get(_vmd_an_key(vobj, gh, kind, _arg_bool(a.get("hotspot_pred"))))
+            r = _VMD_AN.get(_vmd_an_key(vobj, gh, kind, _arg_bool(a.get("hotspot_pred")),
+                                        _pocket_basis(a.get("basis") or "burial")))
             if r is not None:
                 on = pos in (_pocket_classes(r, q) if k == "pocket" else r["tiers"])
         if on is not None:
@@ -10413,7 +10451,8 @@ def _op_bfactor_values(a):
         else:
             q = float(a.get("q") or POCKET_SETTINGS["q"])
             vals = {p: {"pocket": 1.0, "exposed": 0.66}.get(c, 1.0) for p, c in
-                    _pocket_classes(_vmd_analysis(vobj, uid, geom, gh, "pockets", ann), q).items()}
+                    _pocket_classes(_vmd_analysis(vobj, uid, geom, gh, "pockets", ann,
+                                                  basis=_pocket_basis(a.get("basis") or "burial")), q).items()}
     elif mode == "selected":
         pos = a.get("positions") or []
         if isinstance(pos, str):
@@ -10452,7 +10491,8 @@ def _op_csv_full(a):
             pass
         if ann.get("amMap"):
             try:
-                pocket = (_vmd_analysis(vobj, uid, geom, gh, "pockets", ann) or {}).get("byPos") or {}
+                pocket = (_vmd_analysis(vobj, uid, geom, gh, "pockets", ann,
+                                        basis=_pocket_basis(a.get("basis") or "burial")) or {}).get("byPos") or {}
             except Exception:
                 pass
         if ann["ptms"] and ann["variants"]:
@@ -11724,6 +11764,7 @@ STATE_FOCUS_MAX = 100000
 STATE_NEARBY_RANGE = (3, 15)
 STATE_POCKETQ_RANGE = (0.01, 0.4)
 STATE_NEARBY_DEFAULT, STATE_POCKETQ_DEFAULT, STATE_FADE_DEFAULT = 5, 0.1, 70
+STATE_POCKET_BASES = ("burial", "raw")    # optional pocketBasis; 'burial' = default, written only when 'raw'
 STATE_URL_BASE = "https://www.uniprot.org/uniprotkb/"
 STATE_LAYERS = ("ptm", "var", "site", "mutag", "dom", "lig", "prt", "kb")
 STATE_SOURCES = ("AlphaFold", "PDB", "ProtVar-complex")
@@ -11867,6 +11908,12 @@ def state_validate(d, note=None):
         _state_fail("hotspotPred", "must be true or false")
     if hp is True:
         out["hotspotPred"] = True
+    # Optional: constraint basis of the pocket overlay. Kept only when 'raw' (old links unchanged).
+    pb = get("pocketBasis")
+    if pb is not None and (not isinstance(pb, str) or pb not in STATE_POCKET_BASES):
+        _state_fail("pocketBasis", "must be 'burial' or 'raw'")
+    if pb == "raw":
+        out["pocketBasis"] = "raw"
     return out
 
 

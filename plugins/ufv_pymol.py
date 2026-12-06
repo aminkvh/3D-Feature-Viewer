@@ -49,6 +49,7 @@ Annotate a structure / trajectory YOU already loaded
     ufv_diseases             # disease summary (palette colours, counts)
     ufv_hotspots / ufv_contacthubs / ufv_pockets traj      # extension-exact analyses (mulberry32, all-source
     ufv_pocket_q 0.2         #   Brandes, PAE-gated pockets); pocket sensitivity recolours from cache
+    ufv_pocket_basis raw     # constraint basis: burial (default, burial-adjusted) | raw (raw AlphaMissense)
     ufv_prox 8, 12           # PTM / pathogenic-variant proximity radii for the residue report + CSV
     ufv_partner_layers traj  # partner proteins' variants / PTMs / sites on their own chains
     ufv_nearby 8             # Nearby radius 3-15 Å (focus sticks, report Nearby list, ligand pocket)
@@ -1866,13 +1867,17 @@ HOTSPOT_PARTNERS = True       # fold partner-protein classified residues into th
 def _analysis(obj, uid, kind, geom=None, ann=None, **kw):
     """Cached structure analysis for (obj, uid): kind = 'hotspots' | 'hubs' (merged {uniPos: tier}),
     'pockets' (full computePockets result: byPos with q for every candidate), 'ptmprox' (PTM-variant
-    proximity at the current radii). Per-chain hotspot / hub maps are cached as '<kind>_bychain'.
+    proximity at the current radii). Per-chain hotspot / hub maps are cached as '<kind>_bychain'. Pockets are
+    cached per constraint basis (kw basis = 'burial' | 'raw', default the current POCKET_SETTINGS['basis']).
     Re-picking a colouring mode or exporting the CSV never recomputes. Safe to call from a worker
     thread when `geom` (read on the main thread) and `ann` are passed in (network allowed there)."""
     if kind == "ptmprox":
         d8 = float(kw.get("d8", PROX_SETTINGS["ptm"]))
         d12 = float(kw.get("d12", PROX_SETTINGS["var"]))
         key = (obj, uid, "ptmprox", d8, d12)
+    elif kind == "pockets":
+        basis = _pocket_basis(kw.get("basis"))
+        key = (obj, uid, _pocket_kind_key(basis))
     else:
         key = (obj, None if kind.startswith("hubs") else uid, kind)
     if geom is None and _HAS_PYMOL:
@@ -1912,7 +1917,7 @@ def _analysis(obj, uid, kind, geom=None, ann=None, **kw):
                 pae = _pae_matrix(*info)
             except Exception:
                 pae = None
-        res = _compute_pockets(geom, ann.get("amMap") or {}, ann.get("sequence") or "", pae)
+        res = _compute_pockets(geom, ann.get("amMap") or {}, ann.get("sequence") or "", pae, basis=basis)
         if pae is None and info and ann.get("amMap") and _pae_recently_failed(str(info[0]).upper()):
             return res                  # the PAE miss was a network failure: do not keep this PAE-less result for the session
     elif kind == "ptmprox":
@@ -1923,11 +1928,18 @@ def _analysis(obj, uid, kind, geom=None, ann=None, **kw):
     return res
 
 
-def _analysis_cached(obj, uid, kind):
+def _pocket_kind_key(basis):
+    """_ANALYSIS_CACHE kind of the constraint pockets of a basis ('pockets' = burial, as before; 'pockets+raw')."""
+    return "pockets+raw" if basis == "raw" else "pockets"
+
+
+def _analysis_cached(obj, uid, kind, basis=None):
     if obj and _HAS_PYMOL:
         _traj_geom_state(obj)               # trajectories: per-state caches (main thread)
     if kind == "ptmprox":
         return _ANALYSIS_CACHE.get((obj, uid, "ptmprox", float(PROX_SETTINGS["ptm"]), float(PROX_SETTINGS["var"])))
+    if kind == "pockets":                   # the current constraint basis unless one is given
+        return _ANALYSIS_CACHE.get((obj, uid, _pocket_kind_key(_pocket_basis(basis))))
     return _ANALYSIS_CACHE.get((obj, None if kind.startswith("hubs") else uid, kind))
 
 
@@ -2034,12 +2046,21 @@ def ufv_contacthubs(obj=None, uid=None):
 
 
 @_undo_paused
-def ufv_pockets(obj=None, uid=None, q=None):
-    """ufv_pockets [object [, uniprot_id [, q]]] — constraint-pocket prioritisation: residues more
+def ufv_pockets(obj=None, uid=None, q=None, basis=None):
+    """ufv_pockets [object [, uniprot_id [, q [, basis]]]] — constraint-pocket prioritisation: residues more
     evolutionarily constrained (AlphaMissense) than their structural burial explains, clustered in
     3D (AlphaFold models: spatial weights gated by the PAE). Buried/concave candidates are teal
     ('pocket'), exposed ones purple. `q` = FDR sensitivity (0.01-0.40, default 0.10); every candidate's
-    q is kept, so 'ufv_pocket_q 0.2' recolours without recomputing."""
+    q is kept, so 'ufv_pocket_q 0.2' recolours without recomputing. `basis` = constraint basis:
+    'burial' (default; Burial-adjusted: constrained sites not explained by burial, e.g. exposed functional
+    sites) or 'raw' (Raw AlphaMissense: constrained clusters including the buried core, which favours buried
+    catalytic sites); it becomes the current basis (ufv_pocket_basis). Results are cached per basis."""
+    if basis not in (None, ""):
+        try:
+            _set_pocket_basis(basis)
+        except ValueError as e:
+            print("[UFV] %s." % e)
+            return
     obj = _resolve_object(obj)
     ann = fetch_annotations(_resolve_uid(uid, obj))
     if not ann.get("amMap"):
@@ -2050,16 +2071,23 @@ def ufv_pockets(obj=None, uid=None, q=None):
     res = _analysis(obj, ann["uid"], "pockets", ann=ann)
     _set_cartoon_layer(obj, "pockets", grey=False)
     n = _color_tiers(obj, _pocket_classes(res), POCKET_COLORS, "gray80")
-    print("[UFV] %s: %d constraint-pocket residues at q <= %.2f (%d candidates%s)%s."
-          % (obj, n, POCKET_SETTINGS["q"], len(res.get("byPos") or {}), ", PAE-gated" if res.get("hasPae") else "",
-             (" — " + res["reason"]) if res.get("reason") else ""))
+    print("[UFV] %s: %d constraint-pocket residues at q <= %.2f, %s basis (%d candidates%s)%s."
+          % (obj, n, POCKET_SETTINGS["q"], POCKET_BASIS_LABELS[POCKET_SETTINGS["basis"]], len(res.get("byPos") or {}),
+             ", PAE-gated" if res.get("hasPae") else "", (" — " + res["reason"]) if res.get("reason") else ""))
 
 
 @_undo_paused
-def ufv_pocket_q(q=None, obj=None, uid=None):
-    """ufv_pocket_q [q [, object]] — set the constraint-pocket sensitivity (FDR q threshold, 0.01-0.40)
-    and recolour objects showing the constraint-pocket mode from the cached result (no recompute).
-    Without q, prints the current value."""
+def ufv_pocket_q(q=None, obj=None, uid=None, basis=None):
+    """ufv_pocket_q [q [, object [, uid [, basis]]]] — set the constraint-pocket sensitivity (FDR q threshold,
+    0.01-0.40) and recolour objects showing the constraint-pocket mode from the cached result (no recompute).
+    Without q, prints the current value. `basis` (burial | raw) also switches the constraint basis first
+    (as ufv_pocket_basis; that recomputes once per basis)."""
+    if basis not in (None, ""):
+        if q not in (None, ""):
+            _set_pocket_q(q)
+        if ufv_pocket_basis(basis, obj, uid) is None:
+            return None
+        return POCKET_SETTINGS["q"]
     if q in (None, ""):
         print("[UFV] constraint-pocket sensitivity q <= %.2f" % POCKET_SETTINGS["q"])
         return POCKET_SETTINGS["q"]
@@ -2074,6 +2102,29 @@ def ufv_pocket_q(q=None, obj=None, uid=None):
         n = _color_tiers(o, _pocket_classes(res, q), POCKET_COLORS, "gray80")
         print("[UFV] %s: %d constraint-pocket residues at q <= %.2f." % (o, n, q))
     return q
+
+
+@_undo_paused
+def ufv_pocket_basis(basis=None, obj=None, uid=None):
+    """ufv_pocket_basis [burial|raw [, object]] — constraint basis of the constraint-pocket overlay:
+    'burial' (default, Burial-adjusted: constrained sites not explained by burial, e.g. exposed functional sites)
+    or 'raw' (Raw AlphaMissense: constrained clusters including the buried core, which favours buried catalytic
+    sites). Case-insensitive. Objects showing the constraint-pocket colouring are recoloured (each basis is
+    computed once, then cached). Without an argument, prints the current basis."""
+    if basis in (None, ""):
+        print("[UFV] constraint basis: %s" % POCKET_BASIS_LABELS[POCKET_SETTINGS["basis"]])
+        return POCKET_SETTINGS["basis"]
+    try:
+        b = _set_pocket_basis(basis)
+    except ValueError as e:
+        print("[UFV] %s; usage: ufv_pocket_basis burial|raw" % e)
+        return None
+    objs = [_resolve_object(obj)] if obj else [o for o, m in _CARTOON_LAYER.items() if m in ("pockets", "constraint pocket")]
+    for o in objs:
+        ufv_pockets(o, _resolve_uid(uid, o))
+    if not objs:
+        print("[UFV] constraint basis: %s" % POCKET_BASIS_LABELS[b])
+    return b
 
 
 def ufv_prox(ptm_radius=None, var_radius=None):
@@ -2734,7 +2785,8 @@ def state_capture(obj=None, uid=None, notes=None):
         "nearby": min(STATE_NEARBY_RANGE[1], max(STATE_NEARBY_RANGE[0], NEARBY_SETTINGS["dist"])),
         "pocketQ": POCKET_SETTINGS["q"], "confidenceFade": thr if src else False,
         "mavedb": (lay or {}).get("urn"),
-        **({"hotspotPred": True} if HOTSPOT_SETTINGS["predicted"] else {})}, note=notes.append)
+        **({"hotspotPred": True} if HOTSPOT_SETTINGS["predicted"] else {}),
+        **({"pocketBasis": "raw"} if POCKET_SETTINGS["basis"] == "raw" else {})}, note=notes.append)
 
 
 def _state_object(st, notes):
@@ -2775,6 +2827,7 @@ def state_apply(st, obj=None):
         ufv_confidence("on", fade, obj)
     ufv_nearby(st["nearby"], obj)
     _set_pocket_q(st["pocketQ"])
+    _set_pocket_basis(st.get("pocketBasis") or "burial")     # links without the key: burial (the default)
     _set_hotspot_pred(st.get("hotspotPred", False))
     if st["mavedb"]:
         res = ufv_mavedb("load", st["mavedb"], obj)
@@ -3981,7 +4034,7 @@ if _HAS_PYMOL:
         ("ufv_alphamissense", ufv_alphamissense), ("ufv_burden", ufv_burden),
         ("ufv_plddt", ufv_plddt), ("ufv_bfactor", ufv_bfactor),
         ("ufv_hotspots", ufv_hotspots), ("ufv_contacthubs", ufv_contacthubs), ("ufv_pockets", ufv_pockets),
-        ("ufv_pocket_q", ufv_pocket_q), ("ufv_hotspot_pred", ufv_hotspot_pred), ("ufv_prox", ufv_prox), ("ufv_diseases", ufv_diseases),
+        ("ufv_pocket_q", ufv_pocket_q), ("ufv_pocket_basis", ufv_pocket_basis), ("ufv_hotspot_pred", ufv_hotspot_pred), ("ufv_prox", ufv_prox), ("ufv_diseases", ufv_diseases),
         ("ufv_partner_layers", ufv_partner_layers),
         ("ufv_structures", ufv_structures), ("ufv_use", ufv_use),
         ("ufv_report", ufv_report), ("ufv_focus", ufv_focus), ("ufv_resetview", ufv_resetview),
@@ -6526,6 +6579,16 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                                    "changing it recolours instantly — ufv_pocket_q")
             _qlay.addWidget(self.q_spin)
             self.q_spin.valueChanged.connect(self.on_pocket_q)
+            self.basis_combo = QtWidgets.QComboBox()
+            for _b in POCKET_BASES:
+                self.basis_combo.addItem(POCKET_BASIS_LABELS[_b], _b)
+            self.basis_combo.setCurrentIndex(max(0, self.basis_combo.findData(POCKET_SETTINGS["basis"])))
+            self.basis_combo.setToolTip("Constraint basis. Burial-adjusted (default): constrained sites not explained "
+                                        "by burial, e.g. exposed functional sites. Raw AlphaMissense: constrained "
+                                        "clusters including the buried core, which favours buried catalytic sites. "
+                                        "Changing it recomputes once per basis — ufv_pocket_basis")
+            _qlay.addWidget(self.basis_combo)
+            self.basis_combo.currentIndexChanged.connect(self.on_pocket_basis)
             self.cart_extra.setCurrentIndex(0)
             self.allpk_btn = QtWidgets.QPushButton("All pockets")
             self.allpk_btn.setToolTip("Every ProtVar (AutoSite) pocket of the protein: scans all residues once (slow "
@@ -7659,7 +7722,13 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                     if res is not None:
                         _set_cartoon_layer(o, "constraint pocket", grey=False)
                         n = _color_tiers(o, _pocket_classes(res), POCKET_COLORS, "gray80")
-                        self.status.setText("Constraint pocket: %d residue(s) at q ≤ %.2f." % (n, POCKET_SETTINGS["q"]))
+                        self.status.setText("Constraint pocket: %d residue(s) at q ≤ %.2f (%s)."
+                                            % (n, POCKET_SETTINGS["q"], POCKET_BASIS_LABELS[POCKET_SETTINGS["basis"]]))
+
+        def on_pocket_basis(self, _i=None):
+            _set_pocket_basis(self.basis_combo.currentData() or "burial")
+            if self.cart.currentText() == "Constraint pocket":
+                self.apply_cartoon()             # a different statistic: computes once per basis (then cached)
 
         def on_prox_radius(self, _v=None):
             ufv_prox(self.prox_spin["ptm"].value(), self.prox_spin["var"].value())
@@ -7693,6 +7762,9 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
             was = self.hp_chk.blockSignals(True)
             self.hp_chk.setChecked(HOTSPOT_SETTINGS["predicted"])
             self.hp_chk.blockSignals(was)
+            was = self.basis_combo.blockSignals(True)
+            self.basis_combo.setCurrentIndex(max(0, self.basis_combo.findData(POCKET_SETTINGS["basis"])))
+            self.basis_combo.blockSignals(was)
 
         def on_hotspot_pred(self, on):
             _set_hotspot_pred(on)
@@ -7754,15 +7826,17 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                 extra = ""
                 if kind == "pockets":
                     r0 = next(iter(res.values()), None) or {}
-                    extra = " (q ≤ %.2f%s%s)" % (POCKET_SETTINGS["q"], ", PAE-gated" if r0.get("hasPae") else "",
-                                                 ("; " + r0["reason"]) if r0.get("reason") else "")
+                    extra = " (q ≤ %.2f, %s%s%s)" % (POCKET_SETTINGS["q"], POCKET_BASIS_LABELS[r0.get("basis") or "burial"],
+                                                     ", PAE-gated" if r0.get("hasPae") else "",
+                                                     ("; " + r0["reason"]) if r0.get("reason") else "")
                 self.status.setText("%s applied to %d structure(s)%s." % (choice, len(res), extra))
-            cached = {o: _analysis_cached(o, uid, kind) for o in objs}
+            basis = POCKET_SETTINGS["basis"]              # captured: the worker computes this basis
+            cached = {o: _analysis_cached(o, uid, kind, basis) for o in objs}
             if all(v is not None for v in cached.values()):
                 apply(cached)                            # memoised: instant, no worker
                 return
             geoms = {o: _ca_geometry(o) for o in objs}    # read coords on the UI thread
-            work = lambda: {o: _analysis(o, uid, kind, g, ann) for o, g in geoms.items()}
+            work = lambda: {o: _analysis(o, uid, kind, g, ann, basis=basis) for o, g in geoms.items()}
             self._async(work, apply, "Computing %s ..." % choice, self.cart)
 
         # ---- report ----

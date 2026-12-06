@@ -14,14 +14,14 @@ try {
 }
 
 self.onmessage = (e) => {
-    const { geometry, amEntries, sequence, pae } = e.data || {};
+    const { geometry, amEntries, sequence, pae, basis } = e.data || {};
     try {
         const mod = self.UFVPocket || (typeof UFVPocket !== 'undefined' ? UFVPocket : null);
         if (!mod) throw new Error('algorithms module failed to load in worker');
         const amMap = new Map(amEntries);
-        const res = mod.computePockets(geometry, amMap, sequence, pae, { maxN: 3000 });
+        const res = mod.computePockets(geometry, amMap, sequence, pae, { maxN: 3000, basis: basis === 'raw' ? 'raw' : 'burial' });
         // Map isn't cloneable in a friendly way — send entries and rebuild on the main side.
-        self.postMessage({ result: { byPos: [...res.byPos], reason: res.reason, hasPae: res.hasPae, n: res.n } });
+        self.postMessage({ result: { byPos: [...res.byPos], reason: res.reason, hasPae: res.hasPae, n: res.n, basis: res.basis } });
     } catch (err) {
         self.postMessage({ error: (err && err.message) ? err.message : String(err) });
     }

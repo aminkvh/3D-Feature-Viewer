@@ -16,6 +16,7 @@ const UFVShare = (() => {
     const NEARBY_RANGE = [3, 15];        // Angstrom, the Nearby radius slider
     const POCKETQ_RANGE = [0.01, 0.40];  // constraint-pocket FDR sensitivity
     const NEARBY_DEFAULT = 5, POCKETQ_DEFAULT = 0.1, FADE_DEFAULT = 70;
+    const POCKET_BASES = Object.freeze(['burial', 'raw']);   // constraint basis; 'burial' = default (written only when 'raw')
     const URL_BASE = 'https://www.uniprot.org/uniprotkb/';
 
     // Layers = annotation categories (core ANN_CATS without the user's custom rows). Order is canonical.
@@ -151,6 +152,10 @@ const UFVShare = (() => {
         const hp = get('hotspotPred');
         if (hp !== undefined && hp !== null && typeof hp !== 'boolean') fail('hotspotPred', 'must be true or false');
         if (hp === true) out.hotspotPred = true;
+        // Optional (schema v1 addendum): constraint basis of the pocket overlay. Written only when 'raw'.
+        const pb = get('pocketBasis');
+        if (pb !== undefined && (typeof pb !== 'string' || !POCKET_BASES.includes(pb))) fail('pocketBasis', "must be 'burial' or 'raw'");
+        if (pb === 'raw') out.pocketBasis = 'raw';
         return out;
     }
 
@@ -319,6 +324,6 @@ const UFVShare = (() => {
         return parts.join(' ');
     }
 
-    return { VERSION, MAX_PAYLOAD, LAYERS, SOURCES, COLOURS, AF_TOKENS, SUB_TOKENS, CV_TOKENS, NEARBY_RANGE, POCKETQ_RANGE,
+    return { VERSION, MAX_PAYLOAD, LAYERS, SOURCES, COLOURS, AF_TOKENS, SUB_TOKENS, CV_TOKENS, NEARBY_RANGE, POCKETQ_RANGE, POCKET_BASES,
         UnsupportedStateVersion, validate, encode, decode, url, fromHash, checkPage, queryToFacets, facetsToQuery, CONS_TOKENS, SRC_TOKENS };
 })();

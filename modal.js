@@ -37,6 +37,10 @@ const UFVModal = (() => {
     // The analysis returns ALL candidates with q-values; this filters what's shown, so moving
     // the slider re-thresholds instantly without recomputing.
     let sensThreshold = 0.10;
+    // Constraint basis of the pocket statistic: 'burial' (residual vs the LOESS burial curve, default) or 'raw'
+    // (residual vs the protein mean). Unlike q, changing it recomputes (results are cached per basis).
+    let pocketBasis = 'burial';
+    const POCKET_BASIS_LABEL = { burial: 'Burial-adjusted', raw: 'Raw AlphaMissense' };
 
     // The displayed constraint-pocket candidate set, filtered to q ≤ sensThreshold.
     function filteredPocketByPos() {
@@ -45,6 +49,13 @@ const UFVModal = (() => {
         const out = new Map();
         res.byPos.forEach((v, pos) => { if (v.q <= sensThreshold) out.set(pos, v); });
         return out;
+    }
+
+    // Set the constraint basis ('burial' | 'raw'; anything else = 'burial') and sync the select. The caller recomputes.
+    function setPocketBasis(b) {
+        pocketBasis = b === 'raw' ? 'raw' : 'burial';
+        const sel = byId('ufv-pocket-basis'); if (sel) sel.value = pocketBasis;
+        return pocketBasis;
     }
 
     function createButton(id, label, onClick) {
@@ -152,6 +163,13 @@ const UFVModal = (() => {
                         <div class="ufv-sens-slider ufv-hidden" id="ufv-sens-wrap">
                             <label for="ufv-sens-slider">Sensitivity (FDR q ≤ <span id="ufv-sens-q">0.10</span>)</label>
                             <input type="range" id="ufv-sens-slider" min="1" max="40" value="10">
+                            <div class="ufv-sens-basis-row" title="Constraint basis. Burial-adjusted (default): constrained sites not explained by burial, e.g. exposed functional sites. Raw AlphaMissense: constrained clusters including the buried core, which favours buried catalytic sites.">
+                                <label for="ufv-pocket-basis">Basis</label>
+                                <select id="ufv-pocket-basis" class="ufv-sens-basis">
+                                    <option value="burial">Burial-adjusted</option>
+                                    <option value="raw">Raw AlphaMissense</option>
+                                </select>
+                            </div>
                         </div>
                         <div class="ufv-fade-row ufv-hidden" id="ufv-hotpred-wrap" title="Hotspots use clinical (likely) pathogenic variants. Switch on to also count variants that only have a computational 'predicted deleterious' call.">
                             <label class="ufv-toggle-switch"><input type="checkbox" id="ufv-hotpred-chk"><span class="ufv-toggle-slider"></span></label>
@@ -486,6 +504,11 @@ const UFVModal = (() => {
         byId('ufv-sens-slider').addEventListener('change', () => {
             requestAnimationFrame(() => applyMode());
         });
+        // Constraint basis: a different statistic, so (unlike q) it recomputes — once per basis, then cached.
+        byId('ufv-pocket-basis').addEventListener('change', e => {
+            setPocketBasis(e.target.value);
+            if (getColorMode() === 'prism') ensurePocketAnalysis().then(() => applyMode());
+        });
         byId('ufv-structure-prev').addEventListener('click', () => cycleStructure(-1));
         byId('ufv-structure-next').addEventListener('click', () => cycleStructure(1));
         initAllPocketsBtn();
@@ -746,6 +769,7 @@ const UFVModal = (() => {
                 // Constraint-pocket analysis is structure-dependent (geometry + PAE) — drop so it
                 // recomputes for the newly loaded structure on next selection.
                 s.analysis.prism = null;
+                s.analysis.prismByBasis = null;
                 byId('ufv-loading').classList.add('hidden');
             } catch (err) {
                 if (_loadSeq === mySeq) showError(err.message || 'Unable to load selected structure.');
@@ -2499,7 +2523,12 @@ const UFVModal = (() => {
         const s = UFVState.state;
         const st = UFVState.selectedStructure();
         if (!st || !StructureViewer.viewer) return s.analysis.prism;
-        if (s.analysis.prism) return s.analysis.prism; // already computed for this structure
+        const basis = pocketBasis;
+        // Results are kept per constraint basis (s.analysis.prismByBasis, dropped with the structure), so switching
+        // basis back and forth recomputes each one at most once; s.analysis.prism is the result of the current basis.
+        if (s.analysis.prism && (s.analysis.prism.basis || 'burial') === basis) return s.analysis.prism;
+        const cache = s.analysis.prismByBasis || (s.analysis.prismByBasis = {});
+        if (cache[basis]) { s.analysis.prism = cache[basis]; return s.analysis.prism; }
         const requestedId = s.uniprotId;
         showLoading('Computing constraint pockets…');
         try {
@@ -2512,11 +2541,13 @@ const UFVModal = (() => {
             }
             if (s.uniprotId !== requestedId || UFVState.selectedStructure() !== st) return s.analysis.prism;
             const geometry = StructureViewer.residueGeometry();
-            const res = await runPocketAnalysis(geometry, s.amMap, s.sequence, pae);
+            const res = await runPocketAnalysis(geometry, s.amMap, s.sequence, pae, basis);
             if (s.uniprotId !== requestedId || UFVState.selectedStructure() !== st) return s.analysis.prism;
-            s.analysis.prism = res;
+            res.basis = basis;
+            (s.analysis.prismByBasis || (s.analysis.prismByBasis = {}))[basis] = res;
+            if (pocketBasis === basis) s.analysis.prism = res;   // the user may have switched basis meanwhile
         } catch (err) {
-            s.analysis.prism = { byPos: new Map(), reason: err?.message || 'Computation failed.' };
+            if (pocketBasis === basis) s.analysis.prism = { byPos: new Map(), reason: err?.message || 'Computation failed.', basis };
         } finally {
             byId('ufv-loading').classList.add('hidden');
         }
@@ -2530,7 +2561,7 @@ const UFVModal = (() => {
     // any worker error) we mark it broken and compute synchronously instead.
     let _workerBroken = false;
 
-    async function runPocketAnalysis(geometry, amMap, sequence, pae) {
+    async function runPocketAnalysis(geometry, amMap, sequence, pae, basis = 'burial') {
         if (!_workerBroken && typeof chrome !== 'undefined' && chrome.runtime?.getURL) {
             let w = null;
             try {
@@ -2542,10 +2573,10 @@ const UFVModal = (() => {
                         clearTimeout(timer);
                         const { result, error } = e.data || {};
                         if (error) reject(new Error(error));
-                        else resolve({ byPos: new Map(result.byPos), reason: result.reason, hasPae: result.hasPae, n: result.n });
+                        else resolve({ byPos: new Map(result.byPos), reason: result.reason, hasPae: result.hasPae, n: result.n, basis: result.basis || basis });
                     };
                     worker.onerror = () => { clearTimeout(timer); reject(new Error('worker error')); };
-                    worker.postMessage({ geometry, sequence, amEntries: [...amMap], pae: pae ? { n: pae.n, data: pae.data } : null });
+                    worker.postMessage({ geometry, sequence, amEntries: [...amMap], pae: pae ? { n: pae.n, data: pae.data } : null, basis });
                 });
             } catch (_) {
                 _workerBroken = true; // don't retry worker creation this session; fall through to sync
@@ -2555,7 +2586,7 @@ const UFVModal = (() => {
         }
         // Synchronous fallback — paint the spinner before the brief main-thread block.
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-        return UFVPocket.computePockets(geometry, amMap, sequence, pae);
+        return UFVPocket.computePockets(geometry, amMap, sequence, pae, { basis });
     }
 
     // PTMs the user opted to co-display in the Disease & Variants view (off by default).
@@ -3304,8 +3335,11 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
                 note.title = res.reason;
             } else if (res) {
                 const n = filteredPocketByPos()?.size || 0;
-                note.textContent = `${n} candidate cluster${n === 1 ? '' : 's'} (q≤${sensThreshold.toFixed(2)})`;
-                note.title = 'Exploratory heuristic (not a validated predictor): buried, evolutionarily-constrained candidate sites — Getis-Ord Gi* on AlphaMissense residuals vs structural burial.';
+                const raw = (res.basis || 'burial') === 'raw';
+                note.textContent = `${n} candidate cluster${n === 1 ? '' : 's'} (q≤${sensThreshold.toFixed(2)}, ${raw ? 'raw AM' : 'burial-adjusted'})`;
+                note.title = raw
+                    ? 'Exploratory heuristic (not a validated predictor): evolutionarily-constrained candidate clusters including the buried core — Getis-Ord Gi* on AlphaMissense residuals vs the protein mean (basis: Raw AlphaMissense; favours buried catalytic sites).'
+                    : 'Exploratory heuristic (not a validated predictor): buried, evolutionarily-constrained candidate sites — Getis-Ord Gi* on AlphaMissense residuals vs structural burial (basis: Burial-adjusted).';
             } else {
                 note.textContent = 'constraint clusters';
             }
@@ -3463,7 +3497,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
             { label: 'Pathogenic variant hotspot', color: '#e53935', active: () => s.analysis.hotspots instanceof Map && s.analysis.hotspots.has(pos) },
             { label: 'Recurrent phenotype residue', color: '#e65100', active: () => s.analysis.residueBurden instanceof Set && s.analysis.residueBurden.has(pos) },
             { label: 'Contact-network centrality',  color: '#6a1b9a', active: () => s.analysis.distantContacts instanceof Map && s.analysis.distantContacts.has(pos) },
-            { label: 'Burial-adjusted constraint cluster', color: '#00897b', active: () => s.analysis.prism?.byPos instanceof Map && s.analysis.prism.byPos.has(pos) },
+            { label: POCKET_BASIS_LABEL[s.analysis.prism?.basis === 'raw' ? 'raw' : 'burial'] + ' constraint cluster', color: '#00897b', active: () => s.analysis.prism?.byPos instanceof Map && s.analysis.prism.byPos.has(pos) },
         ];
         titleEl.appendChild(document.createTextNode((AA1TO3[wt] || wt) + ' ' + pos));
         // Feature 2: for experimental PDB structures, show PDB author residue number alongside UniProt position.
@@ -5488,7 +5522,8 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         else if (mode === 'residueBurden') colorContext = s.analysis.residueBurden;
         else if (mode === 'prism') colorContext = s.analysis.prism?.byPos;
         const text = UFVExport.rewritePdbBeta(StructureViewer.currentPdbText, s.displayedPositions, st, mode, colorContext);
-        UFVExport.downloadText(`${s.uniprotId}_${st.id || 'structure'}_${mode}.pdb`, text);
+        const sfx = mode === 'prism' && s.analysis.prism?.basis === 'raw' ? '_raw' : '';   // raw-AlphaMissense basis
+        UFVExport.downloadText(`${s.uniprotId}_${st.id || 'structure'}_${mode}${sfx}.pdb`, text);
     }
 
     async function exportCsv(withProtVar = false) {
@@ -5496,7 +5531,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         if (!s.sequence) return;
         // Compute the constraint-pocket values on demand for the loaded structure so the CSV
         // always carries them (the analysis is otherwise only run when its coloring mode is used).
-        if (!s.analysis.prism && s.amMap?.size && StructureViewer.viewer) {
+        if ((!s.analysis.prism || (s.analysis.prism.basis || 'burial') !== pocketBasis) && s.amMap?.size && StructureViewer.viewer) {
             try { await ensurePocketAnalysis(); } catch (_) {}
         }
         // Per-residue ligand contacts (CCD codes within 5 Å) for the loaded structure.
@@ -5804,6 +5839,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
             focus: s.selectedResidue || null,
             nearby: shareClamp(StructureViewer.nearbyDistance || 5, UFVShare.NEARBY_RANGE[0], UFVShare.NEARBY_RANGE[1]),
             pocketQ: shareClamp(sensThreshold, UFVShare.POCKETQ_RANGE[0], UFVShare.POCKETQ_RANGE[1]),
+            ...(pocketBasis === 'raw' ? { pocketBasis: 'raw' } : {}),
             confidenceFade: isAF && StructureViewer.confidence.enabled ? shareClamp(StructureViewer.confidence.thr, 0, 100) : false,
             mavedb: s.dms && s.dms.urn ? s.dms.urn : null,
             ...(hotspotPred ? { hotspotPred: true } : {}),
@@ -5896,6 +5932,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         sensThreshold = st.pocketQ;
         const sl = byId('ufv-sens-slider'); if (sl) sl.value = String(Math.round(st.pocketQ * 100));
         const sq = byId('ufv-sens-q'); if (sq) sq.textContent = st.pocketQ.toFixed(2);
+        setPocketBasis(st.pocketBasis || 'burial');   // links made before the basis option carry none: burial
         if (!!st.hotspotPred !== hotspotPred) { setHotspotPred(st.hotspotPred); await recomputeHotspots(); }
         // filters: the query's af: sub: cv: cons: src: dis: plddt: dms: terms drive the checkbox / facet filters
         const f = UFVShare.queryToFacets(st.query, DataProcessor);

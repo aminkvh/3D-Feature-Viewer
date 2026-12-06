@@ -37,7 +37,7 @@ namespace eval ::ufv {
         ufv_domains ufv_fetch ufv_focus ufv_gnomad ufv_gui ufv_hide ufv_hotspot_pred ufv_hotspots ufv_info ufv_layers ufv_ligand_focus
         ufv_ligand_identity ufv_ligand_info ufv_ligands ufv_ligands_hide ufv_load ufv_load_annotations ufv_load_structure ufv_map
         ufv_mavedb ufv_motif_search ufv_mutagenesis ufv_nearby ufv_open_uniprot ufv_pae ufv_pae_domains ufv_partner_layers ufv_partners ufv_pdbekb
-        ufv_plddt ufv_pocket_q ufv_pockets ufv_pockets_all ufv_prox ufv_provenance ufv_ptms ufv_python ufv_report
+        ufv_plddt ufv_pocket_basis ufv_pocket_q ufv_pockets ufv_pockets_all ufv_prox ufv_provenance ufv_ptms ufv_python ufv_report
         ufv_reset_annotations ufv_resetview ufv_residue ufv_save_bfactor ufv_select ufv_show ufv_show_annotations ufv_show_pocket ufv_sites ufv_state ufv_structures
         ufv_topology ufv_tractability ufv_traj ufv_traj_annot ufv_traj_bfactor ufv_traj_cancel
         ufv_traj_contacts ufv_traj_csv ufv_traj_dist ufv_traj_engine ufv_traj_frames ufv_traj_gui ufv_traj_ions
@@ -104,6 +104,6 @@ puts "\[UFV\] 3D Feature Viewer $::ufv::version (VMD) [expr {$::ufv::lazy && ![i
 puts "      ufv_fetch <uid> | ufv_load <uid> | ufv_structures | ufv_load_structure <key> | ufv_use ?molid? ?uid?"
 puts "      ufv_map identity|sifts <pdb>|ranges|auto | ufv_chain | ufv_chainmap | ufv_custom"
 puts "      ufv_ptms ufv_variants ufv_sites ufv_mutagenesis ufv_ligands | ufv_domains ufv_topology ufv_alphamissense"
-puts "      ufv_burden ufv_plddt ufv_bfactor ufv_hotspots ufv_contacthubs ufv_pockets | ufv_cartoon plain | ufv_confidence on|off ?thr? | ufv_pae | ufv_pae_domains ?cutoff? | ufv_am_heatmap"
+puts "      ufv_burden ufv_plddt ufv_bfactor ufv_hotspots ufv_contacthubs ufv_pockets ?molid? ?q? ?burial|raw? | ufv_pocket_basis burial|raw | ufv_cartoon plain | ufv_confidence on|off ?thr? | ufv_pae | ufv_pae_domains ?cutoff? | ufv_am_heatmap"
 puts "      ufv_hide/ufv_show <layer> | ufv_layers | ufv_clear | ufv_focus <pos> | ufv_residue <pos> | ufv_csv"
 puts "      ufv_python <path> | ufv_backend ?ping|restart?"

@@ -66,6 +66,7 @@ PARITY = [
     ("STATE_MAX_PAYLOAD", "STATE_MAX_PAYLOAD"),
     ("STATE_NEARBY_RANGE", "STATE_NEARBY_RANGE"),
     ("STATE_POCKETQ_RANGE", "STATE_POCKETQ_RANGE"),
+    ("STATE_POCKET_BASES", "STATE_POCKET_BASES"),
     ("ANN_AF_TOKENS", "ANN_AF_TOKENS"),         # share.js facet tokens (the query <-> checkbox conversion)
     ("ANN_SUB_TOKENS", "ANN_SUB_TOKENS"),
     ("ANN_CV_TOKENS", "ANN_CV_TOKENS"),

@@ -584,7 +584,7 @@ proc ::ufv::gui::build {} {
     variable W; variable C; variable U; variable v; variable S; variable cartmodes; variable markers
     set t0 [clock microseconds]
     fonts
-    array set v [list uid $::ufv::uid struct "" cart None q 0.10 hotpred 0 all 0 vcolor consequence kind "" \
+    array set v [list uid $::ufv::uid struct "" cart None q 0.10 basis Burial-adjusted hotpred 0 all 0 vcolor consequence kind "" \
         filter "" ptmA 8 varA 12 nearby [expr {int($::ufv::nearby)}] pick 0 protnlm 0 settings 0]
     set S(anncat) all
 
@@ -732,6 +732,10 @@ proc ::ufv::gui::build {} {
         -command ::ufv::gui::on_q -style Ufv.TSpinbox
     bind $f0.q <Return> ::ufv::gui::on_q
     tip $f0.q "Constraint-pocket sensitivity: FDR threshold (BH q)"
+    ::ufv::gui::combo $f0.pb -textvariable ::ufv::gui::v(basis) -values {"Burial-adjusted" "Raw AlphaMissense"} \
+        -state readonly -width 10 -style Ufv.TCombobox
+    bind $f0.pb <<ComboboxSelected>> ::ufv::gui::on_basis
+    tip $f0.pb "Constraint basis. Burial-adjusted (default): constrained sites not explained by burial, e.g. exposed functional sites. Raw AlphaMissense: constrained clusters including the buried core, which favours buried catalytic sites. Changing it recomputes once per basis - ufv_pocket_basis"
     checkbutton $f0.hp -text "+ predicted" -variable ::ufv::gui::v(hotpred) -command ::ufv::gui::on_hotpred         -bg $C(bg) -activebackground $C(bg) -font ufvSmall -highlightthickness 0 -anchor w
     tip $f0.hp "Hotspots use clinical (likely) pathogenic variants. Tick to also count variants that only have a computational 'predicted deleterious' call - ufv_hotspot_pred"
     grid $f0.l $f0.c $f0.ql $f0.q -sticky nsew
@@ -739,8 +743,9 @@ proc ::ufv::gui::build {} {
     grid configure $f0.ql -padx {6 2}
     grid columnconfigure $f0 1 -weight 1
     grid $f0.hp -row 0 -column 2 -columnspan 2 -sticky w -padx {6 0}
-    grid remove $f0.ql $f0.q $f0.hp
-    set S(cartrow) $f0; set S(qspin) $f0.q; set S(hotpred) $f0.hp
+    grid $f0.pb -row 1 -column 2 -columnspan 2 -sticky ew -padx {6 0} -pady {2 0}
+    grid remove $f0.ql $f0.q $f0.hp $f0.pb
+    set S(cartrow) $f0; set S(qspin) $f0.q; set S(hotpred) $f0.hp; set S(basis) $f0.pb
     pack $f0 -fill x
     set fa [frame $b.aff -bg $C(bg)]
     label $fa.l -text "AlphaFill donor identity" -bg $C(bg) -fg $C(grey) -font ufvSmall
@@ -1048,7 +1053,8 @@ proc ::ufv::gui::sync_layers {} {
     set v(cart) $lbl
     # constraint-pocket sensitivity spin only while that mode is shown
     set qon [expr {$mode eq "pockets"}]
-    if {$qon && ![winfo ismapped $S(qspin)]} { grid $S(cartrow).ql $S(qspin) } elseif {!$qon} { grid remove $S(cartrow).ql $S(qspin) }
+    if {$qon && ![winfo ismapped $S(qspin)]} { grid $S(cartrow).ql $S(qspin); grid $S(basis) } elseif {!$qon} { grid remove $S(cartrow).ql $S(qspin) $S(basis) }
+    set v(basis) [expr {[info exists ::ufv::pocket_basis] && $::ufv::pocket_basis eq "raw" ? "Raw AlphaMissense" : "Burial-adjusted"}]
     # hotspot-case switch only while the hotspots are shown (same grid cells as the q spin)
     set hon [expr {$mode eq "hotspots"}]
     set v(hotpred) [expr {[info exists ::ufv::hotspot_pred] ? $::ufv::hotspot_pred : 0}]
@@ -2946,6 +2952,14 @@ proc ::ufv::gui::on_hotpred {} {
     if {![alive] || ![llength [info commands ::ufv::hotspot_pred_set]]} return
     ::ufv::hotspot_pred_set $v(hotpred) "" 0
     if {$v(cart) eq "Hotspots"} { apply_cartoon }
+}
+
+# Constraint basis (combobox under the q spin): a different statistic, so the shown pockets are recomputed
+proc ::ufv::gui::on_basis {} {
+    variable v
+    if {![alive] || ![llength [info commands ::ufv::pocket_basis_set]]} return
+    ::ufv::pocket_basis_set [expr {$v(basis) eq "Raw AlphaMissense" ? "raw" : "burial"}] "" 0
+    if {$v(cart) eq "Constraint pocket"} { apply_cartoon }
 }
 
 proc ::ufv::gui::_q_apply {} {

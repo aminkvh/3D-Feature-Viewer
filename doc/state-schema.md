@@ -19,6 +19,7 @@ One state describes a view of one UniProt entry. The browser extension ("Copy li
 | `confidenceFade` | number or `false` | pLDDT fade: the threshold (0..100, default 70), or `false` = off. Applies to AlphaFold models only. |
 | `mavedb` | string or `null` | MaveDB score-set URN (`urn:mavedb:00000068-b-1`) loaded as a DMS layer. |
 | `hotspotPred` | boolean | Optional (added in 2.3.1). `true` = the hotspot analysis also counts variants with only a computational "predicted deleterious" call; by default it counts clinical (likely) pathogenic variants only. Written only when `true`, so links made before 2.3.1 keep their exact text. |
+| `pocketBasis` | string | Optional. Constraint basis of the constraint-pocket overlay: `burial` (default; Burial-adjusted: constrained sites not explained by burial) or `raw` (Raw AlphaMissense: constrained clusters including the buried core). Any other value is refused. Written only when `raw`, so older links keep their exact text and load as `burial`. |
 
 Missing keys take the defaults above; `null` for a key that is not nullable counts as missing. Numbers are rounded to 4 decimals and whole numbers are written without a decimal point, so both languages print the same text.
 

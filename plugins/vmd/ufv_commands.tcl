@@ -10,6 +10,7 @@
 namespace eval ::ufv {
     if {![info exists pocket_q]} { variable pocket_q 0.10 }             ;# constraint-pocket sensitivity (FDR q)
     if {![info exists hotspot_pred]} { variable hotspot_pred 0 }        ;# hotspots also count predicted deleterious
+    if {![info exists pocket_basis]} { variable pocket_basis burial }   ;# constraint basis of the pockets: burial | raw
     if {![info exists prox]}     { variable prox [dict create ptm 8.0 var 12.0] }  ;# PTM / variant radii (A)
     if {![info exists aff_min]}  { variable aff_min 0.25 }              ;# AlphaFill donor-identity cutoff
 }
@@ -882,6 +883,7 @@ proc ::ufv::feat::ctx {mol {with_coords 1}} {
     dict set a ptm_radius [dict get $::ufv::prox ptm]
     dict set a var_radius [dict get $::ufv::prox var]
     dict set a q $::ufv::pocket_q
+    dict set a basis $::ufv::pocket_basis
     dict set a hotspot_pred $::ufv::hotspot_pred
     return $a
 }
@@ -1776,11 +1778,12 @@ proc ::ufv::pocket_classes {res {q ""}} {
 }
 
 # One analysis kind (hotspots | hubs | pockets) of the CURRENT frame -> cb ok result
-#   hotspots / hubs: {tiers {pos tier} byChain {chain {pos tier}}}; pockets: {byPos {pos {q cat}} hasPae reason n}
+#   hotspots / hubs: {tiers {pos tier} byChain {chain {pos tier}}}; pockets: {byPos {pos {q cat}} hasPae reason n basis}
+#   (the cache key holds the constraint basis, so a basis switch recomputes; the backend memoises each basis)
 proc ::ufv::analysis_async {mol kind cb} {
     if {$kind ni {hotspots hubs pockets}} { after 0 [list {*}$cb 0 "unknown analysis '$kind'"]; return }
     set uid [::ufv::mol_uid $mol]
-    set key [list $uid [::ufv::st::get $mol mapver 0] [molinfo $mol get frame] $::ufv::hotspot_pred]
+    set key [list $uid [::ufv::st::get $mol mapver 0] [molinfo $mol get frame] $::ufv::hotspot_pred $::ufv::pocket_basis]
     set c [::ufv::st::get $mol [list cache an:$kind] ""]
     if {$c ne "" && [lindex $c 0] eq $key} { after 0 [list {*}$cb 1 [lindex $c 1]]; return }
     # one request in flight per key: later callers queue on it
@@ -1920,16 +1923,18 @@ proc ufv_contacthubs {{molid ""}} {
     ::ufv::status "mol $mol: $n contact-hub residues."
     return $n
 }
-# ufv_pockets ?molid? ?q?  - constraint pockets at sensitivity q (default the current ufv_pocket_q)
-proc ufv_pockets {{molid ""} {q ""}} {
+# ufv_pockets ?molid? ?q? ?basis?  - constraint pockets at sensitivity q (default the current ufv_pocket_q) on a
+# constraint basis: burial (default, Burial-adjusted) | raw (Raw AlphaMissense); see ufv_pocket_basis
+proc ufv_pockets {{molid ""} {q ""} {basis ""}} {
+    if {$basis ne ""} { ::ufv::pocket_basis_set $basis "" 0 }
     set mol [::ufv::resolve $molid]
     if {![dict size [dict get [::ufv::annotations [::ufv::mol_uid $mol]] am]]} {
         ::ufv::status "no AlphaMissense data - constraint-pocket needs it."; return 0
     }
     set n [::ufv::tier_mode $mol pockets $q]
     set r [lindex [::ufv::st::get $mol {cache an:pockets}] 1]
-    ::ufv::status [format "mol %s: %d constraint-pocket residues at q <= %.2f (%d candidates%s)%s." $mol $n \
-        $::ufv::pocket_q [dict size [dict get $r byPos]] [expr {[dict get $r hasPae] ? ", PAE-gated" : ""}] \
+    ::ufv::status [format "mol %s: %d constraint-pocket residues at q <= %.2f, %s basis (%d candidates%s)%s." $mol $n \
+        $::ufv::pocket_q [::ufv::pocket_basis_label] [dict size [dict get $r byPos]] [expr {[dict get $r hasPae] ? ", PAE-gated" : ""}] \
         [expr {[dict get $r reason] ne "" ? " - [dict get $r reason]" : ""}]]
     return $n
 }
@@ -1950,12 +1955,58 @@ proc ::ufv::pocket_q_set {q {molid ""}} {
     }
     return $::ufv::pocket_q
 }
-proc ufv_pocket_q {{q ""} {molid ""}} {
+# ufv_pocket_q ?q? ?molid? ?basis?  - basis (burial | raw) also switches the constraint basis (recomputes once per basis)
+proc ufv_pocket_q {{q ""} {molid ""} {basis ""}} {
+    if {$basis ne ""} {
+        if {$q ne ""} { ::ufv::pocket_q_set $q $molid }
+        ::ufv::pocket_basis_set $basis $molid
+        return $::ufv::pocket_q
+    }
     if {$q eq ""} {
         ::ufv::status [format "constraint-pocket sensitivity q <= %.2f" $::ufv::pocket_q]
         return $::ufv::pocket_q
     }
     return [::ufv::pocket_q_set $q $molid]
+}
+
+# Constraint basis: burial (default; residual vs the burial curve = Burial-adjusted: constrained sites not explained
+# by burial, e.g. exposed functional sites) | raw (residual vs the protein mean = Raw AlphaMissense: constrained
+# clusters including the buried core, which favours buried catalytic sites). Case-insensitive; anything else is an
+# error. A change drops the cached pocket results (each basis is recomputed once, then memoised by the backend) and
+# recolours molecules showing the constraint pockets (recolour 0: the caller does it, e.g. the GUI).
+proc ::ufv::pocket_basis_norm {b} {
+    set b [string tolower [string trim $b]]
+    if {$b ni {burial raw}} { error "constraint basis must be 'burial' or 'raw'; usage: ufv_pocket_basis burial|raw ?molid?" }
+    return $b
+}
+proc ::ufv::pocket_basis_label {{b ""}} {
+    if {$b eq ""} { set b $::ufv::pocket_basis }
+    return [expr {$b eq "raw" ? "Raw AlphaMissense" : "Burial-adjusted"}]
+}
+proc ::ufv::pocket_basis_set {b {molid ""} {recolour 1}} {
+    set b [::ufv::pocket_basis_norm $b]
+    if {$b eq $::ufv::pocket_basis} { return $b }
+    set ::ufv::pocket_basis $b
+    foreach m [molinfo list] {
+        if {![::ufv::st::has $m]} continue
+        ::ufv::st::remove $m {cache an:pockets}
+        ::ufv::st::remove $m {cache tiers}
+    }
+    if {[array exists ::ufv::traj::tiercache]} { array unset ::ufv::traj::tiercache * }
+    if {!$recolour} { return $b }
+    set mols [expr {$molid ne "" ? [list [::ufv::resolve $molid]] : [molinfo list]}]
+    foreach m $mols {
+        if {[::ufv::st::has $m] && [::ufv::cartoon::mode $m] eq "pockets"} { catch { ufv_pockets $m } }
+    }
+    return $b
+}
+# ufv_pocket_basis ?burial|raw? ?molid?  - no argument: print the current basis
+proc ufv_pocket_basis {{basis ""} {molid ""}} {
+    if {$basis eq ""} {
+        ::ufv::status "constraint basis: [::ufv::pocket_basis_label]"
+        return $::ufv::pocket_basis
+    }
+    return [::ufv::pocket_basis_set $basis $molid]
 }
 
 # ufv_prox ?ptm_radius? ?var_radius?  - PTM-variant proximity radii (A, 2-30; defaults 8 / 12): report lists and
@@ -2822,6 +2873,7 @@ proc ::ufv::share::capture {mol} {
         layers [::ufv::json::raw [::ufv::json::arr [lmap l $layers { _s $l }]]] query [_s $q] focus [_n $focus] \
         nearby [_n $nb] pocketQ [_n $::ufv::pocket_q] confidenceFade [_n $fade] mavedb [expr {$mv eq "null" ? [_n null] : $mv}]]
     if {$::ufv::hotspot_pred} { dict set d hotspotPred [_n true] }
+    if {$::ufv::pocket_basis eq "raw"} { dict set d pocketBasis [_s raw] }
     return [list [::ufv::json::obj $d] $notes]
 }
 proc ::ufv::share::_notes {notes} { foreach n $notes { puts "\[UFV\] state: $n" } }
@@ -2865,6 +2917,7 @@ proc ::ufv::share::apply {view} {
     ufv_nearby [dict get $st nearby] $mol
     ::ufv::pocket_q_set [dict get $st pocketQ] $mol
     ::ufv::hotspot_pred_set [expr {[dict exists $st hotspotPred] && [string is true -strict [dict get $st hotspotPred]]}]
+    ::ufv::pocket_basis_set [expr {[dict exists $st pocketBasis] && [dict get $st pocketBasis] eq "raw" ? "raw" : "burial"}] $mol
     # MaveDB layer, then the colouring
     if {[dict get $st mavedb] ne ""} {
         set r [ufv_mavedb load [dict get $st mavedb] $mol]
