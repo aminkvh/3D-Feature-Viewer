@@ -163,7 +163,7 @@ const UFVExport = (() => {
         const pocketByPos = analysis.prism?.byPos instanceof Map ? analysis.prism.byPos : null;
         const pocketCols = pos => {
             const info = pocketByPos?.get(pos);
-            return [info ? info.q.toFixed(4) : '', info ? info.cat : ''];
+            return [info ? info.q.toFixed(4) : '', info ? info.cat : '', info ? (analysis.prism.basis === 'raw' ? 'raw' : 'burial') : ''];
         };
 
         // PTM–Variant Proximity columns (structure-dependent, PTM positions only).
@@ -276,6 +276,7 @@ const UFVExport = (() => {
                 'residue_burden',
                 'constraint_pocket_q',
                 'constraint_pocket_class',
+                'constraint_pocket_basis',
                 ...proxHeaders,
                 'nearby_ligands',
                 ...chains.flatMap(c => [`pdb_residue_${c}`, `hotspot_tier_${c}`, `contact_hub_tier_${c}`]),
@@ -294,6 +295,7 @@ const UFVExport = (() => {
                 'residue_burden',
                 'constraint_pocket_q',
                 'constraint_pocket_class',
+                'constraint_pocket_basis',
                 ...proxHeaders,
                 'nearby_ligands',
             ];
@@ -317,7 +319,7 @@ const UFVExport = (() => {
                 }
             }
             const burden = analysis.residueBurden instanceof Set && analysis.residueBurden.has(pos) ? 1 : 0;
-            const [pocketQ, pocketClass] = pocketCols(pos);
+            const [pocketQ, pocketClass, pocketBasisCol] = pocketCols(pos);
             const proxVals = proxCols(pos);
             if (chains) {
                 const structVals = chains.flatMap(c => [
@@ -325,12 +327,12 @@ const UFVExport = (() => {
                     tierFor(analysis.hotspotsByChain?.get(c), pos, hotspotTierNum),
                     tierFor(analysis.distantContactsByChain?.get(c), pos, hubTierNum),
                 ]);
-                rows.push([pos, aa, ...ptmFlags, ...diseaseFlags, ...featCols(pos), ...pvCols(pos), amAvg, amMax, amN, burden, pocketQ, pocketClass, ...proxVals, ligandCol(pos), ...structVals].join(','));
+                rows.push([pos, aa, ...ptmFlags, ...diseaseFlags, ...featCols(pos), ...pvCols(pos), amAvg, amMax, amN, burden, pocketQ, pocketClass, pocketBasisCol, ...proxVals, ligandCol(pos), ...structVals].join(','));
             } else {
                 const pdbResi = uniprotToPdbResi(pos, structure) ?? '';
                 const hotspotTier = tierFor(analysis.hotspots, pos, hotspotTierNum);
                 const hubTier = tierFor(analysis.distantContacts, pos, hubTierNum);
-                rows.push([pos, aa, pdbResi, ...ptmFlags, ...diseaseFlags, ...featCols(pos), ...pvCols(pos), amAvg, amMax, amN, hotspotTier, hubTier, burden, pocketQ, pocketClass, ...proxVals, ligandCol(pos)].join(','));
+                rows.push([pos, aa, pdbResi, ...ptmFlags, ...diseaseFlags, ...featCols(pos), ...pvCols(pos), amAvg, amMax, amN, hotspotTier, hubTier, burden, pocketQ, pocketClass, pocketBasisCol, ...proxVals, ligandCol(pos)].join(','));
             }
         });
         // Applied MaveDB layer: per-position median score, column dms_<urn> (same name and 4-decimal format as ufv_csv in the plugins).

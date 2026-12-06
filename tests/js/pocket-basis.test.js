@@ -4,7 +4,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { loadShare } = require('./load');
+const { loadShare, loadExport } = require('./load');
 
 const ROOT = path.join(__dirname, '..', '..');
 const S = loadShare();
@@ -67,5 +67,27 @@ assert.ok(modal.includes("setPocketBasis(st.pocketBasis || 'burial')"), 'share a
 // ---- the worker file and the CSS class exist where the modal expects them
 const css = fs.readFileSync(path.join(ROOT, 'content.css'), 'utf8');
 assert.ok(/\.ufv-sens-basis\s*\{/.test(css));
+// the basis select uses the themed .ufv-select (the host page restyles bare <select>s)
+assert.ok(/<select id="ufv-pocket-basis" class="ufv-select ufv-sens-basis">/.test(modalSrcForCsv()));
+
+// ---- per-residue CSV: constraint_pocket_basis after constraint_pocket_class, filled on candidate rows only
+// (same column and values as ufv_core._residue_csv_text: tests/py/test_pocket_basis_ui.py BasisInCsvAndLabels)
+function modalSrcForCsv() { return fs.readFileSync(path.join(ROOT, 'modal.js'), 'utf8'); }
+{
+    const Ex = loadExport();
+    const byPos = new Map([[2, { q: 0.05, cat: 'pocket' }]]);
+    for (const [basis, want] of [[undefined, 'burial'], ['burial', 'burial'], ['raw', 'raw']]) {
+        const rows = Ex.buildResidueMatrix('MEEPQ', [], {}, [], null, { prism: { byPos, basis } }).split('\n')
+            .filter(l => !l.startsWith('#'));
+        const head = rows[0].split(',');
+        const iq = head.indexOf('constraint_pocket_q'), ib = head.indexOf('constraint_pocket_basis');
+        assert.strictEqual(head[iq + 1], 'constraint_pocket_class');
+        assert.strictEqual(ib, iq + 2);
+        const r2 = rows[2].split(','), r1 = rows[1].split(',');
+        assert.strictEqual(r2.length, head.length);
+        assert.deepStrictEqual([r2[iq], r2[iq + 1], r2[ib]], ['0.0500', 'pocket', want]);
+        assert.strictEqual(r1[ib], '');
+    }
+}
 
 console.log('pocket-basis.test.js OK');

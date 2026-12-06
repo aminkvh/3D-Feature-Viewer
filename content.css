@@ -1020,16 +1020,28 @@ button.ufv-clinvar-details:disabled { cursor: progress; opacity: .6; }
     align-items: center;
     gap: 6px;
 }
-.ufv-sens-basis {
+.ufv-modal select.ufv-sens-basis {
     flex: 1;
     min-width: 0;
+    width: auto;
+    height: 22px;
+    min-height: 22px;
+    margin: 0;
+    padding: 1px 6px;
     font-size: 10.5px;
-    padding: 1px 2px;
-    color: var(--ufv-text-primary, inherit);
-    background: var(--ufv-bg-secondary, transparent);
-    border: 1px solid var(--ufv-border, #ccc);
+    line-height: normal;
     border-radius: 4px;
 }
+/* The host page (UniProt) styles bare <select>s, e.g. white on :focus: keep the theme colours in every state. */
+.ufv-modal select.ufv-sens-basis,
+.ufv-modal select.ufv-sens-basis:focus,
+.ufv-modal select.ufv-sens-basis:hover {
+    background-color: var(--ufv-bg-primary) !important;
+    color: var(--ufv-text-primary) !important;
+    border: 1px solid var(--ufv-border-hover) !important;
+    box-shadow: none !important;
+}
+.ufv-modal select.ufv-sens-basis:focus-visible { outline: 1px solid var(--ufv-accent-border); }
 .ufv-sens-slider input[type="range"] {
     width: 100%;
     accent-color: var(--ufv-accent);

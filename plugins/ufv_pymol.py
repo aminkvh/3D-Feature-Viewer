@@ -3207,6 +3207,8 @@ def _residue_flags(obj, uid, pos, ann=None):
               "pocket": None if pk is None else pos in _pocket_classes(pk)}
     for key, label, color in FLAG_DEFS:
         if states[key] is not None:
+            if key == "pocket":
+                label = _pocket_flag_label(pk.get("basis"))
             out.append((key, label, color, states[key]))
     return out
 
@@ -3295,7 +3297,7 @@ def _residue_csv(ann, obj=None, protvar_by_pos=None, geom=None, chains=None, lig
     """Per-residue annotation matrix, the extension's buildResidueMatrix (export.js) column for column:
     position, aa, pdb_residue, one-hot ptm_<category> / disease_<label> (diseasePairs labels), site flags,
     mutagenesis, n_variants, n_pathogenic, gnomad_max_af, [ProtVar], am_avg/max/n (19 WT substitutions),
-    hotspot_tier, contact_hub_tier, residue_burden, constraint_pocket_q / _class (EVERY candidate),
+    hotspot_tier, contact_hub_tier, residue_burden, constraint_pocket_q / _class / _basis (EVERY candidate),
     PTM-variant proximity (tier, nearest variant, distance, counts at the current radii), nearby_ligands
     (CCD codes within 5 Å, ';'-joined — the extension's column is an always-empty stub). A structure mapped on several chains of OUR protein gets the multi-chain
     layout (pdb_residue_<C>, hotspot_tier_<C>, contact_hub_tier_<C> at the end). From a worker thread
@@ -3306,6 +3308,7 @@ def _residue_csv(ann, obj=None, protvar_by_pos=None, geom=None, chains=None, lig
     uid = ann.get("uid")
     am_map = ann.get("amMap") or {}
     hot, hub, pocket, prox, hot_ch, hub_ch = {}, {}, {}, {}, {}, {}
+    pocket_basis = None
     if chains is None:
         chains = _mapped_chains(obj) if obj else []
     if obj:
@@ -3323,7 +3326,8 @@ def _residue_csv(ann, obj=None, protvar_by_pos=None, geom=None, chains=None, lig
                 hub, hub_ch = r, rc
         if am_map:
             try:
-                pocket = (_analysis(obj, uid, "pockets", geom, ann) or {}).get("byPos") or {}
+                pr = _analysis(obj, uid, "pockets", geom, ann) or {}
+                pocket, pocket_basis = pr.get("byPos") or {}, pr.get("basis")
             except Exception:
                 pass
         if ann["ptms"] and ann["variants"]:
@@ -3339,7 +3343,7 @@ def _residue_csv(ann, obj=None, protvar_by_pos=None, geom=None, chains=None, lig
             except Exception:
                 lig_contacts = None
     return _residue_csv_text(ann, obj, protvar_by_pos, chains, hot, hub, pocket, prox, hot_ch, hub_ch,
-                             lig_contacts)
+                             lig_contacts, pocket_basis)
 
 
 @_undo_paused

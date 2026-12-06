@@ -142,7 +142,7 @@ const UFVModal = (() => {
                                     <div class="ufv-cm-opt" data-value="distantContacts">Contact-network centrality</div>
                                     <div class="ufv-cm-opt" data-value="alphaMissense">AlphaMissense summary</div>
                                     <div class="ufv-cm-opt" data-value="residueBurden">Recurrent phenotype residues</div>
-                                    <div class="ufv-cm-opt" data-value="prism">Burial-adjusted constraint clusters</div>
+                                    <div class="ufv-cm-opt" data-value="prism">Constraint clusters</div>
                                     <div class="ufv-cm-opt ufv-hidden" data-value="dms">MaveDB DMS</div>
                                     <div class="ufv-cm-opt ufv-hidden" data-value="paeDomains" title="Domains predicted from the AlphaFold PAE (average linkage; AlphaFold models only)">Predicted domains (PAE)</div>
                                     <div class="ufv-cm-sep">Deep mutational scan (MaveDB)</div>
@@ -165,7 +165,7 @@ const UFVModal = (() => {
                             <input type="range" id="ufv-sens-slider" min="1" max="40" value="10">
                             <div class="ufv-sens-basis-row" title="Constraint basis. Burial-adjusted (default): constrained sites not explained by burial, e.g. exposed functional sites. Raw AlphaMissense: constrained clusters including the buried core, which favours buried catalytic sites.">
                                 <label for="ufv-pocket-basis">Basis</label>
-                                <select id="ufv-pocket-basis" class="ufv-sens-basis">
+                                <select id="ufv-pocket-basis" class="ufv-select ufv-sens-basis">
                                     <option value="burial">Burial-adjusted</option>
                                     <option value="raw">Raw AlphaMissense</option>
                                 </select>

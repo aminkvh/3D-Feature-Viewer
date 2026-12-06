@@ -183,5 +183,37 @@ class VMD(unittest.TestCase):
         self.assertIn("'burial' or 'raw'", str(cm.exception))
 
 
+class BasisInCsvAndLabels(unittest.TestCase):
+    """The per-residue CSV says which basis produced constraint_pocket_q / _class; residue-report labels follow it."""
+    ANN = {"uid": "P04637", "sequence": "MEEPQ", "ptms": [], "variants": [], "sites": [], "mutagenesis": [],
+           "burden": set(), "amMap": {}, "gene": "TP53"}
+    POCKET = {2: {"q": 0.05, "cat": "pocket"}}
+
+    def _rows(self, **kw):
+        import csv
+        text = core._residue_csv_text(dict(self.ANN), pocket=self.POCKET, **kw)
+        lines = [l for l in text.splitlines() if not l.startswith("#")]
+        return list(csv.DictReader(io.StringIO("\n".join(lines))))
+
+    def test_csv_basis_column(self):
+        for basis, want in ((None, "burial"), ("burial", "burial"), ("raw", "raw")):
+            rows = self._rows(pocket_basis=basis)
+            self.assertEqual(rows[1]["constraint_pocket_q"], "0.0500")
+            self.assertEqual(rows[1]["constraint_pocket_class"], "pocket")
+            self.assertEqual(rows[1]["constraint_pocket_basis"], want)
+            self.assertEqual(rows[0]["constraint_pocket_basis"], "")      # non-candidates stay empty
+            self.assertEqual(len(rows[0]), len(rows[1]))
+
+    def test_js_csv_has_the_same_column_order(self):
+        js = _read("export.js")
+        self.assertEqual(js.count("'constraint_pocket_class',\n                'constraint_pocket_basis',"), 2)
+        self.assertIn("burden, pocketQ, pocketClass, pocketBasisCol, ...proxVals", js)
+
+    def test_flag_label_follows_basis(self):
+        self.assertEqual(core._pocket_flag_label("raw"), "Raw AlphaMissense constraint cluster")
+        self.assertEqual(core._pocket_flag_label(None), "Burial-adjusted constraint cluster")
+        self.assertEqual(core._pocket_flag_label("burial"), "Burial-adjusted constraint cluster")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4395,6 +4395,11 @@ AM_AAS = "ACDEFGHIKLMNPQRSTVWY"
 POCKET_Q_DEFAULT = 0.10                 # display threshold (modal.js sensitivity slider default)
 POCKET_BASES = ("burial", "raw")         # constraint basis: residual vs the burial curve (default) / vs the protein mean
 POCKET_BASIS_LABELS = {"burial": "Burial-adjusted", "raw": "Raw AlphaMissense"}
+
+
+def _pocket_flag_label(basis):
+    """Residue-report flag label of a constraint-cluster result of `basis` (modal.js renderDetails bulb)."""
+    return POCKET_BASIS_LABELS["raw" if basis == "raw" else "burial"] + " constraint cluster"
 POCKET_SETTINGS = {"q": POCKET_Q_DEFAULT,   # current sensitivity (0.01-0.40); recolours without recompute
                    "basis": "burial"}       # current constraint basis; a different statistic, so it recomputes
 PAE_URL = "https://alphafold.ebi.ac.uk/files/AF-{}-F1-predicted_aligned_error_v{}.json"
@@ -7331,12 +7336,13 @@ def custom_summary(uid):
 
 
 def _residue_csv_text(ann, obj=None, protvar_by_pos=None, chains=(), hot=None, hub=None, pocket=None,
-                      prox=None, hot_ch=None, hub_ch=None, lig_contacts=None):
+                      prox=None, hot_ch=None, hub_ch=None, lig_contacts=None, pocket_basis=None):
     """The per-residue CSV text (see _residue_csv) from structure results already computed: `chains`
     (mapped chains of `obj`), hotspot / hub tiers (+ per chain), constraint-pocket byPos, PTM-variant
     proximity and per-residue ligand contacts. obj=None -> sequence-only matrix (the VMD --csv backend)."""
     hot, hub, pocket, prox = hot or {}, hub or {}, pocket or {}, prox or {}
     hot_ch, hub_ch = hot_ch or {}, hub_ch or {}
+    pocket_basis = "raw" if pocket_basis == "raw" else "burial"     # constraint_pocket_basis column value
     chains = list(chains or [])
     seq = ann.get("sequence", "")
     if not seq:
@@ -7418,13 +7424,14 @@ def _residue_csv_text(ann, obj=None, protvar_by_pos=None, chains=(), hot=None, h
     head = (["ptm_" + safe(c) for c in ptm_cats] + ["disease_" + safe(d) for d in diseases]
             + feat_headers + pv_headers + ["am_avg_score", "am_max_score", "am_n_subs"])
     if multi:
-        headers = (["position", "aa"] + head + ["residue_burden", "constraint_pocket_q", "constraint_pocket_class"]
+        headers = (["position", "aa"] + head + ["residue_burden", "constraint_pocket_q", "constraint_pocket_class",
+                                                 "constraint_pocket_basis"]
                    + prox_headers + ["nearby_ligands"]
                    + [h for c in chains for h in ("pdb_residue_%s" % c, "hotspot_tier_%s" % c, "contact_hub_tier_%s" % c)])
     else:
         headers = (["position", "aa", "pdb_residue"] + head
                    + ["hotspot_tier", "contact_hub_tier", "residue_burden", "constraint_pocket_q",
-                      "constraint_pocket_class"] + prox_headers + ["nearby_ligands"])
+                      "constraint_pocket_class", "constraint_pocket_basis"] + prox_headers + ["nearby_ligands"])
     rows = [",".join(headers)]
     am_csv = ann.get("_csvAm")              # per-position AM columns, formatted once per annotation set
     if am_csv is None:
@@ -7470,7 +7477,7 @@ def _residue_csv_text(ann, obj=None, protvar_by_pos=None, chains=(), hot=None, h
             parts.append(",".join(str(x) for x in pv_cols(pos)))
         parts.append(am_csv.get(pos) or ",,")
         tail = ["%d" % (1 if pos in burden else 0),
-                (_js_fixed(pk["q"], 4) + "," + pk["cat"]) if pk else ",",
+                (_js_fixed(pk["q"], 4) + "," + pk["cat"] + "," + pocket_basis) if pk else ",,",
                 ",".join(str(x) for x in prox_cols(pos)) if pos in prox else ",,,,",
                 ";".join(lig_contacts[pos]) if pos in lig_contacts else ""]
         if multi:
@@ -10155,6 +10162,8 @@ def _vmd_report(a):
                                         _pocket_basis(a.get("basis") or "burial")))
             if r is not None:
                 on = pos in (_pocket_classes(r, q) if k == "pocket" else r["tiers"])
+                if k == "pocket":
+                    lbl = _pocket_flag_label(r.get("basis"))
         if on is not None:
             flags.append((k, lbl, col, bool(on)))
     rep = {"uid": ann["uid"], "pos": pos, "aa": aa, "proximity": proximity, "proxPtms": prox_ptms,
@@ -10477,7 +10486,7 @@ def _op_csv_full(a):
     vobj = _vmd_vobj(a, uid)
     geom, gh = _vmd_geom(a)
     chains = [str(c) for c in (a.get("chains") or [])]
-    hot = hub = pocket = prox = hot_ch = hub_ch = None
+    hot = hub = pocket = prox = hot_ch = hub_ch = pocket_basis = None
     if geom:
         try:
             r = _vmd_analysis(vobj, uid, geom, gh, "hotspots", ann, _arg_bool(a.get("hotspot_pred")))
@@ -10491,8 +10500,9 @@ def _op_csv_full(a):
             pass
         if ann.get("amMap"):
             try:
+                pocket_basis = _pocket_basis(a.get("basis") or "burial")
                 pocket = (_vmd_analysis(vobj, uid, geom, gh, "pockets", ann,
-                                        basis=_pocket_basis(a.get("basis") or "burial")) or {}).get("byPos") or {}
+                                        basis=pocket_basis) or {}).get("byPos") or {}
             except Exception:
                 pass
         if ann["ptms"] and ann["variants"]:
@@ -10510,7 +10520,8 @@ def _op_csv_full(a):
         key = "protvar:" + uid
         _VMD_PROGRESS[key] = [0, len(ann["sequence"])]
         pv = _fetch_protvar_all(ann["uid"], len(ann["sequence"]), lambda d, t: _VMD_PROGRESS.__setitem__(key, [d, t]))
-    text = _residue_csv_text(ann, vobj if geom else None, pv, chains, hot, hub, pocket, prox, hot_ch, hub_ch, lig)
+    text = _residue_csv_text(ann, vobj if geom else None, pv, chains, hot, hub, pocket, prox, hot_ch, hub_ch, lig,
+                             pocket_basis)
     with open(out, "w") as fh:
         fh.write(text)
     return {"path": out, "rows": max(0, text.count("\n")), "chains": chains}
