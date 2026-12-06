@@ -1,4 +1,4 @@
-# 3D Feature Viewer [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21040422.svg)](https://doi.org/10.5281/zenodo.21040422)
+# 3D Feature Viewer [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.20274182.svg)](https://doi.org/10.5281/zenodo.20274182)
 
 3D Feature Viewer is a browser extension that brings structural protein interpretation directly into UniProt. It adds an interactive 3D workspace to UniProt entry pages so users can inspect post-translational modifications, variants, clinical annotations, precomputed variant-effect evidence, ligand context, and structural-context overlays without leaving UniProt.
 
@@ -11,7 +11,7 @@
 - Per-residue predictor table: EVE, ESM1b, FoldX ΔΔG, conservation, and CADD scores via ProtVar.
 - Ligand and pocket context: PDBe-KB known sites, AlphaFill ligand context, PubChem/ChEMBL chemical links, and structure-based pocket inspection.
 - Open Targets tractability and drug evidence per protein.
-- Ligand similarity by CACTVS/Tanimoto fingerprint against AlphaFill transplants.
+- Ligand similarity: the selected ligand is ranked against the other ligands in the loaded structure (for AlphaFill models, the transplants) by Tanimoto similarity of PubChem CACTVS 881-bit fingerprints, computed in the browser. ChEMBL is linked out only.
 - Filter and color variants by source (ClinVar, COSMIC/TCGA somatic, gnomAD population), allele frequency, and substitution type.
 - Load your own residue annotations (CSV/TSV) as an extra layer.
 - Superpose other structures of the protein onto the current one, with linked sequence/structure hover.
@@ -19,7 +19,7 @@
 - PAE plot, predicted domains from the PAE, and an AlphaMissense heatmap; ProtVar predicted complexes in the structure list.
 - Data sources panel with versions and retrieval dates, and shareable links that reopen the same view (structure, colouring, layers, filters).
 - Export residue sets and annotation data to CSV.
-- **PyMOL and VMD plugins:** the same annotations and analyses on your own structures and MD trajectories, with matching commands (`ufv_gnomad`, `ufv_confidence`, `ufv_pae`, `ufv_pae_domains`, `ufv_mavedb`, `ufv_provenance`, `ufv_state`, `ufv_am_heatmap`, `ufv_clinvar`, `ufv_traj_ions`; see [plugins/REFERENCE.md](plugins/REFERENCE.md)).
+- **PyMOL and VMD plugins:** the same annotations and analyses on your own structures and MD trajectories, with matching commands (`ufv_gnomad`, `ufv_confidence`, `ufv_pae`, `ufv_pae_domains`, `ufv_mavedb`, `ufv_provenance`, `ufv_state`, `ufv_am_heatmap`, `ufv_clinvar`, `ufv_traj_ions`, and `ufv_data` for a dated, reloadable copy of a protein's data; see [plugins/REFERENCE.md](plugins/REFERENCE.md)).
 - **Sequence strip:** the PyMOL and VMD panels (like the extension) show the protein sequence coloured as the 3D view, with variant, PTM, nearby and selected marks; click a letter for the residue report and focus.
 - **pip package and Jupyter widget:** `ufv3d` (Python 3.9+), with `ufv3d[notebook]` for a widget limited to the canonical AlphaFold model.
 
@@ -86,7 +86,7 @@ See the [doc/](doc/) folder for a full guide to all features, and [plugins/](plu
 
 ## Data and Privacy
 
-The extension runs entirely in the browser with no server-side component. It retrieves data from public resources (UniProt, PDBe, AlphaFold DB, 3D-Beacons, RCSB PDB, SWISS-MODEL, ModelArchive, ProtVar, Open Targets, PubChem, AlphaFill). No personal data is collected. See [PRIVACY_POLICY.md](PRIVACY_POLICY.md) for details.
+The extension runs entirely in the browser with no server-side component. It retrieves data from public resources (UniProt, the EBI Proteins API, PDBe and PDBe-KB, AlphaFold DB, 3D-Beacons, RCSB PDB, SWISS-MODEL, ModelArchive, ProtVar, gnomAD, NCBI ClinVar, MaveDB, Open Targets, PubChem, AlphaFill). No personal data is collected. See [PRIVACY_POLICY.md](PRIVACY_POLICY.md) for details.
 
 ## License
 

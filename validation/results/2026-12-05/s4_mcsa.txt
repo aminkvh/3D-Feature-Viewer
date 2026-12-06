@@ -1,0 +1,148 @@
+=== S4 (SI): constraint pockets vs M-CSA catalytic residues ===
+Run 2026-12-05 20:05:15 UTC | 3D Feature Viewer 2.3.1 | Node v20.20.1
+Data: snapshot 2026-12-05 (created 2026-12-05; mode replay)
+Structures: AlphaFold DB models; AlphaMissense: AlphaFold DB; catalytic residues: M-CSA API. q <= 0.1; target 40 enzymes
+
+  gathering… 1/40 (scanned 3)
+  gathering… 2/40 (scanned 6)
+  gathering… 3/40 (scanned 9)
+  gathering… 4/40 (scanned 12)
+  gathering… 5/40 (scanned 17)
+  gathering… 6/40 (scanned 18)
+  gathering… 7/40 (scanned 19)
+  gathering… 8/40 (scanned 21)
+  gathering… 9/40 (scanned 32)
+  gathering… 10/40 (scanned 48)
+  gathering… 11/40 (scanned 68)
+  gathering… 12/40 (scanned 93)
+  gathering… 13/40 (scanned 101)
+  gathering… 14/40 (scanned 109)
+  gathering… 15/40 (scanned 154)
+  gathering… 16/40 (scanned 157)
+  gathering… 17/40 (scanned 158)
+  gathering… 18/40 (scanned 166)
+  gathering… 19/40 (scanned 168)
+  gathering… 20/40 (scanned 169)
+  gathering… 21/40 (scanned 170)
+  gathering… 22/40 (scanned 185)
+  gathering… 23/40 (scanned 189)
+  gathering… 24/40 (scanned 191)
+  gathering… 25/40 (scanned 216)
+  gathering… 26/40 (scanned 244)
+  gathering… 27/40 (scanned 246)
+  gathering… 28/40 (scanned 251)
+  gathering… 29/40 (scanned 264)
+  gathering… 30/40 (scanned 266)
+  gathering… 31/40 (scanned 282)
+  gathering… 32/40 (scanned 336)
+  gathering… 33/40 (scanned 341)
+  gathering… 34/40 (scanned 343)
+  gathering… 35/40 (scanned 344)
+  gathering… 36/40 (scanned 345)
+  gathering… 37/40 (scanned 350)
+  gathering… 38/40 (scanned 351)
+  gathering… 39/40 (scanned 362)
+
+Running 40 enzymes...
+
+
+
+Per-enzyme (enrichment = precision / random expectation; p = one-sided hypergeometric)
+uniprot	enzyme	len	catalytic	proximal	flags	flag_rate	prism_hits	prism_precision	expected	prism_enr	prism_p	rawAM_matched_hits	rawAM_matched_enr	rawAM_q10_flags	rawAM_q10_enr
+P15559	NAD(P)H dehydrogenase (quinone)	274	3	10	33	12.0%	7	0.21	0.04	5.81	1.8e-5	0	0.00	69	0.00
+P00390	glutathione-disulfide reductase	522	7	21	98	18.8%	18	0.18	0.04	4.57	1.7e-11	16	4.06	194	2.69
+P31153	methionine adenosyltransferase	395	14	43	77	19.5%	23	0.30	0.11	2.74	1.0e-7	29	3.46	150	2.39
+P00480	ornithine carbamoyltransferase	354	6	21	80	22.6%	15	0.19	0.06	3.16	1.1e-6	20	4.21	124	2.85
+P00491	purine-nucleoside phosphorylase	289	10	28	54	18.7%	17	0.31	0.10	3.25	1.8e-7	15	2.87	91	2.61
+P50440	glycine amidinotransferase	423	5	18	25	5.9%	0	0.00	0.04	0.00	1.0	15	14.10	140	3.02
+Q9UKM7	mannosyl-oligosaccharide 1,2-alpha-manno	699	4	15	106	15.2%	3	0.03	0.02	1.32	0.40	14	6.15	254	2.75
+P23368	malate dehydrogenase (oxaloacetate-decar	584	8	23	110	18.8%	17	0.15	0.04	3.92	6.0e-9	22	5.08	196	2.98
+Q04760	lactoylglutathione lyase	184	4	18	19	10.3%	3	0.16	0.10	1.61	0.28	9	4.84	66	2.63
+P00492	hypoxanthine phosphoribosyltransferase	218	5	16	34	15.6%	4	0.12	0.07	1.60	0.23	11	4.41	73	2.61
+P26440	isovaleryl-CoA dehydrogenase	426	4	13	86	20.2%	5	0.06	0.03	1.91	0.099	9	3.43	168	2.54
+P04035	hydroxymethylglutaryl-CoA reductase (NAD	888	4	13	191	21.5%	12	0.06	0.01	4.29	7.8e-8	5	1.79	375	2.37
+P49789	bis(5'-adenosyl)-triphosphatase	147	4	15	15	10.2%	4	0.27	0.10	2.61	0.049	8	5.23	36	3.27
+Q02127	dihydroorotate oxidase (class II)	395	7	20	71	18.0%	15	0.21	0.05	4.17	1.3e-8	15	4.17	116	3.41
+P49888	estrone sulfotransferase	294	3	9	34	11.6%	3	0.09	0.03	2.88	0.073	8	7.69	74	3.97
+Q16775	hydroxyacylglutathione hydrolase	308	7	22	45	14.6%	19	0.42	0.07	5.91	3.2e-15	16	4.98	102	3.02
+P15289	cerebroside-sulfatase	507	11	32	28	5.5%	4	0.14	0.06	2.26	0.091	19	10.75	153	3.31
+P09960	leukotriene-A4 hydrolase	611	7	24	90	14.7%	9	0.10	0.04	2.55	0.0043	20	5.66	163	3.59
+P16444	membrane dipeptidase	411	7	26	23	5.6%	8	0.35	0.06	5.50	2.2e-5	13	8.93	135	3.04
+P27487	dipeptidyl-peptidase IV	766	5	15	125	16.3%	13	0.10	0.02	5.31	2.6e-9	15	6.13	193	3.97
+P12821	peptidyl-dipeptidase A	1306	8	25	208	15.9%	22	0.11	0.02	5.53	1.6e-15	19	4.77	344	3.80
+O15527	8-oxoguanine DNA-glycosylase (type-1 OGG	345	2	7	41	11.9%	4	0.10	0.02	4.81	0.0047	3	3.61	115	3.00
+P62937	peptidylprolyl isomerase (cyclophilin-ty	165	7	22	34	20.6%	9	0.26	0.13	1.99	0.016	14	3.09	43	2.97
+P07237	protein disulfide-isomerase (eukaryotic)	508	4	6	126	24.8%	6	0.05	0.01	4.03	0.00021	6	4.03	175	2.90
+P00918	carbonate dehydratase (alpha class)	260	6	19	29	11.2%	3	0.10	0.07	1.42	0.36	12	5.66	66	3.73
+Q13126	S-methyl-5'-thioadenosine phosphorylase	283	2	7	53	18.7%	5	0.09	0.02	3.81	0.0030	3	2.29	105	2.70
+P06213	receptor protein-tyrosine kinase	1382	4	10	297	21.5%	10	0.03	0.01	4.65	1.9e-7	10	4.65	467	2.96
+P16455	methylated-DNA--[protein]-cysteine S-met	207	5	15	40	19.3%	10	0.25	0.07	3.45	3.8e-5	11	3.80	66	2.93
+P37268	squalene synthase	417	4	14	87	20.9%	7	0.08	0.03	2.40	0.013	8	2.74	121	2.22
+P20933	N4-(beta-N-acetylglucosaminyl)-L-asparag	346	6	17	52	15.0%	5	0.10	0.05	1.96	0.094	8	3.13	124	2.79
+P36507	mitogen-activated protein kinase kinase	400	2	7	88	22.0%	6	0.07	0.02	3.90	0.00057	4	2.60	174	2.30
+Q16836	L-3-hydroxyacyl-CoA dehydrogenase	314	4	16	76	24.2%	14	0.18	0.05	3.62	6.9e-8	15	3.87	107	2.93
+P42126	3,2-trans-enoyl-CoA isomerase (mitochond	302	4	13	37	12.3%	10	0.27	0.04	6.28	5.1e-8	10	6.28	87	3.47
+Q13825	methylglutaconyl-CoA hydratase	339	4	14	91	26.8%	9	0.10	0.04	2.39	0.0030	13	3.46	158	2.15
+Q9Y232	histone acetyltransferase (crotonase typ	598	3	10	109	18.2%	0	0.00	0.02	0.00	1.0	10	5.49	278	2.15
+Q6NVY1	3-hydroxyisobutyryl-CoA hydrolase	386	4	17	46	11.9%	12	0.26	0.04	5.92	8.1e-9	16	7.90	139	2.78
+Q8WTS6	histone-lysine N-methyltransferase (SET7	366	5	16	56	15.3%	5	0.09	0.04	2.04	0.080	14	5.72	63	5.08
+Q96C23	aldose 1-epimerase	342	3	13	45	13.2%	4	0.09	0.04	2.34	0.077	12	7.02	76	4.50
+P62942	prolyl cis-trans isomerase (FKBP-type)	108	6	20	4	3.7%	2	0.50	0.19	2.70	0.16	3	4.05	10	3.78
+O75164	lysine-specific [histone H3] demethylase	1064	6	22	226	21.2%	6	0.03	0.02	1.28	0.32	21	4.49	481	2.21
+
+=== Summary (40 enzymes run; 40 with >= 1 PRISM flag) ===
+  PRISM median enrichment 3.02x (IQR 2.03-4.36); > chance in 95.0%; nominal p < 0.05 in 65.0%
+  Median flag rate 16.12%; median precision 0.10 vs expected 0.04
+  Raw mean-AM control, SAME flag count: median enrichment 4.45x; PRISM more proximal flags in 9, fewer in 27, tied 4 (exact sign test p = 0.0039)
+  Raw mean-AM control at its own q <= 0.1 (reference): median 2.93x, median flag rate 33.23%
+  Raw fraction-pathogenic (>0.564) control, same flag count (reference, used up to 2.3.0): median 4.53x
+  Recall metric used up to 2.3.0 (reference): median enrichment 1.73x, > chance in 75.0%
+
+=== Burial-matched comparison (40 enzymes; core = top-quartile coordination number, median core share 26.08% of residues) ===
+  Flags in the core: PRISM median 19.94%, raw mean-AM 83.01%; PRISM fewer core flags in 40, more in 0, tied 0 (exact sign test p = 1.8e-12)
+  Non-core residues only (31 enzymes with non-core flags from both): catalytic-proximal enrichment PRISM median 3.93x, raw 5.54x; PRISM more non-core proximal flags in 25, fewer in 2, tied 4 (sign test p = 5.6e-6)
+  Non-core proximal flags, total: PRISM 160, raw 82
+
+Per-enzyme burial table (same flag count)
+uniprot	flags	core_share	prism_core_flags	raw_core_flags	prism_noncore_prox	raw_noncore_prox
+P15559	33	0.26	8	28	7	0
+P00390	98	0.25	23	78	11	6
+P31153	77	0.27	17	62	15	5
+P00480	80	0.25	18	47	4	4
+P00491	54	0.27	11	44	8	3
+P50440	25	0.26	2	25	0	0
+Q9UKM7	106	0.26	25	103	1	1
+P23368	110	0.27	19	93	6	5
+Q04760	19	0.25	0	19	3	0
+P00492	34	0.26	3	24	4	3
+P26440	86	0.26	12	67	4	2
+P04035	191	0.26	32	147	10	3
+P49789	15	0.25	0	14	4	1
+Q02127	71	0.27	22	63	9	5
+P49888	34	0.28	9	34	0	0
+Q16775	45	0.27	14	40	9	4
+P15289	28	0.26	3	28	1	0
+P09960	90	0.26	26	87	2	0
+P16444	23	0.27	6	23	3	0
+P27487	125	0.26	43	94	4	5
+P12821	208	0.26	68	178	10	4
+O15527	41	0.27	8	38	2	0
+P62937	34	0.28	6	23	6	3
+P07237	126	0.25	28	59	6	6
+P00918	29	0.27	5	29	0	0
+Q13126	53	0.25	9	40	2	1
+P06213	297	0.25	65	184	0	0
+P16455	40	0.26	12	26	5	3
+P37268	87	0.27	16	65	3	2
+P20933	52	0.26	14	51	3	0
+P36507	88	0.25	12	68	4	1
+Q16836	76	0.27	19	42	5	4
+P42126	37	0.25	7	34	5	2
+Q13825	91	0.26	14	55	4	3
+Q9Y232	109	0.26	11	100	0	0
+Q6NVY1	46	0.26	21	43	1	0
+Q8WTS6	56	0.25	6	39	2	3
+Q96C23	45	0.28	12	45	1	0
+P62942	4	0.26	0	3	2	1
+O75164	226	0.27	31	181	2	2
+[snapshot] replay: 420 replayed, 0 recorded -> validation/snapshots/2026-12-05

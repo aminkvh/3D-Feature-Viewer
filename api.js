@@ -120,6 +120,10 @@ const UFVApi = (() => {
         if (/^https:\/\/www\.ebi\.ac\.uk\/pdbe\/api\//.test(url)) return { source: 'PDBe/SIFTS', uid: _provUid };
         if (/^https:\/\/data\.rcsb\.org\//.test(url)) return { source: 'RCSB', uid: _provUid };
         if (/^https:\/\/alphafill\.eu\//.test(url)) return { source: 'AlphaFill', uid: _provUid };
+        if ((m = /^https:\/\/www\.ebi\.ac\.uk\/pdbe\/pdbe-kb\/3dbeacons\/api\/uniprot\/summary\/([A-Za-z0-9-]+)/.exec(url))) return { source: '3D-Beacons', uid: _baseAcc(m[1]) };
+        if ((m = /^https:\/\/www\.ebi\.ac\.uk\/pdbe\/graph-api\/uniprot\/[a-z_]+\/([A-Za-z0-9-]+)/.exec(url))) return { source: 'PDBe-KB', uid: _baseAcc(m[1]) };
+        if (/^https:\/\/api\.platform\.opentargets\.org\//.test(url)) return { source: 'Open Targets', uid: _provUid };
+        if (/^https:\/\/pubchem\.ncbi\.nlm\.nih\.gov\/rest\//.test(url)) return { source: 'PubChem', uid: _provUid };
         return null;
     }
     // X-UniProt-Release is exposed to extension pages (Access-Control-Expose-Headers); when a browser hides it the version stays null.
@@ -131,8 +135,59 @@ const UFVApi = (() => {
         provenance.record(p.uid, p.source, rel, p.source === 'RCSB' ? url.split('?')[0] : url);   // (the RCSB GraphQL query is not part of the address)
     }
 
+    // ---- Timeouts and the source-failure log ---------------------------------------------------------------------
+    // Every request gets a timeout (DataProcessor.FETCH_TIMEOUT_MS; structure files STRUCTURE_TIMEOUT_MS) unless the caller
+    // passes its own signal. A request that times out, cannot connect, or gets HTTP 5xx / 429 is logged under its source
+    // name; HTTP 404 is "no such entry", not a failure. The modal reads the log (failuresSince) to say WHICH source failed
+    // instead of showing an empty layer or "No 3D structures found".
+    const _failLog = [];               // {seq, source, kind ('timeout'|'network'|'http <code>'), url}
+    let _failSeq = 0;
+    const _HOST_LABEL = { 'rest.uniprot.org': 'UniProt', 'www.ebi.ac.uk': 'EBI', 'alphafold.ebi.ac.uk': 'AlphaFold DB',
+        'files.rcsb.org': 'RCSB', 'data.rcsb.org': 'RCSB', 'gnomad.broadinstitute.org': 'gnomAD', 'api.mavedb.org': 'MaveDB',
+        'eutils.ncbi.nlm.nih.gov': 'ClinVar (NCBI)', 'alphafill.eu': 'AlphaFill' };
+    function sourceOf(url) {
+        const ep = /^https:\/\/www\.ebi\.ac\.uk\/proteins\/api\/([a-z-]+)\//.exec(url);   // name the endpoint: which layer is missing
+        if (ep) return ep[1] === 'variation' ? 'EBI variation' : ep[1] === 'features' ? 'EBI features' : 'EBI ' + ep[1];
+        const p = _provFor(url);
+        if (p) return p.source;
+        let host = '';
+        try { host = new URL(url).hostname; } catch (_) { return 'network'; }
+        if (host === 'www.ebi.ac.uk' && /\/ProtVar\//.test(url)) return 'ProtVar';
+        return _HOST_LABEL[host] || host;
+    }
+    function _noteFail(url, kind) {
+        _failLog.push({ seq: ++_failSeq, source: sourceOf(url), kind, url });
+        if (_failLog.length > 200) _failLog.splice(0, _failLog.length - 200);
+    }
+    /** A mark for failuresSince (take it before a batch of requests). */
+    function failMark() { return _failSeq; }
+    /** Distinct failed sources since `mark`: [{source, kind}] in first-failure order. */
+    function failuresSince(mark) {
+        const out = new Map();
+        _failLog.forEach(f => { if (f.seq > mark && !out.has(f.source)) out.set(f.source, { source: f.source, kind: f.kind }); });
+        return [...out.values()];
+    }
+    /** One line naming the failed sources: 'EBI variation (timed out), 3D-Beacons (HTTP 503)'. */
+    function failureText(list) {
+        const k = x => x.kind === 'timeout' ? 'timed out' : x.kind === 'network' ? 'unreachable' : x.kind.replace(/^http /, 'HTTP ');
+        return (list || []).map(x => `${x.source} (${k(x)})`).join(', ');
+    }
+    async function _timedFetch(url, opts = {}, ms = DataProcessor.FETCH_TIMEOUT_MS) {
+        const o = { ...opts };
+        if (!o.signal && ms && typeof AbortSignal !== 'undefined' && AbortSignal.timeout) o.signal = AbortSignal.timeout(ms);
+        let res;
+        try {
+            res = await fetch(url, o);
+        } catch (err) {
+            _noteFail(url, err && (err.name === 'TimeoutError' || err.name === 'AbortError') ? 'timeout' : 'network');
+            throw err;
+        }
+        if (res && (res.status >= 500 || res.status === 429)) _noteFail(url, 'http ' + res.status);
+        return res;
+    }
+
     async function fetchJson(url, options = {}) {
-        const res = await fetch(url, { headers: { Accept: 'application/json' }, ...options });
+        const res = await _timedFetch(url, { headers: { Accept: 'application/json' }, ...options });
         if (!res.ok) throw new Error(`${url} failed: ${res.status}`);
         const j = await res.json();
         if (j !== null) _provNote(url, res);
@@ -149,7 +204,7 @@ const UFVApi = (() => {
 
     async function fetchOptionalText(url) {
         try {
-            const res = await fetch(url);
+            const res = await _timedFetch(url);
             if (!res.ok) return null;
             _provNote(url, res);
             return res.text();
@@ -175,7 +230,7 @@ const UFVApi = (() => {
     }
 
     async function fetchText(url) {
-        const res = await fetch(url);
+        const res = await _timedFetch(url, {}, DataProcessor.STRUCTURE_TIMEOUT_MS);
         if (!res.ok) throw new Error(`${url} failed: ${res.status}`);
         const len = parseInt(res.headers.get('content-length') || '0', 10);
         if (len > 50 * 1024 * 1024) throw new Error('Structure file is larger than 50 MB');
@@ -208,7 +263,7 @@ const UFVApi = (() => {
             for (const ver of [6, 5, 4, 3]) {
                 const url = `https://alphafold.ebi.ac.uk/files/AF-${id}-F1-model_v${ver}.pdb`;
                 try {
-                    const probe = await fetch(url, { method: 'HEAD' });
+                    const probe = await _timedFetch(url, { method: 'HEAD' });
                     if (probe.ok) {
                         entry = { pdbUrl: url, modelCreatedDate: '', latestVersion: ver };
                         break;
@@ -396,11 +451,12 @@ const UFVApi = (() => {
      * Returns [{ chainId, pdbResi, path }] — `path` true = pathogenic, false = benign-only.
      * Used by computeHotspots to fold neighbouring-protein disease residues into the spatial
      * enrichment test.  Annotations for these proteins are NOT displayed.
+     * Cases follow computeHotspots: clinical pathogenic only, plus predicted deleterious with includePredicted.
      */
-    async function loadPartnerClassified(structure) {
+    async function loadPartnerClassified(structure, includePredicted = false) {
         const partners = structure?.partners || [];
         if (!partners.length) return [];
-        const cacheKey = `${structure.pdbId || structure.id}|${(structure.chainIds || [structure.chainId]).join(',')}`;
+        const cacheKey = `${structure.pdbId || structure.id}|${(structure.chainIds || [structure.chainId]).join(',')}|${includePredicted ? 'pred' : 'clin'}`;
         if (_partnerClassifiedCache.has(cacheKey)) return _partnerClassifiedCache.get(cacheKey);
 
         const promise = (async () => {
@@ -414,7 +470,8 @@ const UFVApi = (() => {
                 const variants = DataProcessor.extractVariants(variation);
                 if (!variants.length) return;
                 const pathSet = new Set();
-                variants.forEach(v => { if (/pathogenic|deleterious/i.test(v.consequence || '')) pathSet.add(v.position); });
+                const caseRe = includePredicted ? /pathogenic|deleterious/i : /pathogenic/i;
+                variants.forEach(v => { if (caseRe.test(v.consequence || '')) pathSet.add(v.position); });
                 const benignSet = new Set();
                 variants.forEach(v => { if (!pathSet.has(v.position) && /benign/i.test(v.consequence || '')) benignSet.add(v.position); });
                 if (!pathSet.size && !benignSet.size) return;
@@ -869,6 +926,7 @@ const UFVApi = (() => {
 
     async function loadFeatureData(id) {
         _provUid = String(id).toUpperCase();
+        const mark = failMark();
         const [featuresData, variationData, proteomicsPtmData, uniprotData, amCsvText] = await Promise.all([
             fetchOptionalJson(FEATURES_URL(id)),
             fetchOptionalJson(VARIATION_URL(id)),
@@ -902,7 +960,8 @@ const UFVApi = (() => {
         const protnlm = DataProcessor.extractProtNLM(uniprotData);
         const mutagenesis = DataProcessor.extractMutagenesis(uniprotData);
         const functionContext = DataProcessor.extractFunction(uniprotData);
-        return { featuresData, variationData, proteomicsPtmData, uniprotData, ptms, variants, sites, topology, domains, sequence, amMap, protnlm, mutagenesis, functionContext,
+        const failedSources = failuresSince(mark);   // e.g. EBI variation timed out: variants are missing, not absent
+        return { featuresData, variationData, proteomicsPtmData, uniprotData, ptms, variants, sites, topology, domains, sequence, amMap, protnlm, mutagenesis, functionContext, failedSources,
             gene: (uniprotData && uniprotData.genes && uniprotData.genes[0] && uniprotData.genes[0].geneName && uniprotData.genes[0].geneName.value) || '' };
     }
 
@@ -1138,6 +1197,7 @@ const UFVApi = (() => {
     }
 
     async function getStructures(id, sequenceLength) {
+        const mark = failMark();
         const [alphaFold, isoforms, pdbs, beacons] = await Promise.all([
             getAlphaFoldStructure(id, sequenceLength),
             getIsoformAlphaFoldStructures(id, sequenceLength),
@@ -1146,10 +1206,12 @@ const UFVApi = (() => {
         ]);
         // Order: canonical AlphaFold, then isoform AlphaFold, then experimental, then computed.
         const rank = s => s.source === 'AlphaFold' ? (s.isoform ? 0.5 : 0) : s.source === 'Computed' ? 2 : 1;
-        return [alphaFold, ...isoforms, ...pdbs, ...beacons].filter(Boolean).sort((a, b) => {
+        const list = [alphaFold, ...isoforms, ...pdbs, ...beacons].filter(Boolean).sort((a, b) => {
             if (rank(a) !== rank(b)) return rank(a) - rank(b);
             return (b.coverage || 0) - (a.coverage || 0);
         });
+        list.failed = failuresSince(mark);   // sources that could not be reached: the list may be incomplete
+        return list;
     }
 
     // Ligand chemistry from the RCSB Chemical Component Dictionary, keyed by 3-letter CCD code.
@@ -1205,29 +1267,9 @@ const UFVApi = (() => {
         return p;
     }
 
-    // 2D-similarity search of ChEMBL by SMILES (client-side; EBI allows CORS). Returns the top similar
-    // bioactive compounds with names + ChEMBL IDs + % similarity, so a ligand can be linked out to its
-    // chemical analogues. Cached. Returns [] on failure (the UI then falls back to a search link).
-    const _simCache = new Map();
+    // ChEMBL: link-outs only (compound report card / search); the viewer downloads no ChEMBL data.
     const chemblCompoundUrl = (id) => id ? `https://www.ebi.ac.uk/chembl/compound_report_card/${encodeURIComponent(id)}/` : null;
     const chemblSearchUrl = (smiles) => smiles ? `https://www.ebi.ac.uk/chembl/g/#search_results/all/query=${encodeURIComponent(smiles)}` : null;
-    function getSimilarLigands(smiles, threshold = 70) {
-        if (!smiles) return Promise.resolve([]);
-        const key = `${smiles}|${threshold}`;
-        if (_simCache.has(key)) return _simCache.get(key);
-        const p = (async () => {
-            const url = `https://www.ebi.ac.uk/chembl/api/data/similarity/${encodeURIComponent(smiles)}/${threshold}.json?limit=8`;
-            const j = await fetchOptionalJson(url);
-            const mols = (j && Array.isArray(j.molecules)) ? j.molecules : [];
-            return mols
-                .map(m => ({ chemblId: m.molecule_chembl_id || null, name: m.pref_name || null, similarity: m.similarity != null ? Number(m.similarity) : null }))
-                .filter(m => m.chemblId)
-                .sort((a, b) => (b.similarity || 0) - (a.similarity || 0))
-                .slice(0, 6);
-        })().catch(() => []);
-        _simCache.set(key, p);
-        return p;
-    }
 
     // AlphaFill transplant metadata: maps each transplanted ligand's chain (label/auth asym_id, which
     // equals the loaded structure's auth chain) to its donor sequence identity, clash score, donor PDB
@@ -1292,8 +1334,8 @@ const UFVApi = (() => {
             const query = `{ target(ensemblId:"${ensg}"){ approvedSymbol tractability{ label modality value } } }`;
             let j = null;
             try {
-                const res = await fetch(OT_GQL, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ query }) });
-                if (res.ok) j = await res.json();
+                const res = await _timedFetch(OT_GQL, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ query }) });
+                if (res.ok) { j = await res.json(); if (j?.data?.target) provenance.record(canon, 'Open Targets', null, OT_GQL); }
             } catch (_) {}
             const t = j?.data?.target;
             if (!t) return null;
@@ -1372,7 +1414,7 @@ const UFVApi = (() => {
         h.last = h.now();
         let res;
         try {
-            res = await fetch(GNOMAD_URL, {
+            res = await _timedFetch(GNOMAD_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
                 body: JSON.stringify({ query: GNOMAD_QUERY, variables: { g: gene } }),
@@ -1421,7 +1463,7 @@ const UFVApi = (() => {
     }
     async function _maveFetch(url, opts) {
         let res;
-        try { res = await fetch(url, opts); } catch (_) { return { error: 'network' }; }
+        try { res = await _timedFetch(url, opts); } catch (_) { return { error: 'network' }; }
         if (res.status === 404) return { error: 'not_found' };
         if (!res.ok) return { error: 'network' };
         return { res };
@@ -1673,7 +1715,7 @@ const UFVApi = (() => {
         for (let i = 0; i < todo.length; i += 100) {
             const part = todo.slice(i, i + 100);
             try {
-                const res = await fetch(UNIPROT_GENES(part));
+                const res = await _timedFetch(UNIPROT_GENES(part));
                 if (!res.ok) continue;
                 const g = DataProcessor.protvarParseGenes(await res.text());
                 part.forEach(x => h.genes.set(x, g[x] || null));
@@ -1728,5 +1770,5 @@ const UFVApi = (() => {
 
     // getPrimaryStructure: just the canonical AlphaFold model, fetched fast so the viewer can paint
     // immediately while getStructures streams in the experimental/isoform/computed list behind it.
-    return { loadFeatureData, getStructures, getPrimaryStructure: getAlphaFoldStructure, fetchText, loadPartnerClassified, loadPartnerAnnotations, fetchPocketLabelIds, fetchProtVarPocket, fetchAllProtVarPockets, protVarPocketUrl, getPaeMatrix, paeFailedRecently, _paeHooks, paeBetween: DataProcessor.paeBetween, getLigandInfo, getLigandFingerprint, pubchemUrl, pubchemCid, pubchemSimilarity2dUrl, pubchemSimilarity3dUrl, pubchemSimilarity2dByKey, pubchemSimilarity3dByKey, getSimilarLigands, chemblCompoundUrl, chemblSearchUrl, getAlphaFillTransplants, fetchProtVar, fetchProtVarAll, fetchOpenTargets, fetchPdbeKbContext, getGnomadCounts, _gnomadHooks, getClinvarSummary, _clinvarHooks, getProtvarInteractions, getProtvarComplexes, getProtvarComplexModel, _protvarHooks, searchMaveScoreSets, getMaveScoreSet, getMaveScores, _maveHooks, provenance, provenanceHeader: (uid, used) => provenance.header(uid, used), ensureAlphaFoldVersion };
+    return { loadFeatureData, getStructures, getPrimaryStructure: getAlphaFoldStructure, fetchText, loadPartnerClassified, loadPartnerAnnotations, fetchPocketLabelIds, fetchProtVarPocket, fetchAllProtVarPockets, protVarPocketUrl, getPaeMatrix, paeFailedRecently, _paeHooks, paeBetween: DataProcessor.paeBetween, getLigandInfo, getLigandFingerprint, pubchemUrl, pubchemCid, pubchemSimilarity2dUrl, pubchemSimilarity3dUrl, pubchemSimilarity2dByKey, pubchemSimilarity3dByKey, chemblCompoundUrl, chemblSearchUrl, getAlphaFillTransplants, fetchProtVar, fetchProtVarAll, fetchOpenTargets, fetchPdbeKbContext, getGnomadCounts, _gnomadHooks, getClinvarSummary, _clinvarHooks, getProtvarInteractions, getProtvarComplexes, getProtvarComplexModel, _protvarHooks, searchMaveScoreSets, getMaveScoreSet, getMaveScores, _maveHooks, provenance, provenanceHeader: (uid, used) => provenance.header(uid, used), ensureAlphaFoldVersion, failMark, failuresSince, failureText, sourceOf };
 })();

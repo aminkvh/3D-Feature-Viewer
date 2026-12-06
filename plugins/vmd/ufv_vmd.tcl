@@ -27,14 +27,14 @@
 # =============================================================================================
 
 namespace eval ::ufv {
-    variable version 2.3.0
+    variable version 2.3.1
     # (file normalize costs ~1 ms per call on Windows: only for a relative path here, else in load_all)
     variable dir [file dirname [expr {[file pathtype [info script]] eq "absolute" ? [file join [info script]] : [file normalize [info script]]}]]
     variable modules {ufv_backend ufv_palette ufv_layers ufv_commands ufv_features ufv_traj ufv_seq ufv_gui}
     # global commands that exist before the modules are loaded (stubs; the first call loads everything)
     variable stubs {ufv_align ufv_alphamissense ufv_am_heatmap ufv_backend ufv_bfactor ufv_binding ufv_burden ufv_cartoon
-        ufv_chain ufv_chainmap ufv_chimera ufv_clear ufv_clinvar ufv_confidence ufv_contacthubs ufv_core ufv_csv ufv_custom ufv_diseases
-        ufv_domains ufv_fetch ufv_focus ufv_gnomad ufv_gui ufv_hide ufv_hotspots ufv_info ufv_layers ufv_ligand_focus
+        ufv_chain ufv_chainmap ufv_chimera ufv_clear ufv_clinvar ufv_confidence ufv_contacthubs ufv_core ufv_csv ufv_custom ufv_data ufv_diseases
+        ufv_domains ufv_fetch ufv_focus ufv_gnomad ufv_gui ufv_hide ufv_hotspot_pred ufv_hotspots ufv_info ufv_layers ufv_ligand_focus
         ufv_ligand_identity ufv_ligand_info ufv_ligands ufv_ligands_hide ufv_load ufv_load_annotations ufv_load_structure ufv_map
         ufv_mavedb ufv_motif_search ufv_mutagenesis ufv_nearby ufv_open_uniprot ufv_pae ufv_pae_domains ufv_partner_layers ufv_partners ufv_pdbekb
         ufv_plddt ufv_pocket_q ufv_pockets ufv_pockets_all ufv_prox ufv_provenance ufv_ptms ufv_python ufv_report

@@ -6,10 +6,10 @@
    and every fetch() is recorded once and replayed afterwards:
 
      record (first run, online):
-       UFV_SNAPSHOT=validation/snapshots/2026-11 UFV_SNAPSHOT_MODE=record \
+       UFV_SNAPSHOT=validation/snapshots/<YYYY-MM-DD> UFV_SNAPSHOT_MODE=record \
          node -r ./validation/snapshot.js validation/validate-s3-full.js
      replay (offline, byte-identical inputs):
-       UFV_SNAPSHOT=validation/snapshots/2026-11 \
+       UFV_SNAPSHOT=validation/snapshots/<YYYY-MM-DD> \
          node -r ./validation/snapshot.js validation/validate-s3-full.js
 
    Each response is stored gzip-compressed as <sha1(method+url)>.gz; manifest.json

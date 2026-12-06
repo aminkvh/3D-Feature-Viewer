@@ -100,6 +100,7 @@ const UFVModal = (() => {
                 </div>
             </div>
             <div id="ufv-protnlm-banner" class="ufv-hidden" style="padding:6px 14px;font-size:12px;border-bottom:1px solid var(--ufv-border,#ddd);"></div>
+            <div id="ufv-source-banner" class="ufv-source-banner ufv-hidden" role="status"><span id="ufv-source-text"></span><button class="ufv-section-btn" id="ufv-source-retry" title="Fetch the missing data again">Retry</button><button class="ufv-section-btn" id="ufv-source-close" title="Hide this message" aria-label="Hide">&times;</button></div>
             <div class="ufv-body">
                 <div class="ufv-left-col">
                 <div class="ufv-sequence-wrap" id="ufv-sequence-wrap"></div>
@@ -152,6 +153,10 @@ const UFVModal = (() => {
                             <label for="ufv-sens-slider">Sensitivity (FDR q ≤ <span id="ufv-sens-q">0.10</span>)</label>
                             <input type="range" id="ufv-sens-slider" min="1" max="40" value="10">
                         </div>
+                        <div class="ufv-fade-row ufv-hidden" id="ufv-hotpred-wrap" title="Hotspots use clinical (likely) pathogenic variants. Switch on to also count variants that only have a computational 'predicted deleterious' call.">
+                            <label class="ufv-toggle-switch"><input type="checkbox" id="ufv-hotpred-chk"><span class="ufv-toggle-slider"></span></label>
+                            <span class="ufv-fade-lbl">Include predicted deleterious</span>
+                        </div>
                     </div>
                     <div id="ufv-all-pockets-panel" class="ufv-filter-scroll ufv-hidden"></div>
                     <div id="ufv-custom-pdb-panel" class="ufv-custom-pdb-panel ufv-hidden"></div>
@@ -165,7 +170,7 @@ const UFVModal = (() => {
                     <div id="ufv-var-panel" class="ufv-filter-scroll ufv-hidden">
                         <div id="ufv-dis-section" class="ufv-collapsible ufv-hidden"><div class="ufv-collapsible-hdr" id="ufv-dis-toggle"><span class="ufv-collapsible-chevron">&#9660;</span><span>Disease <span class="ufv-section-source">— HumanVar</span></span><div class="ufv-section-actions"><button class="ufv-section-btn" id="ufv-dis-all">All</button><button class="ufv-section-btn" id="ufv-dis-none">None</button><button class="ufv-section-btn ufv-brush-btn" id="ufv-brush-var" title="Colour variant spheres by disease">C</button></div></div><div class="ufv-collapsible-body" id="ufv-dis-body"><div id="ufv-dis-list"></div></div></div>
                         <div class="ufv-collapsible"><div class="ufv-collapsible-hdr" id="ufv-prov-toggle"><span class="ufv-collapsible-chevron">&#9654;</span><span>Provenance</span><div class="ufv-section-actions"><button class="ufv-section-btn" id="ufv-prov-all">All</button><button class="ufv-section-btn" id="ufv-prov-none">None</button><button class="ufv-section-btn ufv-brush-btn" id="ufv-brush-prov" title="Colour by source">C</button></div></div><div class="ufv-collapsible-body ufv-collapsed" id="ufv-prov-body"><div id="ufv-prov-list"></div></div></div>
-                        <div class="ufv-collapsible"><div class="ufv-collapsible-hdr" id="ufv-cons-toggle"><span class="ufv-collapsible-chevron">&#9654;</span><span>Consequence</span><div class="ufv-section-actions"><button class="ufv-section-btn" id="ufv-cons-all">All</button><button class="ufv-section-btn" id="ufv-cons-none">None</button><button class="ufv-section-btn ufv-brush-btn" id="ufv-brush-dis" title="Colour by consequence">C</button></div></div><div class="ufv-collapsible-body ufv-collapsed" id="ufv-cons-body"><div id="ufv-cons-list"></div></div></div>
+                        <div class="ufv-collapsible"><div class="ufv-collapsible-hdr" id="ufv-cons-toggle"><span class="ufv-collapsible-chevron">&#9654;</span><span>Consequence</span><div class="ufv-section-actions"><button class="ufv-section-btn" id="ufv-cons-all">All</button><button class="ufv-section-btn" id="ufv-cons-none">None</button><button class="ufv-section-btn ufv-brush-btn" id="ufv-brush-dis" title="Colour by consequence">C</button></div></div><div class="ufv-collapsible-body ufv-collapsed" id="ufv-cons-body"><div id="ufv-cons-list"></div><div class="ufv-cons-note"><span class="ufv-clin">Underlined</span> labels: clinical classification (ClinVar / UniProt). Not underlined: prediction only.</div></div></div>
                         <div class="ufv-collapsible"><div class="ufv-collapsible-hdr" id="ufv-af-toggle"><span class="ufv-collapsible-chevron">&#9654;</span><span>Allele frequency <span class="ufv-section-source">— gnomAD</span></span><div class="ufv-section-actions"><button class="ufv-section-btn" id="ufv-af-all">All</button><button class="ufv-section-btn" id="ufv-af-none">None</button><button class="ufv-section-btn ufv-brush-btn" id="ufv-brush-af" title="Colour by gnomAD allele frequency">C</button></div></div><div class="ufv-collapsible-body ufv-collapsed" id="ufv-af-body"><div id="ufv-af-list"></div></div></div>
                         <div class="ufv-collapsible"><div class="ufv-collapsible-hdr" id="ufv-cv-toggle"><span class="ufv-collapsible-chevron">&#9654;</span><span>ClinVar review <span class="ufv-section-source">— stars</span></span><div class="ufv-section-actions"><button class="ufv-section-btn" id="ufv-cv-all">All</button><button class="ufv-section-btn" id="ufv-cv-none">None</button><button class="ufv-section-btn ufv-brush-btn" id="ufv-brush-cv" title="Colour by ClinVar review stars">C</button></div></div><div class="ufv-collapsible-body ufv-collapsed" id="ufv-cv-body"><div id="ufv-cv-list"></div></div></div>
                         <div class="ufv-collapsible"><div class="ufv-collapsible-hdr" id="ufv-subst-toggle"><span class="ufv-collapsible-chevron">&#9654;</span><span>Substitution type</span><div class="ufv-section-actions"><button class="ufv-section-btn" id="ufv-subst-all">All</button><button class="ufv-section-btn" id="ufv-subst-none">None</button><button class="ufv-section-btn ufv-brush-btn" id="ufv-brush-subst" title="Colour by physico-chemical change of the substitution">C</button></div></div><div class="ufv-collapsible-body ufv-collapsed" id="ufv-subst-body"><div id="ufv-subst-list"></div></div></div>
@@ -257,6 +262,8 @@ const UFVModal = (() => {
         // Escape closes an open menu first; with no menu open it closes the viewer.
         document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!_closeMenus()) close(); } });
         byId('ufv-btn-theme').addEventListener('click', cycleTheme);
+        byId('ufv-source-retry').addEventListener('click', retrySourceFailures);
+        byId('ufv-source-close').addEventListener('click', () => byId('ufv-source-banner').classList.add('ufv-hidden'));
         byId('ufv-btn-reset').addEventListener('click', () => {
             const s = UFVState.state;
             // Clear the FULL selection (incl. selectedLigand/_inFocusMode) — otherwise applyMode() below
@@ -427,6 +434,10 @@ const UFVModal = (() => {
             if (StructureViewer.currentStructure) applyMode();
             renderSequence();   // faded letters follow the fade setting (marker fade does not change cartoon colours)
         });
+        byId('ufv-hotpred-chk').addEventListener('change', e => {
+            setHotspotPred(e.target.checked);
+            recomputeHotspots();
+        });
         byId('ufv-plddt-facet').addEventListener('input', e => {
             UFVState.state.plddtFacet = DataProcessor.parsePlddtFacet(e.target.value);
             e.target.classList.toggle('ufv-fade-bad', !!e.target.value.trim() && !UFVState.state.plddtFacet);
@@ -562,6 +573,7 @@ const UFVModal = (() => {
             const data = await UFVApi.loadFeatureData(requestedId);
             if (UFVState.state.uniprotId !== requestedId) return;
             Object.assign(s, data);
+            showSourceFailures('annotations', data.failedSources);
             s.ptmGroups = DataProcessor.groupPTMsByCategory(s.ptms);
             initVariantAxes(s);
             s.analysis.alphaMissense = UFVAnalysis.aggregateAlphaMissense(s.variants, s.amMap);
@@ -640,8 +652,12 @@ const UFVModal = (() => {
      */
     function mergeStreamedStructures(all, alreadyShown) {
         const s = UFVState.state;
+        const failed = (all && all.failed) || [];
+        showSourceFailures('structures', failed);
         if (!all.length) {
-            if (!alreadyShown) showError('No 3D structures found for this protein.');
+            if (!alreadyShown) showError(failed.length
+                ? `No structure could be listed: ${UFVApi.failureText(failed)}. This is not "no structures" - use Retry above, or reopen the viewer later.`
+                : 'No 3D structures found for this protein.');
             return;
         }
         // Preserve whatever the user is currently viewing by URL, so its index stays correct even
@@ -916,7 +932,9 @@ const UFVModal = (() => {
                     const withDisease = path.find(v => v.diseaseColor && v.diseaseColor !== '#9e9e9e');
                     const top = withDisease || _PARTNER_SEV.map(sev => path.find(v => v.consequence === sev)).find(Boolean) || path[0];
                     color = top.diseaseColor || top.consequenceColor || '#e53935';
-                    body = `${path.length} pathogenic variant${path.length === 1 ? '' : 's'}`;
+                    const nClin = path.filter(v => /pathogenic/i.test(v.consequence || '')).length, nPred = path.length - nClin;
+                    body = [nClin ? `${nClin} pathogenic` : '', nPred ? `${nPred} predicted deleterious` : ''].filter(Boolean).join(' · ')
+                        + ` variant${path.length === 1 ? '' : 's'}`;
                 }
             }
             if (color == null && _partnerLayers.ptms && info.ptms && info.ptms.length) { color = info.ptms[0].color || '#ab47bc'; body = _esc(info.ptms[0].category || info.ptms[0].type || 'PTM'); }
@@ -1018,6 +1036,15 @@ const UFVModal = (() => {
     // Append partner-protein neighbours to the Nearby list: each shows the partner residue (coloured by its
     // top variant); clicking it focuses + opens that partner residue's panel. partnerList items are
     // { chain, resi, partner, info } as resolved in rebuildList.
+    // Variant labels: underlined = the call is a clinical classification (ClinVar / UniProt curation); not underlined =
+    // only a computational prediction (e.g. "Predicted deleterious"). The colour is the consequence class as before.
+    function markClinical(el, v) {
+        if (!v || !v.clinical) return;
+        el.classList.add('ufv-clin');
+        const t = el.title ? el.title + ' · ' : '';
+        el.title = t + 'clinical classification (underlined)';
+    }
+
     function appendPartnerNeighbours(listEl, partnerList) {
         partnerList.forEach((x, i) => {
             const span = document.createElement('span');
@@ -1025,6 +1052,7 @@ const UFVModal = (() => {
             span.textContent = `${x.info.variants[0]?.wildType || ''}${x.info.uniPos}`;
             const top = x.info.variants.find(v => /pathogenic|deleterious/i.test(v.consequence || '')) || x.info.variants[0];
             if (top?.consequenceColor) span.style.color = top.consequenceColor;
+            if (top?.clinical) span.classList.add('ufv-clin');
             span.title = `${x.partner.accession} · chain ${x.chain} (partner protein)`;
             span.addEventListener('click', () => onPartnerClick({ chain: x.chain, resi: x.resi }));
             listEl.appendChild(span);
@@ -1043,7 +1071,7 @@ const UFVModal = (() => {
         const run = () => {
             const s = UFVState.state;
             if (s.uniprotId !== requestedId || _loadSeq !== mySeq || !StructureViewer.viewer) return;
-            const hotspots = UFVAnalysis.computeHotspots(StructureViewer.viewer, s.variants, structure);
+            const hotspots = UFVAnalysis.computeHotspots(StructureViewer.viewer, s.variants, structure, 8, [], { includePredicted: hotspotPred });
             s.analysis.hotspots = hotspots.merged;
             s.analysis.hotspotsByChain = hotspots.byChain;
             s.analysis.hotspotMethod = hotspots.method;
@@ -1069,11 +1097,12 @@ const UFVModal = (() => {
     async function augmentHotspotsWithPartners(structure, requestedId, loadSeq) {
         if (!structure?.partners?.length) return;
         let partnerPoints = [];
-        try { partnerPoints = await UFVApi.loadPartnerClassified(structure); } catch (_) { return; }
+        const pred = hotspotPred;
+        try { partnerPoints = await UFVApi.loadPartnerClassified(structure, pred); } catch (_) { return; }
         if (!partnerPoints.length) return;
         const s = UFVState.state;
-        if (s.uniprotId !== requestedId || _loadSeq !== loadSeq || UFVState.selectedStructure() !== structure) return;
-        const hotspots = UFVAnalysis.computeHotspots(StructureViewer.viewer, s.variants, structure, 8, partnerPoints);
+        if (s.uniprotId !== requestedId || _loadSeq !== loadSeq || UFVState.selectedStructure() !== structure || pred !== hotspotPred) return;
+        const hotspots = UFVAnalysis.computeHotspots(StructureViewer.viewer, s.variants, structure, 8, partnerPoints, { includePredicted: pred });
         s.analysis.hotspots = hotspots.merged;
         s.analysis.hotspotsByChain = hotspots.byChain;
         s.analysis.hotspotMethod = hotspots.method;
@@ -1200,6 +1229,31 @@ const UFVModal = (() => {
             opt.classList.toggle('selected', opt.dataset.value === value);
             if (opt.dataset.value === value && btn) btn.textContent = opt.textContent;
         });
+        byId('ufv-hotpred-wrap')?.classList.toggle('ufv-hidden', value !== 'hotspots');
+    }
+
+    // Hotspot cases: clinical pathogenic only (default) or also predicted deleterious (switch).
+    let hotspotPred = false;
+    function setHotspotPred(on) {
+        hotspotPred = !!on;
+        const chk = byId('ufv-hotpred-chk'); if (chk) chk.checked = hotspotPred;
+    }
+    // Recompute the hotspots of the current structure (partner-protein residues included when the
+    // structure has partners), then recolour if the hotspot view is showing.
+    async function recomputeHotspots() {
+        const s = UFVState.state, structure = UFVState.selectedStructure();
+        if (!structure || !StructureViewer.viewer) return;
+        const id = s.uniprotId, seq = _loadSeq;
+        let partnerPoints = [];
+        if (structure.partners?.length) {
+            try { partnerPoints = await UFVApi.loadPartnerClassified(structure, hotspotPred); } catch (_) { partnerPoints = []; }
+            if (s.uniprotId !== id || _loadSeq !== seq || UFVState.selectedStructure() !== structure) return;
+        }
+        const hotspots = UFVAnalysis.computeHotspots(StructureViewer.viewer, s.variants, structure, 8, partnerPoints, { includePredicted: hotspotPred });
+        s.analysis.hotspots = hotspots.merged;
+        s.analysis.hotspotsByChain = hotspots.byChain;
+        s.analysis.hotspotMethod = hotspots.method;
+        if (getColorMode() === 'hotspots') applyMode();
     }
 
     // Reset transient viewer state to defaults — run on every structure (re)load and on launch
@@ -1548,6 +1602,7 @@ const UFVModal = (() => {
             lbl.className = 'ufv-filter-label';
             lbl.textContent = `${v.wildType || ''}${v.position}${v.mutant || ''}`;
             if (v.consequenceColor) lbl.style.color = v.consequenceColor;
+            markClinical(lbl, v);
             rowEl.append(cb, lbl, makeZoomBtn(zoomTitle(v.position, s.selectedChain), () => onClick({ position: v.position }, null, s.selectedChain ?? null)));
             children.appendChild(rowEl);
         });
@@ -3552,6 +3607,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
                 vtag.className = 'ufv-vtag';
                 vtag.textContent = `${v.wildType}${v.position}${v.mutant}`;
                 vtag.style.color = v.consequenceColor;
+                markClinical(vtag, v);
                 vblock.appendChild(vtag);
                 const sig = v.clinVarSignificance || v.consequence || '—';
                 const dis = (v.diseases && v.diseases.length) ? ` (${v.diseases.join('; ')})` : '';
@@ -3748,6 +3804,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
                         mutSpan.className = 'ufv-am-cell-mut';
                         mutSpan.style.color = v.consequenceColor || '#ef5350';
                         mutSpan.textContent = `${v.wildType || ''}${v.position}${v.mutant || ''}`;
+                        markClinical(mutSpan, v);
                         const distSpan = document.createElement('span');
                         distSpan.className = 'ufv-am-cell-sc';
                         distSpan.textContent = dist.toFixed(1) + ' Å';
@@ -5245,6 +5302,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
                 lbl.className = 'ufv-filter-label';
                 lbl.textContent = `${v.wildType || ''}${v.position}${v.mutant || ''}`;
                 if (v.consequenceColor) lbl.style.color = v.consequenceColor;
+                markClinical(lbl, v);
                 // Zoom only via the icon (not the row), so it doesn't fight the checkbox.
                 const focus = () => onClick({ position: v.position }, null, s.selectedChain ?? null);
                 rowEl.append(cb, lbl, makeZoomBtn(zoomTitle(v.position, s.selectedChain), focus));
@@ -5547,6 +5605,34 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         byId('ufv-loading-text').textContent = text;
     }
 
+    // Unreachable data sources (api.js failure log): a banner naming them, so a missing layer is not mistaken for "none".
+    // kind: 'annotations' | 'structures'. An empty list clears that kind's message.
+    const _srcFail = { annotations: [], structures: [] };
+    function showSourceFailures(kind, failed) {
+        _srcFail[kind] = failed || [];
+        const parts = [];
+        if (_srcFail.annotations.length) parts.push(`Could not reach ${UFVApi.failureText(_srcFail.annotations)}: those annotation layers are missing, not empty.`);
+        if (_srcFail.structures.length) parts.push(`Could not reach ${UFVApi.failureText(_srcFail.structures)}: the structure list may be incomplete.`);
+        const el = byId('ufv-source-banner');
+        if (!el) return;
+        byId('ufv-source-text').textContent = parts.join(' ');
+        el.classList.toggle('ufv-hidden', !parts.length);
+    }
+    async function retrySourceFailures() {
+        const s = UFVState.state;
+        const annFailed = _srcFail.annotations.length, strFailed = _srcFail.structures.length;
+        showSourceFailures('annotations', []); showSourceFailures('structures', []);
+        if (annFailed) { await loadAnnotations(); if (UFVState.selectedStructure()) applyMode(); }
+        if (strFailed) {
+            const requestedId = s.uniprotId;
+            try {
+                const all = await UFVApi.getStructures(requestedId, s.sequence.length);
+                if (UFVState.state.uniprotId !== requestedId) return;
+                mergeStreamedStructures(all || [], s.structures.length > 0);
+            } catch (_) { /* the banner shows again from the failure log */ }
+        }
+    }
+
     function flashButton(id, text) {
         const btn = byId(id);
         const old = btn.innerHTML;
@@ -5720,6 +5806,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
             pocketQ: shareClamp(sensThreshold, UFVShare.POCKETQ_RANGE[0], UFVShare.POCKETQ_RANGE[1]),
             confidenceFade: isAF && StructureViewer.confidence.enabled ? shareClamp(StructureViewer.confidence.thr, 0, 100) : false,
             mavedb: s.dms && s.dms.urn ? s.dms.urn : null,
+            ...(hotspotPred ? { hotspotPred: true } : {}),
         } };
     }
 
@@ -5809,6 +5896,7 @@ Per-position median of missense scores; offset ${d.offset}, wild-type agreement 
         sensThreshold = st.pocketQ;
         const sl = byId('ufv-sens-slider'); if (sl) sl.value = String(Math.round(st.pocketQ * 100));
         const sq = byId('ufv-sens-q'); if (sq) sq.textContent = st.pocketQ.toFixed(2);
+        if (!!st.hotspotPred !== hotspotPred) { setHotspotPred(st.hotspotPred); await recomputeHotspots(); }
         // filters: the query's af: sub: cv: cons: src: dis: plddt: dms: terms drive the checkbox / facet filters
         const f = UFVShare.queryToFacets(st.query, DataProcessor);
         if (f.ignored.length) notes.push('filter terms not available in the browser: ' + f.ignored.join(' '));

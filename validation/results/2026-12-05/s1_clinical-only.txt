@@ -1,0 +1,48 @@
+=== S1 (SI): pathogenic-variant enrichment hotspots vs ClinVar review status ===
+Run 2026-12-05 07:31:46 UTC | 3D Feature Viewer 2.3.1 | Node v20.20.1
+Data: snapshot 2026-12-05 (created new; mode record)
+Cases: clinical pathogenic only (2.3.1 default)
+Variants: EBI Proteins variation API; structure: AlphaFold DB; review status: NCBI ClinVar
+
+--- S1: TP53 (disease mutations, DNA-binding domain) (P04637) ---
+  Pathogenic positions in model: 207 | in hotspot: 106 | not in hotspot: 101
+  Hotspot tiers: moderate, weak
+  ≥2★ (multiple submitters / expert panel / guideline): HOTSPOT 21.7% (23) | NON-HOTSPOT 16.8% | ALL 19.3% (40)
+    Enrichment of ≥2★ at hotspot vs overall: 1.12×   (max possible 5.17×; one-sided hypergeometric p = 0.24)
+  ≥3★ (expert panel / guideline): HOTSPOT 5.7% (6) | NON-HOTSPOT 5.9% | ALL 5.8% (12)
+    Enrichment of ≥3★ at hotspot vs overall: 0.98×   (max possible 17.25×; one-sided hypergeometric p = 0.65)
+  Low-evidence (0★) fraction in hotspots: 16.0%  vs overall: 24.2%  → hotspots deplete low-evidence variants
+
+--- S1: KRAS (cancer driver, G12 hotspot) (P01116) ---
+  No hotspots detected (too few classified variants)
+
+--- S1: BRCA1 (hereditary breast cancer) (P38398) ---
+  Pathogenic positions in model: 637 | in hotspot: 82 | not in hotspot: 555
+  Hotspot tiers: strong, moderate
+  ≥2★ (multiple submitters / expert panel / guideline): HOTSPOT 53.7% (44) | NON-HOTSPOT 44.0% | ALL 45.2% (288)
+    Enrichment of ≥2★ at hotspot vs overall: 1.19×   (max possible 2.21×; one-sided hypergeometric p = 0.064)
+  ≥3★ (expert panel / guideline): HOTSPOT 31.7% (26) | NON-HOTSPOT 31.9% | ALL 31.9% (203)
+    Enrichment of ≥3★ at hotspot vs overall: 0.99×   (max possible 3.14×; one-sided hypergeometric p = 0.56)
+  Low-evidence (0★) fraction in hotspots: 9.8%  vs overall: 18.2%  → hotspots deplete low-evidence variants
+
+S1 summary (p = one-sided hypergeometric)
+protein	pathogenic_pos	in_hotspot	>=2star_hot/all	enr_2star	p_2star	>=3star_hot/all	enr_3star	p_3star	0star_hot	0star_all
+TP53	207	106	23/40	1.12	0.24	6/12	0.98	0.65	16.0%	24.2%
+KRAS	no hotspots
+BRCA1	637	82	44/288	1.19	0.064	26/203	0.99	0.56	9.8%	18.2%
+
+
+=== S3 quick check (BRCA1 exon 2 only; the SI S2 numbers come from validate-s3-full.js) ===
+
+--- S3: TP53 (P04637) | DMS: Giacomelli 2018 nutlin-3 ---
+  Burden-positive positions: 33 | with DMS coverage: 33 | non-burden w/ DMS: 361
+  DMS |effect| from neutral (median): burden+ 1.094   non-burden 0.380  → burden+ effects are LARGER (expected)
+  Fraction in top-20% strongest DMS effect: burden+ 54.5%   non-burden 16.9%
+  Enrichment of strong-effect DMS at burden+ positions: 3.23×
+
+--- S3: BRCA1 (P38398) | DMS: Findlay SGE Exon2 ---
+  Burden-positive positions: 135 | with DMS coverage: 7 | non-burden w/ DMS: 20
+  DMS |effect| from neutral (median): burden+ 0.372   non-burden 0.243  → burden+ effects are LARGER (expected)
+  Fraction in top-20% strongest DMS effect: burden+ 42.9%   non-burden 15.0%
+  Enrichment of strong-effect DMS at burden+ positions: 2.86×
+[snapshot] record: 2 replayed, 8 recorded -> validation/snapshots/2026-12-05

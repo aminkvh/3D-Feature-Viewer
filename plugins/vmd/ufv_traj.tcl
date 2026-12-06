@@ -418,8 +418,8 @@ proc ::ufv::traj::_pbc_check {mol res idx frames {maxb 6.0}} {
     $sel delete
     if {!$nbad} { return "" }
     set wl {}; dict for {l v} $worst { lappend wl [list $l {*}$v] }
-    set ex [join [lmap w [lrange [lsort -real -decreasing -index 1 $wl] 0 2] { format "%s %.1f Å (frame %d)" {*}$w }] ", "]
-    set msg [format "WARNING: %d bonded Cα pair(s) > %.0f Å apart in %d/%d checked frames (%s): the molecule is split across the periodic box, so RMSD / RMSF / distances / contacts are not meaningful. Make it whole first (VMD: pbc unwrap; GROMACS: gmx trjconv -pbc mol -center)." \
+    set ex [join [lmap w [lrange [lsort -real -decreasing -index 1 $wl] 0 2] { format "%s %.1f A (frame %d)" {*}$w }] ", "]
+    set msg [format "WARNING: %d bonded CA pair(s) > %.0f A apart in %d/%d checked frames (%s): the molecule is split across the periodic box, so RMSD / RMSF / distances / contacts are not meaningful. Make it whole first (VMD: pbc unwrap; GROMACS: gmx trjconv -pbc mol -center)." \
         [dict size $worst] $maxb $nbad $nchk $ex]
     ::ufv::status $msg
     return $msg

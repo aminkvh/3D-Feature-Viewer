@@ -88,7 +88,9 @@ CLASSIFIERS = [("classifyAf", "_classify_af"), ("clinvarStars", "_clinvar_stars"
                ("protvarComplexes", "protvar_complex_rows"), ("protvarPositions", "protvar_query_positions"), ("protvarGenes", "protvar_parse_genes"),
                ("protvarResidue", "protvar_residue_accession"),
                ("stateUrl", "state_url_or_error"),
-               ("seqMarks", "seq_marks"), ("seqTextColour", "seq_text_colour")]
+               ("seqMarks", "seq_marks"), ("seqTextColour", "seq_text_colour"),
+               ("classifyConsequence", "_classify_consequence"), ("hasClinicalCall", "_has_clinical_call"),
+               ("sourceOf", "source_of"), ("failureText", "failure_text")]
 MULTI_ARG = {"isLowConfidence", "paeBetween", "paeDomains", "paeDomainLegend", "rampRgb", "maveOffset", "dmsSummary", "dmsFacet", "provenanceHeader", "provenanceUsed", "amMatrixSha", "amOverlay", "amCell", "clinvarSummary", "clinvarDetailText", "protvarComplexes", "protvarResidue", "protvarPositions", "seqMarks"}      # classifiers called with the input list spread as arguments
 # (key in ::ufv::gui::FACTOK, name in ufv_core.py)
 TOKEN_LISTS = [("af", "ANN_AF_TOKENS"), ("sub", "ANN_SUB_TOKENS"), ("cv", "ANN_CV_TOKENS")]

@@ -11,29 +11,30 @@ from test_core_baseline import core, FIXTURE
 E = lambda source, version, retrieved, url="": {"source": source, "version": version, "retrieved": retrieved, "url": url}
 HAND = [E("gnomAD", "gnomad_r4", "2026-11-13"), E("PDBe/SIFTS", None, "2026-11-14"), E("UniProt", "2026_04", "2026-11-12"),
         E("AlphaFold DB", "v6", "2026-11-14"), E("RCSB", None, "2026-11-14"), E("EBI variation", None, "2026-11-10")]
-EXPECTED = "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | AlphaFold DB v6 | gnomAD gnomad_r4 | retrieved 2026-11-14"
+EXPECTED = "# 3D Feature Viewer 2.3.1 | P04637 | UniProt 2026_04 | EBI variation (no version; retrieved 2026-11-10) | AlphaFold DB v6 | gnomAD gnomad_r4 | PDBe/SIFTS (no version; retrieved 2026-11-14) | RCSB (no version; retrieved 2026-11-14) | retrieved 2026-11-14"
 
 
 class Header(unittest.TestCase):
     def test_exact_string(self):
-        self.assertEqual(core.TOOL_VERSION, "2.3.0")
+        self.assertEqual(core.TOOL_VERSION, "2.3.1")
         self.assertEqual(core.provenance_header_text("P04637", HAND), EXPECTED)
         self.assertEqual(core.PROVENANCE_SOURCES, ["UniProt", "EBI variation", "AlphaFold DB", "AlphaMissense", "ProtVar", "gnomAD",
-                                                   "MaveDB", "ClinVar (NCBI)", "PDBe/SIFTS", "RCSB", "AlphaFill"])
+                                                   "MaveDB", "ClinVar (NCBI)", "PDBe/SIFTS", "RCSB", "AlphaFill",
+                                                   "3D-Beacons", "PDBe-KB", "Open Targets", "PubChem"])
         self.assertEqual(core.provenance_header_text("P04637", [E("MaveDB", "urn:mavedb:00000068-b-1", "2026-01-02"),
                                                                  E("UniProt", "2026_04", "2026-01-01")]),
-                         "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | MaveDB urn:mavedb:00000068-b-1 | retrieved 2026-01-02")
+                         "# 3D Feature Viewer 2.3.1 | P04637 | UniProt 2026_04 | MaveDB urn:mavedb:00000068-b-1 | retrieved 2026-01-02")
         self.assertEqual(core.provenance_header_text("P04637", [E("RCSB", None, "2026-05-05")]),
-                         "# 3D Feature Viewer 2.3.0 | P04637 | retrieved 2026-05-05")
-        self.assertEqual(core.provenance_header_text("P04637", []), "# 3D Feature Viewer 2.3.0 | P04637")
+                         "# 3D Feature Viewer 2.3.1 | P04637 | RCSB (no version; retrieved 2026-05-05) | retrieved 2026-05-05")
+        self.assertEqual(core.provenance_header_text("P04637", []), "# 3D Feature Viewer 2.3.1 | P04637")
         # `used`: only the sources whose data is in the export
         self.assertEqual(core.provenance_header_text("P04637", HAND, ["UniProt", "AlphaFold DB"]),
-                         "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | AlphaFold DB v6 | retrieved 2026-11-14")
+                         "# 3D Feature Viewer 2.3.1 | P04637 | UniProt 2026_04 | AlphaFold DB v6 | retrieved 2026-11-14")
         self.assertEqual(core.provenance_header_text("P04637", HAND, ["UniProt"]),
-                         "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | retrieved 2026-11-12")
-        self.assertEqual(core.provenance_header_text("P04637", HAND, []), "# 3D Feature Viewer 2.3.0 | P04637")
-        self.assertEqual(core.provenance_used(False, False, False, False), ["UniProt"])
-        self.assertEqual(sorted(core.provenance_used(True, True, True, True)), ["AlphaFold DB", "AlphaMissense", "MaveDB", "UniProt", "gnomAD"])
+                         "# 3D Feature Viewer 2.3.1 | P04637 | UniProt 2026_04 | retrieved 2026-11-12")
+        self.assertEqual(core.provenance_header_text("P04637", HAND, []), "# 3D Feature Viewer 2.3.1 | P04637")
+        self.assertEqual(core.provenance_used(False, False, False, False), ["UniProt", "EBI variation"])
+        self.assertEqual(sorted(core.provenance_used(True, True, True, True)), ["AlphaFold DB", "AlphaMissense", "EBI variation", "MaveDB", "UniProt", "gnomAD"])
 
 
 class Registry(unittest.TestCase):
@@ -65,7 +66,7 @@ class Registry(unittest.TestCase):
         core.provenance_record("P04637", "AlphaFold DB", "v6", "a")
         self.assertEqual([r["source"] for r in core.provenance("p04637")], ["UniProt", "AlphaFold DB", "gnomAD", "RCSB"])
         self.assertEqual(core.provenance_header("P04637"),
-                         "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_05 | AlphaFold DB v6 | gnomAD gnomad_r4 | retrieved 2026-11-14")
+                         "# 3D Feature Viewer 2.3.1 | P04637 | UniProt 2026_05 | AlphaFold DB v6 | gnomAD gnomad_r4 | RCSB (no version; retrieved 2026-11-14) | retrieved 2026-11-14")
 
 
 class FetchSites(unittest.TestCase):
@@ -118,7 +119,7 @@ class FetchSites(unittest.TestCase):
     def test_ensure_alphafold_version(self):
         self.assertEqual(core.ensure_alphafold_version("P04637"), "v6")
         self.assertEqual(core.provenance_header("P04637", ["UniProt", "AlphaFold DB"]),
-                         "# 3D Feature Viewer 2.3.0 | P04637 | AlphaFold DB v6 | retrieved 2026-11-14")
+                         "# 3D Feature Viewer 2.3.1 | P04637 | AlphaFold DB v6 | retrieved 2026-11-14")
 
     def _ann(self, seq, variants):
         return {"uid": "P04637", "gene": "TP53", "sequence": seq, "variants": variants, "ptms": [], "sites": [], "amMap": {}}
@@ -201,7 +202,7 @@ class CsvHeader(unittest.TestCase):
                "burden": set(), "amMap": {}, "gene": "TP53"}
         lines = core._residue_csv_text(ann).splitlines()
         core._PROVENANCE.clear()
-        self.assertEqual(lines[0], "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | retrieved 2026-11-14")
+        self.assertEqual(lines[0], "# 3D Feature Viewer 2.3.1 | P04637 | UniProt 2026_04 | retrieved 2026-11-14")
         self.assertTrue(lines[1].startswith("position,"))
         self.assertEqual(len(lines), 2 + 14)
 
@@ -215,14 +216,14 @@ class CsvHeader(unittest.TestCase):
                "amMap": {}, "gene": "TP53"}
         line1 = core._residue_csv_text(ann).splitlines()[0]
         core._PROVENANCE.clear()
-        self.assertEqual(line1, "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | retrieved 2026-11-14")
+        self.assertEqual(line1, "# 3D Feature Viewer 2.3.1 | P04637 | UniProt 2026_04 | retrieved 2026-11-14")
 
     def test_header_is_one_line(self):
         # data.js does the same (tests/js/provenance.test.js): CR/LF/tab in a version string collapse to one space
         e = [{"source": "UniProt", "version": "2026_04\r\nposition,x", "retrieved": "2026-01-01"},
              {"source": "MaveDB", "version": "a\tb", "retrieved": "2026-01-01"}]
         self.assertEqual(core.provenance_header_text("P04637", e),
-                         "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 position,x | MaveDB a b | retrieved 2026-01-01")
+                         "# 3D Feature Viewer 2.3.1 | P04637 | UniProt 2026_04 position,x | MaveDB a b | retrieved 2026-01-01")
 
     def test_skiprows_1_reads_the_table(self):
         # the documented reader recipe: skip exactly one line, then the CSV parses as a normal table
@@ -237,7 +238,7 @@ class CsvHeader(unittest.TestCase):
         self.assertEqual([r["position"] for r in rows], ["1", "2", "3", "4", "5"])
 
     def test_readers_skip_comment_line(self):
-        text = "# 3D Feature Viewer 2.3.0 | P04637 | UniProt 2026_04 | retrieved 2026-11-14\nposition,label\n3,Foo\n"
+        text = "# 3D Feature Viewer 2.3.1 | P04637 | UniProt 2026_04 | retrieved 2026-11-14\nposition,label\n3,Foo\n"
         items, skipped = core.parse_custom_annotations(text, 10)
         self.assertEqual((len(items), skipped), (1, 0))
 

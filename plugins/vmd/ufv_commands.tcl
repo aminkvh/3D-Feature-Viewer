@@ -9,6 +9,7 @@
 
 namespace eval ::ufv {
     if {![info exists pocket_q]} { variable pocket_q 0.10 }             ;# constraint-pocket sensitivity (FDR q)
+    if {![info exists hotspot_pred]} { variable hotspot_pred 0 }        ;# hotspots also count predicted deleterious
     if {![info exists prox]}     { variable prox [dict create ptm 8.0 var 12.0] }  ;# PTM / variant radii (A)
     if {![info exists aff_min]}  { variable aff_min 0.25 }              ;# AlphaFill donor-identity cutoff
 }
@@ -881,6 +882,7 @@ proc ::ufv::feat::ctx {mol {with_coords 1}} {
     dict set a ptm_radius [dict get $::ufv::prox ptm]
     dict set a var_radius [dict get $::ufv::prox var]
     dict set a q $::ufv::pocket_q
+    dict set a hotspot_pred $::ufv::hotspot_pred
     return $a
 }
 
@@ -1778,7 +1780,7 @@ proc ::ufv::pocket_classes {res {q ""}} {
 proc ::ufv::analysis_async {mol kind cb} {
     if {$kind ni {hotspots hubs pockets}} { after 0 [list {*}$cb 0 "unknown analysis '$kind'"]; return }
     set uid [::ufv::mol_uid $mol]
-    set key [list $uid [::ufv::st::get $mol mapver 0] [molinfo $mol get frame]]
+    set key [list $uid [::ufv::st::get $mol mapver 0] [molinfo $mol get frame] $::ufv::hotspot_pred]
     set c [::ufv::st::get $mol [list cache an:$kind] ""]
     if {$c ne "" && [lindex $c 0] eq $key} { after 0 [list {*}$cb 1 [lindex $c 1]]; return }
     # one request in flight per key: later callers queue on it
@@ -1883,6 +1885,34 @@ proc ufv_hotspots {{molid ""}} {
     set n [::ufv::tier_mode $mol hotspots]
     ::ufv::status "mol $mol: $n hotspot residues."
     return $n
+}
+# Hotspot cases: clinical (likely) pathogenic only (0, default) or also predicted deleterious (1). A change drops the
+# cached hotspot results (and the per-frame trajectory tier cache) and recolours molecules showing the hotspots.
+proc ::ufv::hotspot_pred_set {on {molid ""} {recolour 1}} {
+    set on [expr {[string is true -strict $on] ? 1 : 0}]
+    if {$on == $::ufv::hotspot_pred} { return $on }
+    set ::ufv::hotspot_pred $on
+    foreach m [molinfo list] {
+        if {![::ufv::st::has $m]} continue
+        ::ufv::st::remove $m {cache an:hotspots}
+        ::ufv::st::remove $m {cache tiers}
+    }
+    if {[array exists ::ufv::traj::tiercache]} { array unset ::ufv::traj::tiercache * }
+    if {!$recolour} { return $on }            ;# the GUI recolours asynchronously itself
+    set mols [expr {$molid ne "" ? [list [::ufv::resolve $molid]] : [molinfo list]}]
+    foreach m $mols {
+        if {[::ufv::st::has $m] && [::ufv::cartoon::mode $m] eq "hotspots"} { catch { ufv_hotspots $m } }
+    }
+    return $on
+}
+# ufv_hotspot_pred ?on|off? ?molid?
+proc ufv_hotspot_pred {{mode ""} {molid ""}} {
+    if {$mode eq ""} {
+        ::ufv::status [expr {$::ufv::hotspot_pred ? "hotspot cases: clinical pathogenic + predicted deleterious"                                                    : "hotspot cases: clinical pathogenic only"}]
+        return $::ufv::hotspot_pred
+    }
+    if {![string is boolean -strict $mode]} { error "usage: ufv_hotspot_pred on|off ?molid?" }
+    return [::ufv::hotspot_pred_set $mode $molid]
 }
 proc ufv_contacthubs {{molid ""}} {
     set mol [::ufv::resolve $molid]
@@ -2594,6 +2624,48 @@ proc ::ufv::_csv_done {cb ok res} {
     {*}$cb 1 [dict get $res path]
 }
 
+# ufv_data save ?file? ?uid? | load <file> ?offline? | info <file> | unload  - a dated, reloadable copy of the data: every
+# response fetched for the protein (UniProt, EBI, AlphaFold DB, AlphaMissense, PDBe, RCSB, 3D-Beacons, ProtVar incl.
+# complexes, gnomAD, ClinVar, MaveDB, ...) with its provenance and save time in one file (default ufv_<UID>_<date>.ufvdata).
+# load answers every recorded request from the file, restores the ORIGINAL download dates and fetches the protein again;
+# offline = nothing else is fetched. The same files as the PyMOL command.
+proc ufv_data {{action ""} {arg ""} {arg2 ""}} {
+    switch -- $action {
+        save {
+            set a [dict create]
+            if {$arg ne ""} { dict set a path [file normalize $arg] } else {
+                set u [expr {$arg2 ne "" ? [string toupper $arg2] : $::ufv::uid}]
+                dict set a path [file normalize "ufv_${u}_[clock format [clock seconds] -format %Y-%m-%d].ufvdata"]
+            }
+            if {$arg2 ne ""} { dict set a uid [string toupper $arg2] }
+            set r [::ufv::backend::call data_save $a]
+            puts "\[UFV\] data for [dict get $r uid] saved to [dict get $r path] ([dict get $r n] responses, [format %.1f [expr {[dict get $r bytes] / 1e6}]] MB)"
+            if {[llength [dict get $r missing]]} { puts "\[UFV\] not saved: [join [dict get $r missing] {, }]" }
+            return $r
+        }
+        load {
+            if {$arg eq ""} { error "usage: ufv_data load <file> ?offline?" }
+            set off [expr {$arg2 in {offline 1 true yes}}]
+            set r [::ufv::backend::call data_load [dict create path [file normalize $arg] offline $off]]
+            puts "\[UFV\] $arg: [dict get $r uid], saved [dict get $r saved], [dict get $r n] responses[expr {$off ? { (offline)} : {}}]"
+            ufv_fetch [dict get $r uid] refresh
+            return $r
+        }
+        info {
+            if {$arg eq ""} { error "usage: ufv_data info <file>" }
+            set r [::ufv::backend::call data_info [dict create path [file normalize $arg]]]
+            foreach l [split [dict get $r text] "\n"] { puts "\[UFV\] $l" }
+            return
+        }
+        unload {
+            set r [::ufv::backend::call data_unload [dict create]]
+            puts "\[UFV\] data bundle unloaded; data now comes from the network again."
+            return [dict get $r uid]
+        }
+        default { error "usage: ufv_data save ?file? ?uid? | load <file> ?offline? | info <file> | unload" }
+    }
+}
+
 # ufv_provenance ?uid?  - where the protein's data came from: one row per source (UniProt release, AlphaFold DB version,
 # gnomAD dataset, MaveDB URN, ...) with version, retrieval date and URL (the same text as the PyMOL command). The same
 # sources, versions and date head every CSV (ufv_csv, ufv_traj_csv) as line 1. Returns {uid header text rows}.
@@ -2749,6 +2821,7 @@ proc ::ufv::share::capture {mol} {
         structure [::ufv::json::raw [::ufv::json::obj $st]] color [_s $color] \
         layers [::ufv::json::raw [::ufv::json::arr [lmap l $layers { _s $l }]]] query [_s $q] focus [_n $focus] \
         nearby [_n $nb] pocketQ [_n $::ufv::pocket_q] confidenceFade [_n $fade] mavedb [expr {$mv eq "null" ? [_n null] : $mv}]]
+    if {$::ufv::hotspot_pred} { dict set d hotspotPred [_n true] }
     return [list [::ufv::json::obj $d] $notes]
 }
 proc ::ufv::share::_notes {notes} { foreach n $notes { puts "\[UFV\] state: $n" } }
@@ -2791,6 +2864,7 @@ proc ::ufv::share::apply {view} {
     }
     ufv_nearby [dict get $st nearby] $mol
     ::ufv::pocket_q_set [dict get $st pocketQ] $mol
+    ::ufv::hotspot_pred_set [expr {[dict exists $st hotspotPred] && [string is true -strict [dict get $st hotspotPred]]}]
     # MaveDB layer, then the colouring
     if {[dict get $st mavedb] ne ""} {
         set r [ufv_mavedb load [dict get $st mavedb] $mol]

@@ -1,11 +1,12 @@
 // Prints the data.js tables and classifier outputs that plugins/ufv_core.py must mirror.
 const fs = require('fs');
 const path = require('path');
-const { loadDataProcessor, loadHeatmap, loadShare } = require('../js/load');
+const { loadDataProcessor, loadHeatmap, loadShare, loadApi } = require('../js/load');
 
 const DP = loadDataProcessor();
 const HM = loadHeatmap();
 const SH = loadShare();
+const API = loadApi();
 const PAE_FX = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'P04637_pae_50.json'), 'utf8'));
 const PAE_BETWEEN_INPUTS = [[PAE_FX, 3, 40], [PAE_FX, 40, 3], [PAE_FX, 1, 1], [PAE_FX, 15, 20], [PAE_FX, 0, 5], [PAE_FX, 5, 51], [PAE_FX, 50, 50], [null, 1, 2], [PAE_FX, 1.5, 2]];
 const AM_UNIT_INPUTS = [0, 0.1, 0.3399, 0.34, 0.3401, 0.779, 0.78, 0.45, 0.564, 0.5641, 0.8, 1, 1.5, -1, null, NaN];
@@ -102,6 +103,8 @@ const STATE_INPUTS = [ST_FX, ST_BASE, { acc: 'P04637', v: 1, focus: 273, color: 
     { v: 1, acc: 'P04637', confidenceFade: 0.00025 }, { v: 1, acc: 'P04637', pocketQ: 0.01 + 0.00005 }, { v: 2.5, acc: 'P04637' }, { v: 'x', acc: 'P04637' },
     { v: -3, acc: 'P04637' }, { v: 1, acc: 'P04637', mavedb: 'urn:mavedb:٠٠٠٠٠٠٠١-a-1' },
     { v: 1, acc: 'P04637', query: '  dis:"Li-Fraumeni syndrome" cv:3+  ' },
+    { v: 1, acc: 'P04637', color: 'hotspots', hotspotPred: true }, { v: 1, acc: 'P04637', hotspotPred: false },
+    { v: 1, acc: 'P04637', hotspotPred: 'yes' }, { v: 1, acc: 'P04637', hotspotPred: 1 }, { v: 1, acc: 'P04637', hotspotPred: null },
     { v: 2, acc: 'P04637' }, { acc: 'P04637' }, { v: 1 }, { v: 1, acc: 'p04637' }, { v: 1, acc: 'not-an-acc' },
     { v: 1, acc: 'P04637', focus: 0 }, { v: 1, acc: 'P04637', focus: 1.5 }, { v: 1, acc: 'P04637', focus: 100001 },
     { v: 1, acc: 'P04637', nearby: 2 }, { v: 1, acc: 'P04637', pocketQ: 0.5 }, { v: 1, acc: 'P04637', confidenceFade: true },
@@ -147,6 +150,30 @@ const PV_GENE_INPUTS = [fxRead('protvar_genes_P04637_partners.tsv'), '', null, '
 const SEQ_MARK_INPUTS = [[5, [1, 2, 3], [2], [3], [1], [5], 3, [2], false], [3, null, [], [], [], [], null, [], false], [3, [1], [], [], [], [], null, [], true],
     [0, [1], [1], [1], [1], [1], 1, [1], false], [2, [1], [0, 9], [-1], [3], [99], 7, [5], false], [4, [], [1, 2], [2, 3], [2], [4], 4, [1, 4], false],
     [3, [1, 2, 3], [1, 1], [], [3], [], 1, [], false], [4, [2, 3], [], [], [], [], 0, [], false]];
+// UniProt variation features -> consequence label / clinical flag (2.3.1: pathogenic + benign submissions = uncertain)
+const sig = (...ts) => ts.map(type => ({ type }));
+const CONS_INPUTS = [
+    { clinicalSignificances: sig('Pathogenic') }, { clinicalSignificances: sig('Likely pathogenic') },
+    { clinicalSignificances: sig('Benign') }, { clinicalSignificances: sig('Likely benign', 'Benign') },
+    { clinicalSignificances: sig('Pathogenic', 'Benign') }, { clinicalSignificances: sig('Likely pathogenic', 'Likely benign') },
+    { clinicalSignificances: sig('Pathogenic', 'Uncertain significance') }, { clinicalSignificances: sig('Conflicting interpretations of pathogenicity') },
+    { clinicalSignificances: sig('Pathogenic/Likely pathogenic') }, { clinicalSignificances: sig('Benign/Likely benign', 'Uncertain significance') },
+    { clinicalSignificances: sig('Uncertain significance') }, { clinicalSignificances: sig('Variant of uncertain significance') },
+    { clinicalSignificances: [] }, {},
+    { predictions: [{ predictionValType: 'deleterious', predAlgorithmNameType: 'SIFT' }] },
+    { predictions: [{ predictionValType: 'probably damaging' }] }, { predictions: [{ predictionValType: 'tolerated' }] },
+    { clinicalSignificances: sig('Benign'), predictions: [{ predictionValType: 'deleterious' }] },
+    { clinicalSignificances: sig('risk factor') }, { clinicalSignificances: sig('drug response'), predictions: [{ predictionValType: 'damaging' }] },
+];
+// 2.3.1 failure log: source names of request URLs and the one-line failure text
+const SOURCE_URL_INPUTS = ['https://rest.uniprot.org/uniprotkb/P04637.json', 'https://www.ebi.ac.uk/proteins/api/variation/P04637',
+    'https://www.ebi.ac.uk/proteins/api/features/P04637', 'https://www.ebi.ac.uk/proteins/api/proteomics-ptm/P04637',
+    'https://alphafold.ebi.ac.uk/api/prediction/P04637', 'https://alphafold.ebi.ac.uk/files/AF-P04637-F1-aa-substitutions.csv',
+    'https://www.ebi.ac.uk/pdbe/pdbe-kb/3dbeacons/api/uniprot/summary/P04637.json', 'https://www.ebi.ac.uk/pdbe/graph-api/uniprot/ligand_sites/P04637',
+    'https://www.ebi.ac.uk/pdbe/api/mappings/best_structures/P04637', 'https://www.ebi.ac.uk/ProtVar/api/score/P04637/273',
+    'https://api.platform.opentargets.org/api/v4/graphql', 'https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/inchikey/X/cids/JSON',
+    'https://files.rcsb.org/download/1TUP.cif', 'https://gnomad.broadinstitute.org/api', 'https://example.org/x'];
+const FAIL_TEXT_INPUTS = [[], [{ source: 'A', kind: 'timeout' }], [{ source: 'EBI variation', kind: 'timeout' }, { source: 'B', kind: 'network' }, { source: 'C', kind: 'http 503' }]];
 const SEQ_COLOUR_INPUTS = ['#0053d6', '#ffdb13', 'rgb(49,54,149)', 'rgb(247,247,247)', '#000000', '#ffffff', '#FFDB13', 'rgb( 215 , 48 , 39 )', '#7b1fa2', '#eceff1'];
 const colors = cats => Object.fromEntries(Object.entries(cats).map(([k, v]) => [k, v.color]));
 
@@ -186,7 +213,11 @@ console.log(JSON.stringify({
         protvarResidue: PV_RES_INPUTS.map(x => [x, (r => (r ? [r.acc, r.pos] : null))(DP.protvarResidueAccession(...x))]),
         stateUrl: STATE_INPUTS.map(x => [x, stateUrl(x)]),
         seqMarks: SEQ_MARK_INPUTS.map(x => [x, DP.seqMarks(...x)]),
-        seqTextColour: SEQ_COLOUR_INPUTS.map(x => [x, DP.seqTextColour(x)]) },
+        seqTextColour: SEQ_COLOUR_INPUTS.map(x => [x, DP.seqTextColour(x)]),
+        classifyConsequence: CONS_INPUTS.map(x => [x, DP._classifyConsequence(x)]),
+        hasClinicalCall: CONS_INPUTS.map(x => [x, DP._hasClinicalCall(x)]),
+        sourceOf: SOURCE_URL_INPUTS.map(x => [x, API.sourceOf(x)]),
+        failureText: FAIL_TEXT_INPUTS.map(x => [x, API.failureText(x)]) },
     STATE_LAYERS: SH.LAYERS, STATE_SOURCES: SH.SOURCES, STATE_COLOURS: SH.COLOURS, STATE_MAX_PAYLOAD: SH.MAX_PAYLOAD,
     STATE_NEARBY_RANGE: SH.NEARBY_RANGE, STATE_POCKETQ_RANGE: SH.POCKETQ_RANGE, ANN_AF_TOKENS: SH.AF_TOKENS, ANN_SUB_TOKENS: SH.SUB_TOKENS, ANN_CV_TOKENS: SH.CV_TOKENS, ANN_CONS_TOKENS: SH.CONS_TOKENS, ANN_SRC_TOKENS: SH.SRC_TOKENS, DMS_FACET_BANDS: DP.DMS_FACET_BANDS,
     PLDDT_FADE_DEFAULT: DP.PLDDT_FADE_DEFAULT, PAE_UNCERTAIN_DEFAULT: DP.PAE_UNCERTAIN_DEFAULT, PAE_RAMP: DP.PAE_RAMP, PAE_RAMP_MAX: DP.PAE_RAMP_MAX,

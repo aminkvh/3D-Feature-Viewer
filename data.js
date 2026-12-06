@@ -497,6 +497,7 @@ const DataProcessor = {
                 mutant:           f.alternativeSequence,
                 consequence:      consequence,
                 consequenceColor: this.CONSEQUENCE_CATEGORIES[consequence]?.color || '#9e9e9e',
+                clinical:         this._hasClinicalCall(f),
                 provenance:       provenance,
                 provenanceColor:  this.PROVENANCE_CATEGORIES[provenance]?.color || '#26c6da',
                 description:      this._variantDesc(f),
@@ -521,18 +522,20 @@ const DataProcessor = {
         return variants;
     },
 
+    // The variant carries a clinical classification (pathogenic / benign / uncertain significance from ClinVar or
+    // UniProt curation), as opposed to only a computational prediction. ufv_core._has_clinical_call.
+    _hasClinicalCall(v) {
+        return (v.clinicalSignificances || []).some(s => /pathogenic|benign|uncertain/i.test(s.type || ''));
+    },
+
     _classifyConsequence(v) {
         const sigs = v.clinicalSignificances || [];
-        for (const sig of sigs) {
-            const t = (sig.type || '').toLowerCase();
-            if (t.includes('pathogenic') && !t.includes('benign') && !t.includes('uncertain'))
-                return 'Likely pathogenic or pathogenic';
-        }
-        for (const sig of sigs) {
-            const t = (sig.type || '').toLowerCase();
-            if (t.includes('benign') && !t.includes('pathogenic'))
-                return 'Likely benign or benign';
-        }
+        const types = sigs.map(s => (s.type || '').toLowerCase());
+        const isPath = types.some(t => t.includes('pathogenic') && !t.includes('benign') && !t.includes('uncertain') && !t.includes('conflicting'));
+        const isBenign = types.some(t => t.includes('benign') && !t.includes('pathogenic'));
+        if (isPath && isBenign) return 'Uncertain significance';   // conflicting submissions: uncertain, as ClinVar does
+        if (isPath) return 'Likely pathogenic or pathogenic';
+        if (isBenign) return 'Likely benign or benign';
         for (const sig of sigs) {
             const t = (sig.type || '').toLowerCase();
             if (t.includes('uncertain'))
@@ -1160,8 +1163,11 @@ const DataProcessor = {
     DMS_UNCALIBRATED_LABEL: 'uncalibrated: higher = ? (see assay)',
     DMS_CALIBRATED_LABEL: 'calibrated: blue = normal, red = abnormal',
     // Data provenance: the tool version written to every export header and the sources in canonical order.
-    TOOL_VERSION: '2.3.0',
-    PROVENANCE_SOURCES: ['UniProt', 'EBI variation', 'AlphaFold DB', 'AlphaMissense', 'ProtVar', 'gnomAD', 'MaveDB', 'ClinVar (NCBI)', 'PDBe/SIFTS', 'RCSB', 'AlphaFill'],
+    TOOL_VERSION: '2.3.1',
+    PROVENANCE_SOURCES: ['UniProt', 'EBI variation', 'AlphaFold DB', 'AlphaMissense', 'ProtVar', 'gnomAD', 'MaveDB', 'ClinVar (NCBI)', 'PDBe/SIFTS', 'RCSB', 'AlphaFill',
+                         '3D-Beacons', 'PDBe-KB', 'Open Targets', 'PubChem'],
+    FETCH_TIMEOUT_MS: 30000,        // api.js _timedFetch: a request that has not answered after this long is abandoned and logged
+    STRUCTURE_TIMEOUT_MS: 120000,   // structure files (up to 50 MB)
     _AA1_TO_3: { A: 'Ala', R: 'Arg', N: 'Asn', D: 'Asp', C: 'Cys', Q: 'Gln', E: 'Glu', G: 'Gly', H: 'His', I: 'Ile',
                  L: 'Leu', K: 'Lys', M: 'Met', F: 'Phe', P: 'Pro', S: 'Ser', T: 'Thr', W: 'Trp', Y: 'Tyr', V: 'Val' },
 
@@ -1393,7 +1399,12 @@ const DataProcessor = {
         if (used) entries = (entries || []).filter(e => used.includes(e.source));   // `used`: only the sources whose data is IN the export
         const by = new Map((entries || []).map(e => [e.source, e]));
         const parts = ['# 3D Feature Viewer ' + this.TOOL_VERSION, String(uid || '').toUpperCase()];
-        for (const s of this.PROVENANCE_SOURCES) { const e = by.get(s); if (e && e.version != null && e.version !== '') parts.push(s + ' ' + e.version); }
+        // A source without a published version is still listed, with the date its data was downloaded (2.3.1).
+        for (const s of this.PROVENANCE_SOURCES) {
+            const e = by.get(s); if (!e) continue;
+            if (e.version != null && e.version !== '') parts.push(s + ' ' + e.version);
+            else if (e.retrieved) parts.push(s + ' (no version; retrieved ' + e.retrieved + ')');
+        }
         const dates = (entries || []).map(e => e.retrieved).filter(Boolean).sort();
         if (dates.length) parts.push('retrieved ' + dates[dates.length - 1]);
         // Exactly one line: control characters (a CR/LF in a network-supplied version string) become one space, so CSV readers can
@@ -1403,7 +1414,7 @@ const DataProcessor = {
     /** Sources whose data is present in a CSV export (argument of provenanceHeader): UniProt always; AlphaMissense with AM values;
      *  AlphaFold DB when the exported structure is an AlphaFold-based model; gnomAD with merged counts; MaveDB with a dms_ column. */
     provenanceUsed(hasAm, hasGnomad, hasDms, alphafold) {
-        const u = ['UniProt'];
+        const u = ['UniProt', 'EBI variation'];     // the variant columns come from the EBI Proteins variation API
         if (hasAm) u.push('AlphaMissense');
         if (alphafold) u.push('AlphaFold DB');
         if (hasGnomad) u.push('gnomAD');

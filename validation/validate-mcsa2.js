@@ -1,14 +1,20 @@
 /* ============================================================================
-   M-CSA extended characterization — three analyses on the same enzyme set:
-     1. Baseline comparison: raw AM (no burial normalization) vs PRISM
-     2. Enrichment distribution (percentiles, fraction beating chance)
-     3. Per-protein predictors of success (size, catalytic-site count, flag rate)
-   Run:  node validation/validate-mcsa2.js [N]   (N = target, default 40)
+   S4 (SI): constraint pockets (PRISM) vs M-CSA catalytic residues, on AlphaFold models.
+   Metric (as in the SI): a flagged residue is catalytic-site proximal when its CA lies within 5 A of the CA of an
+   annotated catalytic residue. Per enzyme: precision = proximal flags / flags; expected precision of a random
+   same-sized residue set = proximal residues / all residues (exact); enrichment = precision / expected;
+   one-sided hypergeometric p.
+   Control: the same Gi* clustering on raw mean AlphaMissense (no burial normalization), flagging the SAME NUMBER
+   of residues as PRISM in that enzyme (top-k by p, then Gi*), so a difference is not a flag-count artifact.
+   Also printed for reference: the control at its own q <= 0.10 flag count, the older fraction-pathogenic (>0.564)
+   control, and the recall metric used up to 2.3.0.
+   Run:  node validation/validate-mcsa2.js [N]   (N = target, default 40; frozen data: see snapshot.js)
    ============================================================================ */
 const fs = require('fs');
 const path = require('path');
 const code = fs.readFileSync(path.join(__dirname, '..', 'algorithms.js'), 'utf8');
 let UFVPocket; eval(code.replace('const UFVPocket', 'UFVPocket'));
+const { hyperUpper, fmtP, runHeader, logChoose } = require('./stats.js');
 
 const TARGET = parseInt(process.argv[2]) || 40;
 const Q = 0.10;
@@ -25,7 +31,7 @@ function pdbCA(p) { const o = [], seen = new Set(); for (const l of p.split('\n'
 // ---- Raw-AM baseline: Gi* on raw pathogenic fraction, no burial regression ----
 // This is the control condition — the same spatial clustering applied to raw AM scores
 // rather than LOESS residuals. Measures whether the burial normalization adds any value.
-function computeRawAM(geometry, amMap, sequence) {
+function computeRawAM(geometry, amMap, sequence, signal = 'mean') {
     const AAs = 'ACDEFGHIKLMNPQRSTVWY';
     const AM_PATH = 0.564;
     const WEIGHT_CUTOFF = 13, SIGMA = 5, twoSigma2 = 2 * SIGMA * SIGMA;
@@ -39,10 +45,10 @@ function computeRawAM(geometry, amMap, sequence) {
     for (const g of geometry) {
         const wt = sequence[g.uniPos - 1];
         if (!wt) continue;
-        let cnt = 0, path = 0;
-        for (const m of AAs) { if (m === wt) continue; const sc = amMap.get(`${wt}${g.uniPos}${m}`); if (Number.isFinite(sc)) { cnt++; if (sc > AM_PATH) path++; } }
+        let cnt = 0, path = 0, sum = 0;
+        for (const m of AAs) { if (m === wt) continue; const sc = amMap.get(`${wt}${g.uniPos}${m}`); if (Number.isFinite(sc)) { cnt++; sum += sc; if (sc > AM_PATH) path++; } }
         if (cnt === 0) continue;
-        recs.push({ uniPos: g.uniPos, pf: path / cnt, ca: g.ca });
+        recs.push({ uniPos: g.uniPos, pf: signal === 'frac' ? path / cnt : sum / cnt, ca: g.ca });
     }
     if (recs.length < 12) return { byPos: new Map(), reason: 'too few' };
     const n = recs.length;
@@ -73,7 +79,7 @@ function computeRawAM(geometry, amMap, sequence) {
     cands.forEach((c,k) => { c.q = Math.min(c.p * cands.length / (k+1), 1); });
     for (let k = cands.length-2; k >= 0; k--) cands[k].q = Math.min(cands[k].q, cands[k+1].q);
     const byPos = new Map();
-    cands.forEach(c => byPos.set(c.uniPos, { p: c.p, q: c.q }));
+    cands.forEach(c => byPos.set(c.uniPos, { p: c.p, q: c.q, gi: giObs[c.i] }));
     return { byPos, reason: null };
 }
 
@@ -105,19 +111,35 @@ const recallOf = (flags, gt, caByPos, r=5) => { if (!gt.size) return null; let h
 let rs = 42; const rng = () => { rs|=0; rs=(rs+0x6D2B79F5)|0; let t=Math.imul(rs^(rs>>>15),1|rs); t=(t+Math.imul(t^(t>>>7),61|t))^t; return((t^(t>>>14))>>>0)/4294967296; };
 const expRecall = (k,gt,caByPos,allPos) => { if(!gt.size||!k) return 0; let s=0; for(let d=0;d<100;d++){const pool=allPos.slice();for(let i=0;i<k;i++){const j=i+Math.floor(rng()*(pool.length-i));[pool[i],pool[j]]=[pool[j],pool[i]];}s+=recallOf(pool.slice(0,k),gt,caByPos);} return s/100; };
 const flagsAt = (res, q) => [...res.byPos.entries()].filter(([,v]) => v.q <= q).map(([k]) => k);
+// The k most significant residues (p ascending, then Gi* descending): the flag-count-matched control.
+const topK = (res, k) => [...res.byPos.entries()].sort((a, b) => a[1].p - b[1].p || b[1].gi - a[1].gi).slice(0, k).map(([pos]) => pos);
+// SI metric: precision of flags against the catalytic-proximal set, enrichment over the exact random expectation.
+function precisionStats(flags, proxSet, N) {
+    const k = flags.length, K = proxSet.size;
+    if (!k || !N) return null;
+    const hits = flags.filter(f => proxSet.has(f)).length;
+    const expected = K / N;
+    return { k, hits, precision: hits / k, expected, enr: expected ? (hits / k) / expected : null, p: hyperUpper(hits, N, K, k) };
+}
+// Exact two-sided sign test (ties dropped).
+function signTest(wins, losses) {
+    const n = wins + losses; if (!n) return 1;
+    const m = Math.min(wins, losses); let s = 0;
+    for (let i = 0; i <= m; i++) s += Math.exp(logChoose(n, i) - n * Math.LN2);
+    return Math.min(1, 2 * s);
+}
 
 const pct = (n, d, dec=1) => d ? (n/d*100).toFixed(dec)+'%' : 'n/a';
-const pctile = (arr, p) => { const s = arr.slice().sort((a,b)=>a-b); return s[Math.floor(p*(s.length-1))]; };
+// Linear-interpolation percentile (type 7, as R / numpy default); pctile(a, 0.5) is the usual median.
+const pctile = (arr, p) => { const s = arr.slice().sort((a,b)=>a-b); if (!s.length) return NaN; const h = p*(s.length-1), lo = Math.floor(h); return s[lo] + (h - lo) * ((s[Math.min(lo+1, s.length-1)]) - s[lo]); };
 
 (async () => {
-    console.log(`M-CSA extended characterization — targeting ${TARGET} enzymes\n`);
+    runHeader('S4 (SI): constraint pockets vs M-CSA catalytic residues',
+        [`Structures: AlphaFold DB models; AlphaMissense: AlphaFold DB; catalytic residues: M-CSA API. q <= ${Q}; target ${TARGET} enzymes`]);
     const enzymes = await gatherEnzymes(TARGET);
-    console.log(`\nRunning ${enzymes.length} enzymes…\n`);
+    console.log(`\nRunning ${enzymes.length} enzymes...\n`);
 
-    // per-enzyme results
     const rows = [];
-    let ok = 0;
-
     for (const e of enzymes) {
         try {
             const [amT, pdb] = await Promise.all([
@@ -134,87 +156,86 @@ const pctile = (arr, p) => { const s = arr.slice().sort((a,b)=>a-b); return s[Ma
             const n = geometry.length;
 
             const P = UFVPocket.computePockets(geometry, am, seq, null);
-            const R = computeRawAM(geometry, am, seq);
             if (P.reason) continue;
+            const R = computeRawAM(geometry, am, seq, 'mean');
+            const RF = computeRawAM(geometry, am, seq, 'frac');
 
-            const pf = flagsAt(P, Q), rf = flagsAt(R, Q);
-            const pRecall = recallOf(pf, gt, caByPos);
-            const rRecall = recallOf(rf, gt, caByPos);
-            const pExp = expRecall(pf.length, gt, caByPos, allPos);
-            const rExp = expRecall(rf.length, gt, caByPos, allPos);
-            const pEnr = Number.isFinite(pRecall) ? pRecall / (pExp || 1) : null;
-            const rEnr = Number.isFinite(rRecall) ? rRecall / (rExp || 1) : null;
+            // Catalytic-proximal residues: CA within 5 A of any catalytic CA (the catalytic residues included).
+            const gtCa = [...gt].map(g => caByPos.get(g));
+            const prox = new Set(allPos.filter(pos => gtCa.some(c => dist(caByPos.get(pos), c) <= 5)));
 
-            rows.push({
-                id: e.id, name: e.name, ec: e.ec,
-                n,                          // protein length
-                nCat: gt.size,              // catalytic residue count
-                flagRate: pf.length / n,    // PRISM flag rate
-                prismEnr: pEnr,             // PRISM enrichment
-                rawEnr: rEnr,               // raw-AM enrichment
-                prismRecall: pRecall,
-                rawRecall: rRecall,
-            });
-            ok++;
-            process.stdout.write(`\r  ran ${ok} enzymes…`);
+            const pf = flagsAt(P, Q);
+            const prism = precisionStats(pf, prox, n);
+            const rawK = precisionStats(topK(R, pf.length), prox, n);          // matched flag count (primary control)
+            const rawQ = precisionStats(flagsAt(R, Q), prox, n);               // control at its own q <= Q
+            const fracK = precisionStats(topK(RF, pf.length), prox, n);        // older control signal, matched count
+            // Burial-matched view (what the burial adjustment is for): coordination number = other CAs within 13 A
+            // (the PRISM burial measure); 'core' = top quartile of the protein. Compare the two methods' flags by
+            // how many fall in the core, and by catalytic-site proximity among NON-core residues only.
+            const cn = new Map(allPos.map(a => [a, allPos.filter(b => b !== a && dist(caByPos.get(a), caByPos.get(b)) <= 13).length]));
+            const cnCut = pctile([...cn.values()], 0.75);
+            const isCore = pos => cn.get(pos) >= cnCut;
+            const rk = topK(R, pf.length);
+            const nonCore = allPos.filter(pos => !isCore(pos));
+            const proxNC = new Set(nonCore.filter(pos => prox.has(pos)));
+            const burial = fl => ({ k: fl.length, core: fl.filter(isCore).length,
+                                    nc: precisionStats(fl.filter(pos => !isCore(pos)), proxNC, nonCore.length) });
+            const bP = burial(pf), bR = burial(rk);
+            const rRecall = recallOf(pf, gt, caByPos);
+            const rExp = expRecall(pf.length, gt, caByPos, allPos);
+
+            rows.push({ id: e.id, name: e.name, ec: e.ec, n, nCat: gt.size, nProx: prox.size,
+                        flagRate: pf.length / n, prism, rawK, rawQ, fracK, bP, bR, coreShare: [...cn.values()].filter(v => v >= cnCut).length / n,
+                        recallEnr: Number.isFinite(rRecall) && pf.length ? rRecall / (rExp || 1) : null });
+            process.stdout.write(`\r  ran ${rows.length} enzymes...`);
         } catch (_) { continue; }
     }
     process.stdout.write('\n\n');
 
-    // ---- Analysis 1: Baseline comparison ----
-    const validPrism = rows.filter(r => r.prismEnr != null);
-    const validRaw   = rows.filter(r => r.rawEnr   != null);
-    const prismEnrs  = validPrism.map(r => r.prismEnr);
-    const rawEnrs    = validRaw.map(r => r.rawEnr);
-    const prismBeat  = prismEnrs.filter(e => e > 1).length;
-    const rawBeat    = rawEnrs.filter(e => e > 1).length;
-    console.log('=== 1. BASELINE: PRISM vs Raw AlphaMissense (no burial normalization) ===\n');
-    console.log(`  Enzymes with valid enrichment: PRISM ${validPrism.length}  Raw-AM ${validRaw.length}`);
-    console.log(`  Median enrichment:             PRISM ${pctile(prismEnrs,0.5).toFixed(2)}×   Raw-AM ${pctile(rawEnrs,0.5).toFixed(2)}×`);
-    console.log(`  Mean enrichment:               PRISM ${(prismEnrs.reduce((a,b)=>a+b,0)/prismEnrs.length).toFixed(2)}×   Raw-AM ${(rawEnrs.reduce((a,b)=>a+b,0)/rawEnrs.length).toFixed(2)}×`);
-    console.log(`  Fraction beating chance (>1×): PRISM ${pct(prismBeat,prismEnrs.length)}   Raw-AM ${pct(rawBeat,rawEnrs.length)}`);
-    console.log(`  Verdict: ${pctile(prismEnrs,0.5) > pctile(rawEnrs,0.5) + 0.1 ? 'LOESS normalization HELPS' : Math.abs(pctile(prismEnrs,0.5) - pctile(rawEnrs,0.5)) <= 0.1 ? 'normalization makes little difference' : 'Raw AM is better (unexpected)'}`);
+    const fx = v => (v == null || !Number.isFinite(v)) ? 'NA' : v.toFixed(2);
+    const med = a => a.length ? pctile(a, 0.5) : NaN;
+    const valid = rows.filter(r => r.prism && r.prism.enr != null);
+    const enr = valid.map(r => r.prism.enr);
 
-    // ---- Analysis 2: Enrichment distribution ----
-    console.log('\n=== 2. ENRICHMENT DISTRIBUTION (PRISM, q≤0.10) ===\n');
-    console.log('  Percentiles (enrichment × chance):');
-    for (const p of [10,25,50,75,90]) console.log(`    ${p}th: ${pctile(prismEnrs, p/100).toFixed(2)}×`);
-    const hist = [0,0,0,0,0]; // <0.5, 0.5-1, 1-2, 2-4, >4
-    prismEnrs.forEach(e => { if(e<0.5) hist[0]++; else if(e<1) hist[1]++; else if(e<2) hist[2]++; else if(e<4) hist[3]++; else hist[4]++; });
-    console.log('\n  Distribution of per-enzyme enrichment:');
-    const labels = ['<0.5× (harmful)', '0.5–1× (below chance)', '1–2× (weak)', '2–4× (moderate)', '>4× (strong)'];
-    hist.forEach((n,i) => console.log(`    ${labels[i].padEnd(24)}: ${'█'.repeat(n)} ${n} (${pct(n,prismEnrs.length)})`));
-    console.log(`\n  Fraction with >1× (beats chance): ${pct(prismBeat,prismEnrs.length)}`);
-    console.log(`  Fraction with >2×: ${pct(prismEnrs.filter(e=>e>2).length,prismEnrs.length)}`);
+    // ---- per-enzyme table ----
+    console.log('Per-enzyme (enrichment = precision / random expectation; p = one-sided hypergeometric)');
+    console.log(['uniprot', 'enzyme', 'len', 'catalytic', 'proximal', 'flags', 'flag_rate', 'prism_hits', 'prism_precision',
+                 'expected', 'prism_enr', 'prism_p', 'rawAM_matched_hits', 'rawAM_matched_enr', 'rawAM_q10_flags', 'rawAM_q10_enr'].join('\t'));
+    rows.forEach(r => console.log([r.id, (r.name || '').slice(0, 40), r.n, r.nCat, r.nProx, r.prism ? r.prism.k : 0,
+        (r.flagRate * 100).toFixed(1) + '%', r.prism ? r.prism.hits : 0, fx(r.prism?.precision), fx(r.prism?.expected || r.nProx / r.n),
+        fx(r.prism?.enr), r.prism ? fmtP(r.prism.p) : 'NA', r.rawK ? r.rawK.hits : 'NA', fx(r.rawK?.enr),
+        r.rawQ ? r.rawQ.k : 0, fx(r.rawQ?.enr)].join('\t')));
 
-    // ---- Analysis 3: Predictors of success ----
-    console.log('\n=== 3. PREDICTORS OF SUCCESS ===\n');
-    // split by median protein length
-    const medLen = pctile(rows.map(r=>r.n), 0.5);
-    const short = rows.filter(r => r.n <= medLen && r.prismEnr != null);
-    const long  = rows.filter(r => r.n >  medLen && r.prismEnr != null);
-    const medEnr = arr => pctile(arr.map(r=>r.prismEnr), 0.5).toFixed(2);
-    console.log(`  Protein length split at median (${medLen} residues):`);
-    console.log(`    Short (≤${medLen}): n=${short.length}, median enrichment ${medEnr(short)}×`);
-    console.log(`    Long  (>${medLen}): n=${long.length},  median enrichment ${medEnr(long)}×`);
-    // split by catalytic site count
-    const fewCat = rows.filter(r => r.nCat <= 3 && r.prismEnr != null);
-    const manyCat = rows.filter(r => r.nCat > 3 && r.prismEnr != null);
-    console.log(`\n  Catalytic site count split at 3:`);
-    console.log(`    Few  (≤3): n=${fewCat.length}, median enrichment ${fewCat.length?medEnr(fewCat):'n/a'}×`);
-    console.log(`    Many (>3): n=${manyCat.length}, median enrichment ${manyCat.length?medEnr(manyCat):'n/a'}×`);
-    // flag rate correlation (split at median flag rate)
-    const medFlag = pctile(rows.map(r=>r.flagRate), 0.5);
-    const lowFlag  = rows.filter(r => r.flagRate <= medFlag && r.prismEnr != null);
-    const highFlag = rows.filter(r => r.flagRate >  medFlag && r.prismEnr != null);
-    console.log(`\n  Flag-rate split at median (${(medFlag*100).toFixed(0)}%):`);
-    console.log(`    Low flag rate:  n=${lowFlag.length}, median enrichment ${lowFlag.length?medEnr(lowFlag):'n/a'}×`);
-    console.log(`    High flag rate: n=${highFlag.length}, median enrichment ${highFlag.length?medEnr(highFlag):'n/a'}×`);
+    // ---- summary ----
+    console.log(`\n=== Summary (${rows.length} enzymes run; ${valid.length} with >= 1 PRISM flag) ===`);
+    console.log(`  PRISM median enrichment ${fx(med(enr))}x (IQR ${fx(pctile(enr, 0.25))}-${fx(pctile(enr, 0.75))}); ` +
+        `> chance in ${pct(enr.filter(e => e > 1).length, enr.length)}; nominal p < 0.05 in ${pct(valid.filter(r => r.prism.p < 0.05).length, valid.length)}`);
+    console.log(`  Median flag rate ${fx(med(rows.map(r => r.flagRate * 100)))}%; median precision ${fx(med(valid.map(r => r.prism.precision)))} vs expected ${fx(med(valid.map(r => r.prism.expected)))}`);
+    const pair = valid.filter(r => r.rawK && r.rawK.enr != null);
+    const wins = pair.filter(r => r.prism.hits > r.rawK.hits).length, losses = pair.filter(r => r.prism.hits < r.rawK.hits).length;
+    console.log(`  Raw mean-AM control, SAME flag count: median enrichment ${fx(med(pair.map(r => r.rawK.enr)))}x; ` +
+        `PRISM more proximal flags in ${wins}, fewer in ${losses}, tied ${pair.length - wins - losses} (exact sign test p = ${fmtP(signTest(wins, losses))})`);
+    const rq = rows.filter(r => r.rawQ && r.rawQ.enr != null);
+    console.log(`  Raw mean-AM control at its own q <= ${Q} (reference): median ${fx(med(rq.map(r => r.rawQ.enr)))}x, ` +
+        `median flag rate ${fx(med(rows.map(r => (r.rawQ ? r.rawQ.k : 0) / r.n * 100)))}%`);
+    const fk = valid.filter(r => r.fracK && r.fracK.enr != null);
+    console.log(`  Raw fraction-pathogenic (>0.564) control, same flag count (reference, used up to 2.3.0): median ${fx(med(fk.map(r => r.fracK.enr)))}x`);
+    const re = rows.map(r => r.recallEnr).filter(v => v != null);
+    console.log(`  Recall metric used up to 2.3.0 (reference): median enrichment ${fx(med(re))}x, > chance in ${pct(re.filter(v => v > 1).length, re.length)}`);
 
-    // top 5 and bottom 5
-    const sorted = rows.filter(r=>r.prismEnr!=null).sort((a,b)=>b.prismEnr-a.prismEnr);
-    console.log('\n  Best 5:');
-    sorted.slice(0,5).forEach(r=>console.log(`    ${r.id} ${r.name.slice(0,30).padEnd(30)} n=${r.n} cat=${r.nCat} flag=${pct(r.flagRate,1,0)} enr=${r.prismEnr.toFixed(2)}× vs raw=${r.rawEnr?.toFixed(2)||'?'}×`));
-    console.log('  Worst 5:');
-    sorted.slice(-5).reverse().forEach(r=>console.log(`    ${r.id} ${r.name.slice(0,30).padEnd(30)} n=${r.n} cat=${r.nCat} flag=${pct(r.flagRate,1,0)} enr=${r.prismEnr.toFixed(2)}× vs raw=${r.rawEnr?.toFixed(2)||'?'}×`));
+    // ---- burial-matched comparison (same flag count; core = top-quartile coordination number, CA within 13 A) ----
+    const bm = valid.filter(r => r.bP && r.bR && r.bP.k);
+    const coreP = bm.map(r => r.bP.core / r.bP.k), coreR = bm.map(r => r.bR.core / r.bR.k);
+    const lessCore = bm.filter(r => r.bP.core < r.bR.core).length, moreCore = bm.filter(r => r.bP.core > r.bR.core).length;
+    console.log(`\n=== Burial-matched comparison (${bm.length} enzymes; core = top-quartile coordination number, median core share ${fx(med(bm.map(r => r.coreShare * 100)))}% of residues) ===`);
+    console.log(`  Flags in the core: PRISM median ${fx(med(coreP) * 100)}%, raw mean-AM ${fx(med(coreR) * 100)}%; ` +
+        `PRISM fewer core flags in ${lessCore}, more in ${moreCore}, tied ${bm.length - lessCore - moreCore} (exact sign test p = ${fmtP(signTest(lessCore, moreCore))})`);
+    const nc = bm.filter(r => r.bP.nc && r.bR.nc && r.bP.nc.enr != null && r.bR.nc.enr != null);
+    const ncW = nc.filter(r => r.bP.nc.hits > r.bR.nc.hits).length, ncL = nc.filter(r => r.bP.nc.hits < r.bR.nc.hits).length;
+    console.log(`  Non-core residues only (${nc.length} enzymes with non-core flags from both): catalytic-proximal enrichment PRISM median ${fx(med(nc.map(r => r.bP.nc.enr)))}x, ` +
+        `raw ${fx(med(nc.map(r => r.bR.nc.enr)))}x; PRISM more non-core proximal flags in ${ncW}, fewer in ${ncL}, tied ${nc.length - ncW - ncL} (sign test p = ${fmtP(signTest(ncW, ncL))})`);
+    console.log(`  Non-core proximal flags, total: PRISM ${nc.reduce((s, r) => s + r.bP.nc.hits, 0)}, raw ${nc.reduce((s, r) => s + r.bR.nc.hits, 0)}`);
+    console.log('\nPer-enzyme burial table (same flag count)');
+    console.log(['uniprot', 'flags', 'core_share', 'prism_core_flags', 'raw_core_flags', 'prism_noncore_prox', 'raw_noncore_prox'].join('\t'));
+    bm.forEach(r => console.log([r.id, r.bP.k, fx(r.coreShare), r.bP.core, r.bR.core, r.bP.nc ? r.bP.nc.hits : 0, r.bR.nc ? r.bR.nc.hits : 0].join('\t')));
 })();

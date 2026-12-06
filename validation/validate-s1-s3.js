@@ -30,9 +30,11 @@ const fs = require('fs'), path = require('path');
 const dpCode = fs.readFileSync(path.join(__dirname, '..', 'data.js'), 'utf8');
 let DataProcessor; eval(dpCode.replace('const DataProcessor', 'DataProcessor'));
 
+const S1_INCLUDE_PREDICTED = process.argv.includes('--include-predicted');   // S1 case set: clinical pathogenic only by default
 // Load UFVAnalysis (for computeHotspots and computeResidueBurden)
 const anCode = fs.readFileSync(path.join(__dirname, '..', 'analysis.js'), 'utf8');
 let UFVAnalysis; eval(anCode.replace('const UFVAnalysis', 'UFVAnalysis'));
+const { runHeader, fmtP } = require('./stats.js');
 
 async function txt(u) { const r = await fetch(u); if (!r.ok) throw new Error(u + ' -> ' + r.status); return r.text(); }
 async function jsn(u) { const r = await fetch(u, { headers: { Accept: 'application/json' } }); if (!r.ok) throw new Error(u + ' -> ' + r.status); return r.json(); }
@@ -83,17 +85,19 @@ async function validateS1(id, label) {
     const caByResi = new Map(cas.map(a => [a.resi, a]));
 
     // Run S1 hotspot algorithm
-    const hotspots = UFVAnalysis.computeHotspots(viewer, variants, AF_STRUCTURE);
+    // 2.3.1: hotspot cases are clinical (likely) pathogenic only unless --include-predicted; the evaluation pool below uses
+    // the SAME case set (a predicted-deleterious variant has no ClinVar stars and would only dilute the pool at 0 stars).
+    const hotspots = UFVAnalysis.computeHotspots(viewer, variants, AF_STRUCTURE, 8, [], { includePredicted: S1_INCLUDE_PREDICTED });
     const hotPos = hotspots.merged;  // Map<uniPos, tier>
 
-    if (!hotPos || hotPos.size === 0) { console.log('  No hotspots detected (too few classified variants)'); return; }
+    if (!hotPos || hotPos.size === 0) { console.log('  No hotspots detected (too few classified variants)'); return { protein: label.split(' ')[0] }; }
 
     // Classify positions by star rating and hotspot status
     const pathPositions = new Map(); // uniPos -> {maxStars, inHotspot}
     variants.forEach(v => {
         if (!caByResi.has(v.position)) return;
         const stars = maxStars(v);
-        const isPat = /pathogenic|deleterious/i.test(v.consequence || '');
+        const isPat = UFVAnalysis.hotspotCaseRe(S1_INCLUDE_PREDICTED).test(v.consequence || '');
         if (!isPat) return;
         const ex = pathPositions.get(v.position);
         if (!ex || stars > ex.stars) pathPositions.set(v.position, { stars, inHotspot: hotPos.has(v.position) });
@@ -112,16 +116,20 @@ async function validateS1(id, label) {
 
     console.log(`  Pathogenic positions in model: ${all.length} | in hotspot: ${inHot.length} | not in hotspot: ${notHot.length}`);
     console.log(`  Hotspot tiers: ${[...new Set([...hotPos.values()])].join(', ')}`);
+    const out = { protein: label.split(' ')[0], id, all: all.length, inHot: inHot.length };
     for (const [k, what] of [[2, '≥2★ (multiple submitters / expert panel / guideline)'], [3, '≥3★ (expert panel / guideline)']]) {
         const n = arr => arr.filter(p => p.stars >= k).length;
         console.log(`  ${what}: HOTSPOT ${pct(n(inHot), inHot.length)} (${n(inHot)}) | NON-HOTSPOT ${pct(n(notHot), notHot.length)} | ALL ${pct(n(all), all.length)} (${n(all)})`);
         console.log(`    Enrichment of ${k === 2 ? '≥2★' : '≥3★'} at hotspot vs overall: ${(frac(inHot, k) / (frac(all, k) || 1e-9)).toFixed(2)}×   (max possible ${(1 / (frac(all, k) || 1e-9)).toFixed(2)}×; one-sided hypergeometric p = ${hyperP(n(inHot), inHot.length, n(all), all.length).toPrecision(2)})`);
+        out['s' + k] = { hot: n(inHot), all: n(all), enr: frac(inHot, k) / (frac(all, k) || 1e-9), p: hyperP(n(inHot), inHot.length, n(all), all.length) };
     }
 
     // Also check 0★ positions (no assertion criteria) — should be LESS represented in hotspots
     const star0Hot = inHot.filter(p => p.stars === 0).length / (inHot.length || 1);
     const star0All = all.filter(p => p.stars === 0).length / (all.length || 1);
     console.log(`  Low-evidence (0★) fraction in hotspots: ${(star0Hot*100).toFixed(1)}%  vs overall: ${(star0All*100).toFixed(1)}%  → hotspots ${star0Hot < star0All ? 'deplete' : 'do NOT deplete'} low-evidence variants`);
+    out.star0Hot = star0Hot; out.star0All = star0All;
+    return out;
 }
 
 // ================================================================
@@ -224,12 +232,19 @@ async function validateS3(id, label, maveUrn, maveLabel, maveOffset = 0) {
 }
 
 (async () => {
-    console.log('=== S1: Pathogenic-variant enrichment hotspot validation ===');
-    await validateS1('P04637', 'TP53 (disease mutations, DNA-binding domain)');
-    await validateS1('P01116', 'KRAS (cancer driver, G12 hotspot)');
-    await validateS1('P38398', 'BRCA1 (hereditary breast cancer)');
+    runHeader('S1 (SI): pathogenic-variant enrichment hotspots vs ClinVar review status',
+        ['Cases: ' + (S1_INCLUDE_PREDICTED ? 'clinical pathogenic + predicted deleterious (--include-predicted)' : 'clinical pathogenic only (2.3.1 default)'),
+         'Variants: EBI Proteins variation API; structure: AlphaFold DB; review status: NCBI ClinVar']);
+    const s1 = [];
+    s1.push(await validateS1('P04637', 'TP53 (disease mutations, DNA-binding domain)'));
+    s1.push(await validateS1('P01116', 'KRAS (cancer driver, G12 hotspot)'));
+    s1.push(await validateS1('P38398', 'BRCA1 (hereditary breast cancer)'));
+    console.log('\nS1 summary (p = one-sided hypergeometric)');
+    console.log('protein\tpathogenic_pos\tin_hotspot\t>=2star_hot/all\tenr_2star\tp_2star\t>=3star_hot/all\tenr_3star\tp_3star\t0star_hot\t0star_all');
+    s1.forEach(r => console.log(!r || !r.s2 ? `${r ? r.protein : '?'}\tno hotspots` : [r.protein, r.all, r.inHot, `${r.s2.hot}/${r.s2.all}`, r.s2.enr.toFixed(2), fmtP(r.s2.p),
+        `${r.s3.hot}/${r.s3.all}`, r.s3.enr.toFixed(2), fmtP(r.s3.p), (r.star0Hot * 100).toFixed(1) + '%', (r.star0All * 100).toFixed(1) + '%'].join('\t')));
 
-    console.log('\n\n=== S3: Mutation/phenotype burden validation vs DMS ===');
+    console.log('\n\n=== S3 quick check (BRCA1 exon 2 only; the SI S2 numbers come from validate-s3-full.js) ===');
     // TP53 Giacomelli 2018 nutlin selection (negative score = deleterious to p53 function)
     await validateS3('P04637', 'TP53', 'urn:mavedb:00000068-b-1', 'Giacomelli 2018 nutlin-3', 0);
     // BRCA1 SGE Exon 2 (covers residues in RING domain, offset ~2 for construct start)

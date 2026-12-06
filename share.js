@@ -147,6 +147,10 @@ const UFVShare = (() => {
         const mv = hasOwn(d, 'mavedb') ? d.mavedb : null;
         if (mv !== null && (typeof mv !== 'string' || mv.length > 64 || !RE_URN.test(mv))) fail('mavedb', 'must be null or a MaveDB score-set URN');
         out.mavedb = mv;
+        // Optional (schema v1 addendum): hotspots also count predicted-deleterious variants. Written only when true.
+        const hp = get('hotspotPred');
+        if (hp !== undefined && hp !== null && typeof hp !== 'boolean') fail('hotspotPred', 'must be true or false');
+        if (hp === true) out.hotspotPred = true;
         return out;
     }
 

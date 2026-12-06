@@ -1,0 +1,50 @@
+name: Tests
+
+# Runs the JavaScript tests (extension), the Python tests (PyMOL / VMD shared core) and the JS <-> Python parity check.
+# The tests use recorded fixtures; the few that need the network skip themselves when it is unreachable.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      UFV_NO_CACHE: "1"          # never read or write a ~/.ufv_cache on the runner
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: JavaScript tests
+        shell: bash
+        run: |
+          set -e
+          for f in tests/js/*.test.js; do
+            echo "== $f"
+            node "$f"
+          done
+
+      - name: Python tests
+        run: python -m unittest discover -s tests/py -v
+
+      - name: JS / Python parity
+        run: python tests/parity/check_parity.py
+
+      - name: Tcl sources are ASCII (VMD reads them as iso8859-1)
+        shell: bash
+        run: |
+          if LC_ALL=C grep -n '[^[:print:][:space:]]' plugins/vmd/*.tcl; then
+            echo "non-ASCII byte in a Tcl source"; exit 1
+          fi

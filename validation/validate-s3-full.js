@@ -4,12 +4,14 @@
    exon scoresets, 2 replicates each) for proper coverage, and re-runs TP53
    (Giacomelli 2018, whole-protein). Each scoreset is centred on its own median to
    align scales before pooling per-position medians. Burden-positive positions are
-   tested for larger experimental |effect| than other variant-containing positions.
-   Run:  node validation/validate-s3-full.js
+   tested for larger experimental |effect| than other variant-containing positions (the SI comparator):
+   fraction in the strongest-effect quintile, enrichment and a one-sided Fisher exact p-value.
+   Run:  node validation/validate-s3-full.js   (frozen data: see snapshot.js)
    ============================================================================ */
 const fs = require('fs'), path = require('path');
 const dpCode = fs.readFileSync(path.join(__dirname, '..', 'data.js'), 'utf8');
 let DataProcessor; eval(dpCode.replace('const DataProcessor', 'DataProcessor'));
+const { fisherGreater, fmtP, runHeader } = require('./stats.js');
 const anCode = fs.readFileSync(path.join(__dirname, '..', 'analysis.js'), 'utf8');
 let UFVAnalysis; eval(anCode.replace('const UFVAnalysis', 'UFVAnalysis'));
 
@@ -69,29 +71,47 @@ async function runS3(id, label, urns, maveLabel) {
     const dms = await aggregateDms(urns);
     if (burden.size === 0) { console.log('  no burden-positive residues'); return; }
 
-    const burdenScores = [], nonScores = [];
-    dms.forEach((score, pos) => { (burden.has(pos) ? burdenScores : nonScores).push(score); });
-    const pct = (n, d) => d ? (n / d * 100).toFixed(1) + '%' : 'n/a';
-    console.log(`  Burden-positive positions: ${burden.size} | with DMS coverage: ${burdenScores.length} | non-burden w/ DMS: ${nonScores.length}`);
+    // Comparator (as in the SI): OTHER variant-containing positions with DMS coverage. The wider set "all other
+    // DMS-covered positions" (the comparator up to 2.3.0) is printed second, for reference.
+    const varPos = new Set(variants.map(v => v.position));
+    const burdenScores = [], nonVar = [], nonAll = [];
+    dms.forEach((score, pos) => {
+        if (burden.has(pos)) burdenScores.push(score);
+        else { nonAll.push(score); if (varPos.has(pos)) nonVar.push(score); }
+    });
+    console.log(`  Burden-positive positions: ${burden.size} | with DMS coverage: ${burdenScores.length}` +
+        ` | other variant-containing w/ DMS: ${nonVar.length} | all other w/ DMS: ${nonAll.length}`);
     if (burdenScores.length === 0) { console.log('  no overlap between burden positions and DMS coverage'); return; }
 
-    // Direction-agnostic effect: |score − neutral|, neutral = pooled median.
+    // Direction-agnostic effect: |score - neutral|, neutral = pooled median; "strong" = top 20% (quintile) of all
+    // DMS-covered positions.
     const all = [...dms.values()];
     const neutral = median(all);
     const eff = arr => arr.map(s => Math.abs(s - neutral));
-    const effB = eff(burdenScores), effN = eff(nonScores);
-    console.log(`  DMS |effect| from neutral (median): burden+ ${median(effB).toFixed(3)}   non-burden ${median(effN).toFixed(3)}  → burden+ ${median(effB) > median(effN) ? 'LARGER (expected)' : 'not larger'}`);
     const sortedAbs = all.map(s => Math.abs(s - neutral)).sort((a, b) => b - a);
     const top20 = sortedAbs[Math.floor(0.20 * sortedAbs.length)];
-    const fB = effB.filter(e => e >= top20).length / effB.length;
-    const fN = effN.filter(e => e >= top20).length / effN.length;
-    console.log(`  Fraction in top-20% strongest DMS effect: burden+ ${pct(effB.filter(e=>e>=top20).length,effB.length)}   non-burden ${pct(effN.filter(e=>e>=top20).length,effN.length)}`);
-    console.log(`  Enrichment of strong-effect DMS at burden+ positions: ${(fB / (fN || 1e-9)).toFixed(2)}×`);
+    const effB = eff(burdenScores), kB = effB.filter(e => e >= top20).length;
+    const row = (name, effN) => {
+        const kN = effN.filter(e => e >= top20).length;
+        const fB = kB / effB.length, fN = kN / effN.length;
+        const p = fisherGreater(kB, effB.length, kN, effN.length);
+        console.log(`  ${name.padEnd(34)} burden+ ${kB}/${effB.length} (${(fB * 100).toFixed(1)}%)  vs  ${kN}/${effN.length}` +
+            ` (${(fN * 100).toFixed(1)}%)  enrichment ${(fB / (fN || 1e-9)).toFixed(2)}x  Fisher one-sided p = ${fmtP(p)}`);
+        return { kN, nN: effN.length, enrichment: fB / (fN || 1e-9), p };
+    };
+    console.log(`  Median |effect|: burden+ ${median(effB).toFixed(3)} | other variant-containing ${median(eff(nonVar)).toFixed(3)}`);
+    console.log('  Strongest-effect quintile:');
+    const r = row('vs other variant-containing (SI)', eff(nonVar));
+    row('vs all other DMS-covered', eff(nonAll));
+    return { protein: label, burden: burden.size, covered: effB.length, kB, ...r };
 }
 
 (async () => {
     const brca1 = 'abcdefghijklmnopqrstuvwxyz'.split('').map(L => `urn:mavedb:00000097-${L}-1`);
-    console.log('=== S3 full deep-mutational-scanning validation ===');
-    await runS3('P04637', 'TP53', ['urn:mavedb:00000068-b-1'], 'Giacomelli 2018 nutlin, whole protein');
-    await runS3('P38398', 'BRCA1', brca1, 'Findlay 2018 SGE, all 13 exons');
+    runHeader('S2 (SI): mutation/phenotype burden vs deep mutational scanning', ['Protein data: EBI Proteins variation API; DMS: MaveDB']);
+    const rows = [await runS3('P04637', 'TP53', ['urn:mavedb:00000068-b-1'], 'Giacomelli 2018 nutlin, whole protein'),
+                  await runS3('P38398', 'BRCA1', brca1, 'Findlay 2018 SGE, all 13 exons')].filter(Boolean);
+    console.log('\nSummary (comparator: other variant-containing positions with DMS coverage)');
+    console.log('protein\tburden+\tcovered\tburden+ top20%\tother top20%\tenrichment\tp_Fisher');
+    rows.forEach(r => console.log(`${r.protein}\t${r.burden}\t${r.covered}\t${r.kB}\t${r.kN}/${r.nN}\t${r.enrichment.toFixed(2)}\t${fmtP(r.p)}`));
 })();

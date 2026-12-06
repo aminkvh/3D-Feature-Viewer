@@ -2874,3 +2874,11 @@ input.ufv-lig-eye[type="checkbox"]:checked::after {
     line-height: 14px;
     cursor: help;
 }
+
+/* Variant label whose call is a clinical classification (ClinVar / UniProt curation), not only a prediction */
+.ufv-clin { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.ufv-cons-note { font-size: 10px; color: var(--ufv-text-secondary); margin: 4px 2px 2px; line-height: 1.35; }
+/* Unreachable data sources (modal.js showSourceFailures) */
+.ufv-source-banner { display: flex; align-items: center; gap: 8px; padding: 6px 14px; font-size: 12px; line-height: 1.35; color: #8a4b00; background: #fff4e0; border-bottom: 1px solid #f0c987; }
+
+.ufv-source-banner #ufv-source-text { flex: 1; }

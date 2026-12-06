@@ -367,6 +367,20 @@ def _release_unknown(url):
 
 
 def _http_get(url, timeout=60):
+    hit = _replayed("GET", url)
+    if hit is not None:
+        return hit
+    try:
+        data = _http_get_net(url, timeout)
+    except Exception as exc:
+        if getattr(exc, "code", None) == 404:
+            _journal("GET", url, None, status=404)
+        raise
+    _journal("GET", url, data)
+    return data
+
+
+def _http_get_net(url, timeout=60):
     if _OFFLINE:
         raise OSError("offline (UFV_OFFLINE=1)")
     ureq = _urlreq()
@@ -460,6 +474,26 @@ def _url_lock(url):
 
 
 def _fetch_bytes(url, cache=False, refresh=False, validate=None, cache_404=None):
+    """_fetch_bytes_impl with the data-bundle layer: a loaded bundle answers first (ufv_data load); every response
+    returned (network or disk cache) is journalled so ufv_data save can write it."""
+    if _REPLAY["map"]:
+        e = _REPLAY["map"].get("GET " + url)
+        if e is not None:
+            _journal("GET", url, e["raw"], status=e.get("status", 200), date=e.get("date"))
+            return cache_404 if e.get("status", 200) == 404 else e["raw"]     # a recorded 404 is the same answer as before
+        if _REPLAY["offline"]:
+            _note_fail(url, OSError("not in the data bundle %s (offline)" % _REPLAY["file"]))
+            return None
+    raw = _fetch_bytes_impl(url, cache, refresh, validate, cache_404)
+    if raw is not None:
+        if cache_404 is not None and raw is cache_404:
+            _journal("GET", url, None, status=404)
+        else:
+            _journal("GET", url, raw, date=_prov_date(url) if cache else None)
+    return raw
+
+
+def _fetch_bytes_impl(url, cache=False, refresh=False, validate=None, cache_404=None):
     """GET `url` -> bytes or None. With `cache`, serve from / store to the disk cache; concurrent
     requests for the same URL wait for the first (so e.g. the UniProt entry JSON that both
     fetch_annotations and list_structures need is downloaded once). `validate(bytes)` must not raise
@@ -469,8 +503,10 @@ def _fetch_bytes(url, cache=False, refresh=False, validate=None, cache_404=None)
     if not cache:
         try:
             return _http_get(url)
-        except Exception:
-            return _cache_read(url, stale=True)    # network down: a recorded copy, if any (never written here)
+        except Exception as exc:
+            old = _cache_read(url, stale=True)     # network down: a recorded copy, if any (never written here)
+            _note_fail(url, exc, stale=old is not None)
+            return old
     with _url_lock(url):
         if not refresh:
             for u, raw in list(_RECENT):
@@ -492,7 +528,9 @@ def _fetch_bytes(url, cache=False, refresh=False, validate=None, cache_404=None)
             if cache_404 is not None and getattr(exc, "code", None) == 404:
                 _cache_write(url, cache_404)
                 return cache_404
-            return _cache_read(url, stale=True)    # network down: serve an expired copy rather than nothing
+            old = _cache_read(url, stale=True)     # network down: serve an expired copy rather than nothing
+            _note_fail(url, exc, stale=old is not None)
+            return old
         try:
             if validate:
                 validate(raw)
@@ -510,6 +548,7 @@ def _fetch_bytes(url, cache=False, refresh=False, validate=None, cache_404=None)
 
 
 _FETCH_BYTES_REAL = _fetch_bytes      # (tests substitute _fetch_bytes with recorded responses)
+_HTTP_GET_REAL = _http_get
 
 
 def _get_json_raw(url, cache=True, refresh=False):
@@ -722,16 +761,24 @@ def _group_ptm_colors(ptms):
     return groups
 
 
+def _has_clinical_call(v):
+    """The variant carries a clinical classification (pathogenic / benign / uncertain significance from ClinVar or
+    UniProt curation), as opposed to only a computational prediction. data.js _hasClinicalCall."""
+    return any(re.search(r"pathogenic|benign|uncertain", (s.get("type") or ""), re.I)
+               for s in v.get("clinicalSignificances") or [])
+
+
 def _classify_consequence(v):
     sigs = v.get("clinicalSignificances") or []
-    for s in sigs:
-        t = (s.get("type") or "").lower()
-        if "pathogenic" in t and "benign" not in t and "uncertain" not in t:
-            return "Likely pathogenic or pathogenic"
-    for s in sigs:
-        t = (s.get("type") or "").lower()
-        if "benign" in t and "pathogenic" not in t:
-            return "Likely benign or benign"
+    types = [(s.get("type") or "").lower() for s in sigs]
+    is_path = any("pathogenic" in t and "benign" not in t and "uncertain" not in t and "conflicting" not in t for t in types)
+    is_benign = any("benign" in t and "pathogenic" not in t for t in types)
+    if is_path and is_benign:            # conflicting submissions (pathogenic and benign): uncertain, as ClinVar does
+        return "Uncertain significance"
+    if is_path:
+        return "Likely pathogenic or pathogenic"
+    if is_benign:
+        return "Likely benign or benign"
     for s in sigs:
         if "uncertain" in (s.get("type") or "").lower():
             return "Uncertain significance"
@@ -871,6 +918,7 @@ def _extract_variants(variation, am_map):
             "mutant": f.get("alternativeSequence"),
             "consequence": cons,
             "consequenceColor": CONSEQUENCE_COLORS.get(cons, "#9e9e9e"),
+            "clinical": _has_clinical_call(f),
             "provenance": prov,
             "provenanceColor": PROVENANCE_COLORS.get(prov, "#26c6da"),
             "reviewed": prov == "UniProt reviewed",
@@ -919,10 +967,13 @@ class _GnomadHttp(Exception):
 
 def _gnomad_post(payload):
     """POST the GraphQL body -> parsed JSON; raises _GnomadHttp on an HTTP error status, OSError on network trouble."""
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    hit = _replayed("POST", GNOMAD_URL, body)
+    if hit is not None:
+        return json.loads(hit.decode("utf-8"))
     if _OFFLINE:
         raise OSError("offline (UFV_OFFLINE=1)")
     ureq = _urlreq()
-    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     req = ureq.Request(GNOMAD_URL, data=body, headers={
         "User-Agent": _USER_AGENT, "Content-Type": "application/json", "Accept": "application/json"})
     try:
@@ -933,7 +984,10 @@ def _gnomad_post(payload):
                 raise
             r = ureq.urlopen(req, timeout=60, context=_ssl_fallback_context())
         with r:
-            return json.loads(r.read().decode("utf-8"))
+            raw = r.read()
+        out = json.loads(raw.decode("utf-8"))
+        _journal("POST", GNOMAD_URL, raw, body=body)
+        return out
     except ureq.HTTPError as exc:
         raise _GnomadHttp(exc.code)
 
@@ -1095,16 +1149,21 @@ def provenance(uid):
 
 
 def provenance_header_text(uid, entries, used=None):
-    """data.js provenanceHeader: '# 3D Feature Viewer <ver> | <uid> | <Source version> ... | retrieved <latest date>'. Only sources with
-    a version, in PROVENANCE_SOURCES order; the date is the latest `retrieved` among ALL entries (none: no date part)."""
+    """data.js provenanceHeader: '# 3D Feature Viewer <ver> | <uid> | <Source version> ... | retrieved <latest date>'. Sources in
+    PROVENANCE_SOURCES order; one without a version reads '<Source> (no version; retrieved <date>)'; the last part is the latest
+    `retrieved` among ALL entries (none: no date part)."""
     if used is not None:                            # `used`: only the sources whose data is IN the export
         entries = [e for e in (entries or []) if e["source"] in used]
     by = {e["source"]: e for e in (entries or [])}
     parts = ["# 3D Feature Viewer " + TOOL_VERSION, str(uid or "").upper()]
-    for s in PROVENANCE_SOURCES:
+    for s in PROVENANCE_SOURCES:         # a source without a published version is listed with its download date (2.3.1)
         e = by.get(s)
-        if e and e.get("version") not in (None, ""):
+        if not e:
+            continue
+        if e.get("version") not in (None, ""):
             parts.append("%s %s" % (s, e["version"]))
+        elif e.get("retrieved"):
+            parts.append("%s (no version; retrieved %s)" % (s, e["retrieved"]))
     dates = sorted(e["retrieved"] for e in (entries or []) if e.get("retrieved"))
     if dates:
         parts.append("retrieved " + dates[-1])
@@ -1120,7 +1179,7 @@ def provenance_header(uid, used=None):
 def provenance_used(has_am, has_gnomad, has_dms, alphafold):
     """data.js provenanceUsed: the sources whose data is present in a CSV export (UniProt always; AlphaMissense with AM values;
     AlphaFold DB for an AlphaFold-based model; gnomAD with merged counts; MaveDB with a dms_ column)."""
-    u = ["UniProt"]
+    u = ["UniProt", "EBI variation"]     # the variant columns come from the EBI Proteins variation API
     if has_am:
         u.append("AlphaMissense")
     if alphafold:
@@ -1180,7 +1239,11 @@ def _uniprot_release(url):
 
 
 def _prov_date(url):
-    """Local date the (possibly disk-cached) body of `url` was downloaded: the cache file's mtime, else today."""
+    """Local date the body of `url` was downloaded: from a loaded data bundle, the date recorded in it; else the disk-cache
+    file's mtime; else today."""
+    e = _REPLAY["map"].get("GET " + url) if _REPLAY["map"] else None
+    if e is not None and e.get("date"):
+        return e["date"]
     try:
         if _DISK_CACHE_ON:
             return time.strftime("%Y-%m-%d", time.localtime(os.path.getmtime(_cache_file(url))))
@@ -1216,7 +1279,314 @@ def _prov_source_for_url(url):
         return "RCSB", None
     if url.startswith("https://alphafill.eu/"):
         return "AlphaFill", None
+    m = re.match(r"https://www\.ebi\.ac\.uk/pdbe/pdbe-kb/3dbeacons/api/uniprot/summary/" + _RE_PROV_ACC, url)
+    if m:
+        return "3D-Beacons", m.group(1)
+    m = re.match(r"https://www\.ebi\.ac\.uk/pdbe/graph-api/uniprot/[a-z_]+/" + _RE_PROV_ACC, url)
+    if m:
+        return "PDBe-KB", m.group(1)
+    if url.startswith("https://api.platform.opentargets.org/"):
+        return "Open Targets", None
+    if url.startswith("https://pubchem.ncbi.nlm.nih.gov/rest/"):
+        return "PubChem", None
     return None
+
+
+# ---- data bundles: ufv_data save | load | info | unload --------------------------------------------------------
+# Every response the plugin gets (network or disk cache; GET, POST and HEAD; UniProt, EBI, AlphaFold DB, AlphaMissense,
+# PDBe, RCSB, 3D-Beacons, AlphaFill, ProtVar incl. complexes, gnomAD, ClinVar, MaveDB, PDBe-KB, Open Targets, PubChem) is
+# journalled with its download date and the protein it was fetched for. `ufv_data save` writes one protein's responses,
+# its provenance table and the save time to one gzip JSON file. `ufv_data load` replays that file: every recorded request
+# is answered from it (no network, no disk cache), so the same data - and the same provenance dates in every CSV header -
+# come back in another session or on another computer. With `offline`, a request that is not in the file fails (it is
+# named as "not in bundle") instead of going to the network. The file is data only (JSON + base64), never executed.
+BUNDLE_FORMAT = "ufv-data"
+BUNDLE_VERSION = 1
+BUNDLE_MAX_BYTES = 1 << 30            # a bundle file larger than this (decompressed) is refused
+_JOURNAL = {}                         # request key -> {m, url, body, date, ctx, acc, status, raw}
+_JOURNAL_LOCK = threading.Lock()
+_JOURNAL_MAX_BYTES = 256 << 20        # bodies kept in memory; past this a body is re-read from the disk cache when saved
+_JOURNAL_BYTES = [0]
+_REPLAY = {"map": {}, "offline": False, "file": None, "uid": None, "saved": None}
+
+
+def _req_key(method, url, body=None):
+    return method + " " + url + (("#" + _sha1hex(body)) if body else "")
+
+
+def _journal(method, url, raw, body=None, status=200, date=None):
+    try:
+        hit = _prov_source_for_url(url)
+        acc = hit[1].upper() if hit and hit[1] else None
+    except Exception:
+        acc = None
+    key = _req_key(method, url, body)
+    with _JOURNAL_LOCK:
+        old = _JOURNAL.get(key)
+        if old and old.get("raw") is not None:
+            _JOURNAL_BYTES[0] -= len(old["raw"])
+        keep = raw if (raw is not None and _JOURNAL_BYTES[0] + len(raw) <= _JOURNAL_MAX_BYTES) else None
+        if keep is not None:
+            _JOURNAL_BYTES[0] += len(keep)
+        _JOURNAL[key] = {"m": method, "url": url, "body": body.decode("utf-8") if body else None,
+                         "date": date or _PROV_HOOKS["today"](), "ctx": _PROV_CTX["uid"] or _STATE.get("uid"),
+                         "acc": acc, "status": status, "raw": keep, "big": raw is not None and keep is None}
+
+
+def _replayed(method, url, body=None):
+    """The recorded body for this request from a loaded bundle (bytes), else None. A recorded 404 raises HTTPError 404;
+    an offline bundle without the request raises OSError("not in the data bundle ...")."""
+    m = _REPLAY["map"]
+    if not m:
+        return None
+    e = m.get(_req_key(method, url, body))
+    if e is not None:
+        _journal(method, url, e["raw"], body=body, status=e.get("status", 200), date=e.get("date"))   # a re-save keeps it
+        if e.get("status", 200) == 404:
+            raise _urlreq().HTTPError(url, 404, "recorded 404", {}, None)
+        return e["raw"]
+    if _REPLAY["offline"]:
+        raise OSError("not in the data bundle %s (offline)" % _REPLAY["file"])
+    return None
+
+
+def _bundle_entries(uid):
+    u = str(uid or "").strip().upper()
+    with _JOURNAL_LOCK:
+        items = [dict(e) for e in _JOURNAL.values() if e["acc"] == u or (e["acc"] is None and e["ctx"] == u)]
+    return items
+
+
+def data_save(path=None, uid=None):
+    """Write the data fetched for `uid` (default: the current accession) to a dated bundle. -> {path, uid, n, bytes,
+    sources, missing}. Default file name: ufv_<UID>_<YYYY-MM-DD>.ufvdata (gzip JSON)."""
+    import base64
+    uid = str(uid or _STATE.get("uid") or "").strip().upper()
+    if not uid:
+        raise ValueError("no accession: fetch one first, or give it (ufv_data save <file>, <UniProt>)")
+    if uid not in _CACHE:
+        raise ValueError("nothing fetched for %s in this session (ufv_fetch %s first)" % (uid, uid))
+    path = path or "ufv_%s_%s.ufvdata" % (uid, time.strftime("%Y-%m-%d"))
+    out, missing = [], []
+    for e in sorted(_bundle_entries(uid), key=lambda e: (e["m"], e["url"], e["body"] or "")):
+        raw = e["raw"]
+        if raw is None and e["status"] == 200 and e["m"] != "HEAD":
+            if e["m"] == "GET":
+                raw = _cache_read(e["url"], stale=True)
+            if raw is None:
+                missing.append(e["url"])
+                continue
+        rec = {"m": e["m"], "url": e["url"], "date": e["date"], "status": e["status"]}
+        if e["body"]:
+            rec["body"] = e["body"]
+        if raw is not None and e["m"] != "HEAD":
+            rec["data"] = base64.b64encode(raw).decode("ascii")
+        out.append(rec)
+    doc = {"format": BUNDLE_FORMAT, "version": BUNDLE_VERSION, "tool": "3D Feature Viewer " + TOOL_VERSION, "uid": uid,
+           "saved": time.strftime("%Y-%m-%d %H:%M:%S %z"), "provenance": provenance(uid), "entries": out}
+    blob = gzip.compress(json.dumps(doc, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+    with open(path, "wb") as fh:
+        fh.write(blob)
+    srcs = sorted({source_of(r["url"]) for r in out})
+    return {"path": os.path.abspath(path), "uid": uid, "n": len(out), "bytes": len(blob), "sources": srcs, "missing": missing}
+
+
+def data_read(path):
+    """Parse and validate a bundle file -> its document (entries' data decoded to bytes). Raises ValueError naming the problem."""
+    import base64
+    with open(path, "rb") as fh:
+        raw = fh.read(BUNDLE_MAX_BYTES + 1)
+    try:
+        if raw[:2] == b"\x1f\x8b":
+            d = gzip.GzipFile(fileobj=io.BytesIO(raw))
+            raw = d.read(BUNDLE_MAX_BYTES + 1)
+        if len(raw) > BUNDLE_MAX_BYTES:
+            raise ValueError("larger than %d bytes" % BUNDLE_MAX_BYTES)
+        doc = json.loads(raw.decode("utf-8"))
+    except ValueError as exc:
+        raise ValueError("%s is not a 3D Feature Viewer data bundle (%s)" % (path, exc))
+    except Exception as exc:
+        raise ValueError("%s is not a 3D Feature Viewer data bundle (%s)" % (path, exc))
+    if not isinstance(doc, dict) or doc.get("format") != BUNDLE_FORMAT:
+        raise ValueError("%s is not a 3D Feature Viewer data bundle (format)" % path)
+    if doc.get("version") != BUNDLE_VERSION:
+        raise ValueError("%s: unsupported bundle version %r (this plugin reads %d)" % (path, doc.get("version"), BUNDLE_VERSION))
+    uid = doc.get("uid")
+    if not isinstance(uid, str) or not re.match(r"^[A-Z0-9]{6,10}$", uid):
+        raise ValueError("%s: invalid 'uid'" % path)
+    ents = doc.get("entries")
+    if not isinstance(ents, list):
+        raise ValueError("%s: invalid 'entries'" % path)
+    clean = []
+    for i, e in enumerate(ents):
+        if not isinstance(e, dict) or e.get("m") not in ("GET", "POST", "HEAD") or not isinstance(e.get("url"), str) \
+                or not e["url"].startswith("https://"):
+            raise ValueError("%s: invalid entry %d" % (path, i))
+        st = e.get("status", 200)
+        if not isinstance(st, int):
+            raise ValueError("%s: invalid status in entry %d" % (path, i))
+        data = None
+        if "data" in e:
+            try:
+                data = base64.b64decode(e["data"], validate=True)
+            except Exception:
+                raise ValueError("%s: invalid data in entry %d" % (path, i))
+        body = e.get("body")
+        if body is not None and not isinstance(body, str):
+            raise ValueError("%s: invalid body in entry %d" % (path, i))
+        if st == 200 and e["m"] != "HEAD" and data is None:
+            raise ValueError("%s: entry %d has no data" % (path, i))
+        clean.append({"m": e["m"], "url": e["url"], "body": body, "status": st, "date": str(e.get("date") or ""), "raw": data})
+    prov = [p for p in (doc.get("provenance") or []) if isinstance(p, dict) and p.get("source") in PROVENANCE_SOURCES]
+    return {"uid": uid, "saved": str(doc.get("saved") or ""), "tool": str(doc.get("tool") or ""), "provenance": prov,
+            "entries": clean}
+
+
+def data_info(path):
+    """Text summary of a bundle: accession, save time, tool, number of responses per source, provenance rows."""
+    d = data_read(path)
+    by = {}
+    for e in d["entries"]:
+        s = source_of(e["url"])
+        by[s] = by.get(s, 0) + 1
+    lines = ["Data bundle %s" % path, "  %s, saved %s by %s, %d responses" % (d["uid"], d["saved"], d["tool"], len(d["entries"]))]
+    for s in sorted(by):
+        lines.append("  %-20s %d" % (s, by[s]))
+    for p in d["provenance"]:
+        lines.append("  provenance: %s %s (retrieved %s)" % (p["source"], p.get("version") or "-", p.get("retrieved")))
+    return "\n".join(lines)
+
+
+def _drop_session_data(uid):
+    """Forget what this session holds for `uid` so the next fetch reads the bundle (or the network) again."""
+    _CACHE.pop(uid, None)
+    _STRUCT_CACHE.pop(uid, None)
+    _LIST_NOTICES.pop(uid, None)
+    _PV_NOTICES.pop(uid, None)
+    _JSON_MEMO.clear()
+    _S2A_MEMO.clear()
+    _RECENT[:] = []
+    _OT_CACHE.pop(uid, None)
+    for fn in (_gnomad_reset, _mave_reset):
+        try:
+            fn()
+        except Exception:
+            pass
+    with _PROTVAR_LOCK:
+        for k in ("inter", "complexes", "genes", "models"):
+            _PROTVAR[k].clear()
+        _PROTVAR["fail"] = None
+    with _CLINVAR_LOCK:
+        _CLINVAR["rcv_uid"].clear()
+        _CLINVAR["summaries"].clear()
+        _CLINVAR["fail"] = None
+    with _PROV_LOCK:
+        _PROVENANCE.pop(uid, None)
+
+
+def data_load(path, offline=False):
+    """Replay a bundle: its responses answer every matching request from now on (offline: nothing else is fetched),
+    and the protein's provenance is restored with the ORIGINAL download dates. -> {uid, saved, n, offline}.
+    The caller then fetches the accession as usual (the plugins do it)."""
+    d = data_read(path)
+    uid = d["uid"]
+    _drop_session_data(uid)
+    _REPLAY.update(map={_req_key(e["m"], e["url"], e["body"].encode("utf-8") if e["body"] else None): e
+                        for e in d["entries"]},
+                   offline=bool(offline), file=os.path.basename(path), uid=uid, saved=d["saved"])
+    for p in d["provenance"]:
+        provenance_record(uid, p["source"], p.get("version"), p.get("url") or "", p.get("retrieved"))
+    return {"uid": uid, "saved": d["saved"], "n": len(d["entries"]), "offline": bool(offline), "file": path}
+
+
+def data_unload():
+    """Stop replaying a bundle (back to the network and the disk cache). -> the accession it was for, or None."""
+    uid = _REPLAY["uid"]
+    _REPLAY.update(map={}, offline=False, file=None, uid=None, saved=None)
+    if uid:
+        _drop_session_data(uid)
+    return uid
+
+
+def data_status():
+    """'' when no bundle is loaded, else 'data from <file> (saved <time>)[, offline]' (panels show it)."""
+    if not _REPLAY["map"]:
+        return ""
+    return "data from %s (saved %s)%s" % (_REPLAY["file"], _REPLAY["saved"], ", offline" if _REPLAY["offline"] else "")
+
+
+# ---- source-failure log (api.js _noteFail / failuresSince / failureText) -----------------------------------------
+# A request that times out, cannot connect, or gets HTTP 5xx / 429 is logged under its source name; HTTP 404 ("no such
+# entry") is not a failure. `stale`: an expired disk-cache copy was served instead, so the data is old but present.
+# Callers take fail_mark() before a batch and read failures_since(mark) after it, to name the source that failed
+# instead of showing an empty layer or "no structures".
+_FAIL_LOG = []
+_FAIL_SEQ = [0]
+_FAIL_LOCK = threading.Lock()
+_HOST_LABEL = {"rest.uniprot.org": "UniProt", "www.ebi.ac.uk": "EBI", "alphafold.ebi.ac.uk": "AlphaFold DB",
+               "files.rcsb.org": "RCSB", "data.rcsb.org": "RCSB", "gnomad.broadinstitute.org": "gnomAD",
+               "api.mavedb.org": "MaveDB", "eutils.ncbi.nlm.nih.gov": "ClinVar (NCBI)", "alphafill.eu": "AlphaFill"}
+
+
+def source_of(url):
+    """api.js sourceOf: the provenance source of a request URL, else a label for its host."""
+    ep = re.match(r"https://www\.ebi\.ac\.uk/proteins/api/([a-z-]+)/", url)     # name the endpoint: which layer is missing
+    if ep:
+        return "EBI " + ep.group(1)
+    hit = _prov_source_for_url(url)
+    if hit:
+        return hit[0]
+    host = urllib.parse.urlparse(url).hostname or ""
+    if not host:
+        return "network"
+    if host == "www.ebi.ac.uk" and "/ProtVar/" in url:
+        return "ProtVar"
+    return _HOST_LABEL.get(host, host)
+
+
+def _fail_kind(exc):
+    code = getattr(exc, "code", None)
+    if isinstance(code, int):
+        return ("http %d" % code) if (code >= 500 or code == 429) else None    # 404 & co: an answer, not a failure
+    txt = "%s %s" % (type(exc).__name__, getattr(exc, "reason", exc))
+    if "not in the data bundle" in txt:
+        return "not in bundle"
+    return "timeout" if "timed out" in txt.lower() or "timeout" in txt.lower() else "network"
+
+
+def _note_fail(url, exc, stale=False):
+    kind = _fail_kind(exc)
+    if not kind:
+        return
+    with _FAIL_LOCK:
+        _FAIL_SEQ[0] += 1
+        _FAIL_LOG.append({"seq": _FAIL_SEQ[0], "source": source_of(url), "kind": kind, "url": url, "stale": bool(stale)})
+        del _FAIL_LOG[:-200]
+
+
+def fail_mark():
+    return _FAIL_SEQ[0]
+
+
+def failures_since(mark, include_stale=False, urls=None):
+    """Distinct failed sources since `mark`: [{source, kind}] in first-failure order. Failures answered from an expired
+    cache copy are left out unless include_stale; `urls` limits the result to those request URLs."""
+    out = {}
+    with _FAIL_LOCK:
+        log = list(_FAIL_LOG)
+    for f in log:
+        if f["seq"] <= mark or (f["stale"] and not include_stale) or (urls is not None and f["url"] not in urls):
+            continue
+        out.setdefault(f["source"], {"source": f["source"], "kind": f["kind"]})
+    return list(out.values())
+
+
+def failure_text(fails):
+    """api.js failureText: 'EBI variation (timed out), 3D-Beacons (HTTP 503)'."""
+    def k(x):
+        return "timed out" if x["kind"] == "timeout" else "unreachable" if x["kind"] == "network" else \
+            re.sub(r"^http ", "HTTP ", x["kind"])
+    return ", ".join("%s (%s)" % (x["source"], k(x)) for x in (fails or []))
 
 
 def _prov_note_url(url):
@@ -1832,9 +2202,9 @@ DMS_RAMP = ["#2166ac", "#67a9cf", "#f7f7f7", "#ef8a62", "#b2182b"]       # 0 = n
 DMS_UNCALIBRATED_LABEL = "uncalibrated: higher = ? (see assay)"
 DMS_CALIBRATED_LABEL = "calibrated: blue = normal, red = abnormal"
 # Data provenance (data.js TOOL_VERSION / PROVENANCE_SOURCES / provenanceHeader; api.js provenance)
-TOOL_VERSION = "2.3.0"
+TOOL_VERSION = "2.3.1"
 PROVENANCE_SOURCES = ["UniProt", "EBI variation", "AlphaFold DB", "AlphaMissense", "ProtVar", "gnomAD", "MaveDB", "ClinVar (NCBI)",
-                      "PDBe/SIFTS", "RCSB", "AlphaFill"]
+                      "PDBe/SIFTS", "RCSB", "AlphaFill", "3D-Beacons", "PDBe-KB", "Open Targets", "PubChem"]
 _AA1_TO_3 = {v: k for k, v in _GNOMAD_AA3.items()}
 _RE_MAVE_URN = re.compile(r"urn:mavedb:[0-9]{8}-[A-Za-z0-9]+-[0-9]+")
 _RE_MAVE_HGVS = re.compile(r"(?:[A-Za-z0-9_.]+:)?p\.([A-Z][a-z]{2})([0-9]+)(=|[A-Z][a-z]{2})")
@@ -1847,10 +2217,13 @@ def _mave_get(url):
 
 def _mave_post(url, payload):
     """POST a JSON body -> raw response bytes; raises on an HTTP error (exc.code) or network trouble."""
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    hit = _replayed("POST", url, body)
+    if hit is not None:
+        return hit
     if _OFFLINE:
         raise OSError("offline (UFV_OFFLINE=1)")
     ureq = _urlreq()
-    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     req = ureq.Request(url, data=body, headers={
         "User-Agent": _USER_AGENT, "Content-Type": "application/json", "Accept": "application/json"})
     try:
@@ -1860,7 +2233,9 @@ def _mave_post(url, payload):
             raise
         r = ureq.urlopen(req, timeout=60, context=_ssl_fallback_context())
     with r:
-        return r.read()
+        raw = r.read()
+    _journal("POST", url, raw, body=body)
+    return raw
 
 
 _MAVE_HOOKS = {"get": _mave_get, "post": _mave_post, "clock": time.monotonic}
@@ -3839,14 +4214,22 @@ def _hotspot_rng(mode=None):
 
 
 _RE_PATH_CONS = re.compile(r"pathogenic|deleterious", re.I)
+_RE_CLIN_PATH_CONS = re.compile(r"pathogenic", re.I)
 _RE_BENIGN_CONS = re.compile(r"benign", re.I)
+# Hotspot cases (analysis.js hotspotCaseRe): clinical (likely) pathogenic only; with "predicted" also the
+# computational "Predicted deleterious" class. PyMOL / CLI process setting; the VMD backend gets it per request.
+HOTSPOT_SETTINGS = {"predicted": False}
 
 
-def _hotspot_classes(variants):
-    """Ordered (first-appearance, like the JS Sets) pathogenic positions and benign-only positions."""
+def _hotspot_classes(variants, include_predicted=None):
+    """Ordered (first-appearance, like the JS Sets) pathogenic positions and benign-only positions.
+    include_predicted None = HOTSPOT_SETTINGS["predicted"]."""
+    if include_predicted is None:
+        include_predicted = HOTSPOT_SETTINGS["predicted"]
+    case_re = _RE_PATH_CONS if include_predicted else _RE_CLIN_PATH_CONS
     path = {}
     for v in variants:
-        if _RE_PATH_CONS.search(v.get("consequence") or ""):
+        if case_re.search(v.get("consequence") or ""):
             path.setdefault(v["position"], None)
     benign = {}
     for v in variants:
@@ -4596,10 +4979,13 @@ def _gene_symbol(uniprot):
 def fetch_annotations(uid, force=False):
     """Fetch and cache every annotation layer for a UniProt accession."""
     uid = uid.strip().upper()
-    if not force and uid in _CACHE:
+    old = _CACHE.get(uid)
+    if not force and old is not None and not (old.get("failedSources") and
+                                              time.time() - old.get("_failedAt", 0) > ANN_RETRY_AFTER):
         _STATE["uid"] = uid          # a cache hit is still "the current accession" for omitted uids
-        return _CACHE[uid]
+        return old                   # (a set with an unreachable source is fetched again after ANN_RETRY_AFTER s)
     print("[UFV] fetching annotations for %s ..." % uid)
+    mark = fail_mark()
     _PROV_CTX["uid"] = uid
     # Fetch the independent endpoints in parallel — the AlphaMissense CSV is large, so doing them
     # concurrently cuts wall time from the sum to the slowest single request. All four go through
@@ -4654,14 +5040,23 @@ def fetch_annotations(uid, force=False):
         var_by_pos.setdefault(v["position"], []).append(v)
     ann["varByPos"] = var_by_pos
     ann["ptmPosSet"] = {p["position"] for p in ann["ptms"]}
+    got = {FEATURES_URL.format(uid): features, VARIATION_URL.format(uid): variation, UNIPROT_URL.format(uid): uniprot,
+           AM_CSV_URL.format(uid): am_map or None, PROTEOMICS_PTM_URL.format(uid): proteomics}
+    fails = failures_since(mark, urls={u for u, v in got.items() if v is None})
+    ann["failedSources"] = fails
+    if fails:
+        ann["_failedAt"] = time.time()
     _CACHE[uid] = ann
     _STATE["uid"] = uid
-    if force:
+    if force or (old is not None and old.get("failedSources")):
         _invalidate_uid(uid)
         _STRUCT_CACHE.pop(uid, None)
     print("[UFV] %s: %d PTMs, %d variants, %d sites, %d domains, %d topology segments, AM=%s"
           % (uid, len(ann["ptms"]), len(ann["variants"]), len(ann["sites"]),
              len(ann["domains"]), len(ann["topology"]), "yes" if ann["amMean"] else "no"))
+    if fails:
+        print("[UFV] %s: could not reach %s - those layers are missing, not empty. Run ufv_fetch %s again to retry."
+              % (uid, failure_text(fails), uid))
     return ann
 
 
@@ -4676,14 +5071,38 @@ def _alphafold_url(uid):
     for ver in (6, 5, 4, 3):
         url = AF_MODEL.format(uid, ver)
         try:
-            req = _urlreq().Request(url, method="HEAD", headers={"User-Agent": _USER_AGENT})
-            with _urlreq().urlopen(req, timeout=30, context=_ssl_default()) as r:
-                if r.status == 200:
-                    provenance_record(uid, "AlphaFold DB", "v%d" % ver, ALPHAFOLD_API.format(uid))
-                    return url
-        except Exception:
+            if _http_head(url) == 200:
+                provenance_record(uid, "AlphaFold DB", "v%d" % ver, ALPHAFOLD_API.format(uid))
+                return url
+        except Exception as exc:
+            _note_fail(url, exc)                 # a 404 (no such version) is not logged
             continue
     return None
+
+
+def _http_head(url, timeout=30):
+    """HTTP status of a HEAD request (raises like _http_get; honours UFV_OFFLINE and a loaded data bundle)."""
+    if _REPLAY["map"]:
+        e = _REPLAY["map"].get("HEAD " + url)
+        if e is not None:
+            _journal("HEAD", url, b"", status=e.get("status", 200), date=e.get("date"))
+            if e.get("status", 200) != 200:
+                raise _urlreq().HTTPError(url, e["status"], "recorded", {}, None)
+            return 200
+        if _REPLAY["offline"]:
+            raise OSError("not in the data bundle %s (offline)" % _REPLAY["file"])
+    if _OFFLINE:
+        raise OSError("offline (UFV_OFFLINE=1)")
+    req = _urlreq().Request(url, method="HEAD", headers={"User-Agent": _USER_AGENT})
+    try:
+        with _urlreq().urlopen(req, timeout=timeout, context=_ssl_default()) as r:
+            st = r.status
+    except Exception as exc:
+        if getattr(exc, "code", None) == 404:
+            _journal("HEAD", url, None, status=404)
+        raise
+    _journal("HEAD", url, b"", status=st)
+    return st
 
 
 # ----------------------------------------------------------------------------------------------
@@ -5373,6 +5792,7 @@ def _structure_rank(s):
     return _STRUCT_RANK.get(s.get("source"), 1)
 
 
+ANN_RETRY_AFTER = 60.0   # s: an annotation set with an unreachable source is fetched again (not served from memory) after this
 _STRUCT_CACHE = {}   # uid -> list_structures() result (this session)
 _LIST_NOTICES = {}   # uid -> one-line notice about the last listing (a source that could not be reached)
 _PV_RETRY = set()    # uids whose cached listing lacks (some) ProtVar complexes: only ProtVar is asked again on the next listing
@@ -5383,7 +5803,11 @@ def structure_notice(uid):
     """One-line notice about the last list_structures(uid) ("" when every source answered), e.g. that
     3D-Beacons was unreachable so no computed models are listed. Both plugins show it."""
     u = (uid or "").upper()
-    return " ".join(x for x in (_LIST_NOTICES.get(u, ""), _PV_NOTICES.get(u, "")) if x)
+    fails = (_CACHE.get(u) or {}).get("failedSources")       # annotation sources that could not be reached (2.3.1)
+    ann = ("Could not reach %s: those annotation layers are missing, not empty; ufv_fetch %s again to retry."
+           % (failure_text(fails), u)) if fails else ""
+    bundle = (data_status().capitalize() + ".") if _REPLAY["uid"] == u else ""      # ufv_data load: say where the data is from
+    return " ".join(x for x in (bundle, ann, _LIST_NOTICES.get(u, ""), _PV_NOTICES.get(u, "")) if x)
 
 
 def list_structures(uid, seqlen=0, force=False):
@@ -5413,6 +5837,7 @@ def list_structures(uid, seqlen=0, force=False):
         seqlen = len((_CACHE.get(uid) or {}).get("sequence") or "") or \
             len((((_memo_json(UNIPROT_URL.format(uid)) or {}).get("sequence")) or {}).get("value") or "")
     from concurrent.futures import ThreadPoolExecutor
+    mark = fail_mark()
     with ThreadPoolExecutor(max_workers=4) as ex:
         f_af = ex.submit(_alphafold_url, uid)
         f_iso = ex.submit(_isoform_structures, uid, seqlen)
@@ -5436,6 +5861,11 @@ def list_structures(uid, seqlen=0, force=False):
     out.extend(beacons)
     out.extend(complexes)
     out.sort(key=lambda s: (_structure_rank(s), -(s.get("cov") or 0)))   # stable, like Array.sort (the complexes keep their group order)
+    other = [f for f in failures_since(mark) if f["source"] not in ("3D-Beacons", "ProtVar")]   # those two have their own notice
+    if other:
+        msg = ("Could not reach %s: the structure list may be incomplete%s; list again later."
+               % (failure_text(other), "" if out else " (this is not \"no structures\")"))
+        _LIST_NOTICES[uid] = (msg + " " + _LIST_NOTICES[uid]) if uid in _LIST_NOTICES else msg
     if uid in _PV_NOTICES:
         print("[UFV] " + _PV_NOTICES[uid])
     if uid in _LIST_NOTICES:
@@ -5957,13 +6387,16 @@ def _partner_maps(obj):
     return list(by.items())[:PARTNER_ACCESSION_CAP]
 
 
-def _partner_points(obj):
+def _partner_points(obj, include_predicted=None):
     """api.js loadPartnerClassified: pathogenic / benign-only residues of the partner proteins of a
     complex, as [{chainId, pdbResi, path}] in accession order. Network (call off the UI thread);
-    cached on the map. [] for single-protein structures."""
+    cached on the map (separately with / without predicted-deleterious cases). [] for single-protein structures."""
+    if include_predicted is None:
+        include_predicted = HOTSPOT_SETTINGS["predicted"]
+    mkey = "_partnerPointsPred" if include_predicted else "_partnerPoints"
     mp = UFV_MAPS.get(obj) or {}
-    if "_partnerPoints" in mp:
-        return mp["_partnerPoints"]
+    if mkey in mp:
+        return mp[mkey]
     groups = _partner_maps(obj)
     pts = []
     if groups:
@@ -5971,7 +6404,7 @@ def _partner_points(obj):
         with ThreadPoolExecutor(max_workers=min(DECORATE_CONCURRENCY, len(groups))) as ex:
             datas = list(ex.map(lambda g: _partner_protein(g[0]), groups))
         for (acc, maps), d in zip(groups, datas):
-            path, benign = _hotspot_classes(d.get("variants") or [])
+            path, benign = _hotspot_classes(d.get("variants") or [], include_predicted)
             if not path and not benign:
                 continue
             for m in maps:
@@ -5986,7 +6419,7 @@ def _partner_points(obj):
                         a = resolve(pos)
                         if a is not None:
                             pts.append({"chainId": m["chainId"], "pdbResi": int(a), "path": is_path})
-    mp["_partnerPoints"] = pts
+    mp[mkey] = pts
     return pts
 
 
@@ -6403,8 +6836,16 @@ def _post_json(url, payload, cache=True):
     """POST JSON -> parsed JSON or None; disk-cached under url + body hash (same TTL as GETs)."""
     body = json.dumps(payload, separators=(",", ":")).encode("utf-8")   # = JSON.stringify
     key = url + "#POST#" + _sha1hex(body)
-    raw = _cache_read(key) if cache else None
+    try:
+        hit = _replayed("POST", url, body)
+    except Exception as exc:
+        _note_fail(url, exc)
+        return None
+    raw = hit if hit is not None else (_cache_read(key) if cache else None)
     if raw is None:
+        if _OFFLINE:                         # UFV_OFFLINE=1: cache / bundle only, like every other request
+            _note_fail(url, OSError("offline (UFV_OFFLINE=1)"))
+            return None
         try:
             req = _urlreq().Request(url, data=body, headers={
                 "User-Agent": _USER_AGENT, "Content-Type": "application/json", "Accept": "application/json"})
@@ -6413,8 +6854,10 @@ def _post_json(url, payload, cache=True):
             json.loads(raw.decode("utf-8"))
             if cache:
                 _cache_write(key, raw)
-        except Exception:
+        except Exception as exc:
+            _note_fail(url, exc)
             return None
+    _journal("POST", url, raw, body=body)
     try:
         return json.loads(raw.decode("utf-8"))
     except Exception:
@@ -6445,8 +6888,11 @@ def fetch_open_targets(uid):
     if ensg:
         q = '{ target(ensemblId:"%s"){ approvedSymbol tractability{ label modality value } } }' % ensg
         j = _post_json(OT_GQL, {"query": q})
+        if j is None:
+            return None                       # no answer (network): not cached, asked again next time
         t = (((j or {}).get("data") or {}).get("target")) if isinstance(j, dict) else None
         if t:
+            provenance_record(canon, "Open Targets", None, OT_GQL)
             by_mod = {}
             for x in t.get("tractability") or []:
                 if x.get("value"):
@@ -7130,7 +7576,8 @@ def format_report_html(rep, expanded=False, protvar="off"):
             cons = esc(v["consequence"])
             if v.get("diseases"):       # name the disease in parentheses after the consequence
                 cons += " <span style='color:#888;'>(%s)</span>" % esc("; ".join(v["diseases"]))
-            row('<span style="color:%s;">%s</span>' % (c, mut), cons, c, bold=True)
+            row('<span style="color:%s;%s">%s</span>' % (c, "text-decoration:underline;" if v.get("clinical") else "", mut),
+                cons, c, bold=True)
             if v.get("alphaMissense") is not None:
                 row("AlphaMissense", "%.2f" % v["alphaMissense"], _am_color(v["alphaMissense"]))
             if v.get("gnomad") is not None:
@@ -9131,7 +9578,8 @@ def _op_tiers(a):
             geom = json.load(fh)
     out = {"hotspots": {}, "hubs": {}, "pockets": {}, "errors": {}}
     try:
-        out["hotspots"] = _per_chain_merge(geom, lambda gs: _compute_hotspots(gs, ann["variants"]))
+        _hs_classes = _hotspot_classes(ann["variants"], _arg_bool(a.get("hotspot_pred")))
+        out["hotspots"] = _per_chain_merge(geom, lambda gs: _compute_hotspots(gs, ann["variants"], classes=_hs_classes))
     except Exception as e:
         out["errors"]["hotspots"] = str(e)
     try:
@@ -9247,10 +9695,21 @@ def _vmd_radii(a):
     return (float(a.get("ptm_radius") or PROX_SETTINGS["ptm"]), float(a.get("var_radius") or PROX_SETTINGS["var"]))
 
 
-def _vmd_analysis(vobj, uid, geom, ghash, kind, ann=None):
+def _arg_bool(v):
+    """A request flag sent by Tcl ("1" / "0" / "true" ...) or JSON (true / false / 1) -> bool."""
+    return v is True or str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _vmd_an_key(vobj, ghash, kind, pred=False):
+    """_VMD_AN key; hotspots computed with predicted-deleterious cases are memoised separately."""
+    return (vobj, ghash, "hotspots+pred" if (kind == "hotspots" and pred) else kind)
+
+
+def _vmd_analysis(vobj, uid, geom, ghash, kind, ann=None, pred=False):
     """The PyMOL glue's _analysis for a VMD molecule (memoised per virtual object + geometry):
-    hotspots / hubs -> {tiers, byChain}; pockets -> the full computePockets result (every candidate's q)."""
-    key = (vobj, ghash, kind)
+    hotspots / hubs -> {tiers, byChain}; pockets -> the full computePockets result (every candidate's q).
+    pred: hotspots also count predicted-deleterious variants (the plugin's switch, sent per request)."""
+    key = _vmd_an_key(vobj, ghash, kind, pred)
     hit = _VMD_AN.get(key)
     if hit is not None:
         return hit
@@ -9261,11 +9720,11 @@ def _vmd_analysis(vobj, uid, geom, ghash, kind, ann=None):
         ann = ann or _CACHE.get(uid) or fetch_annotations(uid)
         if kind == "hotspots":
             variants = ann.get("variants", [])
-            classes = _hotspot_classes(variants)
+            classes = _hotspot_classes(variants, bool(pred))
             partners = []
             if len(classes[0]) >= HOTSPOT_MIN_PATH and _partner_maps(vobj):
                 try:
-                    partners = _resolve_partner_points(geom, _partner_points(vobj))
+                    partners = _resolve_partner_points(geom, _partner_points(vobj, bool(pred)))
                 except Exception:
                     partners = []
             bych = {}
@@ -9314,7 +9773,7 @@ def _op_analyses(a):
                 out["pockets"] = {"byPos": {}, "hasPae": False, "reason": "No AlphaMissense data for this protein.",
                                   "n": 0}
                 continue
-            r = _vmd_analysis(vobj, uid, geom, gh, k, ann)
+            r = _vmd_analysis(vobj, uid, geom, gh, k, ann, _arg_bool(a.get("hotspot_pred")))
             if k == "pockets":
                 out[k] = _vmd_pockets_reply(r)
             else:
@@ -9616,7 +10075,8 @@ def _vmd_report(a):
     prox_ptms = [dict({"pos": p["position"], "dist": d, "category": p.get("category"), "color": p.get("color"),
                        "description": p.get("description")}, **_pae_row(pae, pos, p["position"])) for p, d, *_ in rp["ptms"]]
     prox_vars = [dict({"pos": v["position"], "dist": d, "label": _vlabel(v), "consequence": v.get("consequence"),
-                       "color": v.get("consequenceColor"), "diseases": v.get("diseases") or []},
+                       "color": v.get("consequenceColor"), "diseases": v.get("diseases") or [],
+                       "clinical": bool(v.get("clinical"))},
                       **_pae_row(pae, pos, v["position"])) for v, d, *_ in rp["variants"]]
     proximity = None
     ptms_here = [p for p in ann["ptms"] if p["position"] == pos]
@@ -9654,7 +10114,7 @@ def _vmd_report(a):
         if k == "burden":
             on = None if ann.get("burden") is None else pos in ann["burden"]
         elif vobj and gh and (ran is None or kind in ran):
-            r = _VMD_AN.get((vobj, gh, {"hotspot": "hotspots", "hub": "hubs", "pocket": "pockets"}[k]))
+            r = _VMD_AN.get(_vmd_an_key(vobj, gh, kind, _arg_bool(a.get("hotspot_pred"))))
             if r is not None:
                 on = pos in (_pocket_classes(r, q) if k == "pocket" else r["tiers"])
         if on is not None:
@@ -9713,7 +10173,7 @@ def _vmd_report(a):
     for v in rep["variants"]:
         lab = "%s%d%s" % (v.get("wildType", ""), pos, v.get("mutant", ""))
         cons = v["consequence"] + ((" (%s)" % "; ".join(v["diseases"])) if v.get("diseases") else "")
-        rows.append(row(lab, cons, v.get("consequenceColor") or UNCLASSIFIED_COLOR, bold=1))
+        rows.append(row(lab, cons, v.get("consequenceColor") or UNCLASSIFIED_COLOR, bold=1, underline=int(bool(v.get("clinical")))))
         if v.get("alphaMissense") is not None:
             rows.append(row("AlphaMissense", "%.2f" % v["alphaMissense"], _am_color(v["alphaMissense"])))
         af = v.get("gnomad")
@@ -9946,7 +10406,7 @@ def _op_bfactor_values(a):
         geom, gh = _vmd_geom(a)
         if mode == "hotspots":
             vals = {p: {"strong": 1.0, "moderate": 0.67, "weak": 0.33}.get(t, 0.0)
-                    for p, t in _vmd_analysis(vobj, uid, geom, gh, "hotspots", ann)["tiers"].items()}
+                    for p, t in _vmd_analysis(vobj, uid, geom, gh, "hotspots", ann, _arg_bool(a.get("hotspot_pred")))["tiers"].items()}
         elif mode == "hubs":
             vals = {p: {"strong": 1.0, "moderate": 0.5}.get(t, 0.0)
                     for p, t in _vmd_analysis(vobj, uid, geom, gh, "hubs", ann)["tiers"].items()}
@@ -9981,7 +10441,7 @@ def _op_csv_full(a):
     hot = hub = pocket = prox = hot_ch = hub_ch = None
     if geom:
         try:
-            r = _vmd_analysis(vobj, uid, geom, gh, "hotspots", ann)
+            r = _vmd_analysis(vobj, uid, geom, gh, "hotspots", ann, _arg_bool(a.get("hotspot_pred")))
             hot, hot_ch = r["tiers"], r["byChain"]
         except Exception:
             pass
@@ -10426,10 +10886,11 @@ def ann_category(name):
     return None
 
 
-def _ann_row(rid, cat, pos, end, label, color, hay, pts, poslabel=None, **facets):
+def _ann_row(rid, cat, pos, end, label, color, hay, pts, poslabel=None, underline=False, **facets):
+    # underline: a variant whose call is a clinical classification (not only a prediction); the panels underline it
     return {"id": rid, "cat": cat, "pos": pos, "end": end if end is not None else pos, "label": label,
             "color": color, "poslabel": poslabel if poslabel is not None else ("" if pos is None else str(pos)),
-            "pts": pts, "hay": hay.lower(), "f": facets}
+            "pts": pts, "hay": hay.lower(), "f": facets, "u": bool(underline)}
 
 
 def _ann_build(ann, cat, extra=None):
@@ -10460,6 +10921,7 @@ def _ann_build(ann, cat, extra=None):
                             " ".join(v.get("diseaseIds") or []), v.get("description") or "", v.get("clinVar") or "",
                             " ".join(v.get("rsIds") or []), afb, sub])
             rows.append(_ann_row("var:%d" % i, cat, pos, pos, label, v.get("consequenceColor"), hay, [pos],
+                                 underline=bool(v.get("clinical")),
                                  cons=_cons_token(cons) if cons in CONSEQUENCE_COLORS else None, src=src,
                                  af=_ANN_AF_OF.get(afb), sub=_ANN_SUB_OF.get(sub), cv=_ANN_CV_OF.get(cvb),
                                  dis=frozenset(x.lower() for x in list(dis) + list(v.get("diseaseIds") or [])),
@@ -10966,7 +11428,7 @@ def ann_variant_groups(ann, variants, color="consequence", diseases=None):
 
 
 def _ann_public(r):
-    return {k: r[k] for k in ("id", "cat", "pos", "end", "poslabel", "label", "color", "pts")}
+    return dict({k: r[k] for k in ("id", "cat", "pos", "end", "poslabel", "label", "color", "pts")}, u=int(bool(r.get("u"))))
 
 
 def _ann_op_rows(a):
@@ -11193,6 +11655,28 @@ def _op_pae_domains(a):
     return out
 
 
+@_serve_op("data_save")
+def _op_data_save(a):
+    """ufv_data save: {path?, uid?} -> data_save result."""
+    return data_save(str(a.get("path") or "") or None, str(a.get("uid") or "") or None)
+
+
+@_serve_op("data_load")
+def _op_data_load(a):
+    """ufv_data load: {path, offline} -> {uid, saved, n, offline, file}; the caller fetches the accession again."""
+    return data_load(str(a.get("path") or ""), offline=_arg_bool(a.get("offline")))
+
+
+@_serve_op("data_info")
+def _op_data_info(a):
+    return {"text": data_info(str(a.get("path") or ""))}
+
+
+@_serve_op("data_unload")
+def _op_data_unload(a):
+    return {"uid": data_unload() or ""}
+
+
 @_serve_op("custom_load")
 def _op_custom_load(a):
     """{uid, path} -> custom_summary (the file is parsed here, kept for the session)."""
@@ -11377,6 +11861,12 @@ def state_validate(d, note=None):
     if mv is not None and (not isinstance(mv, str) or len(mv) > 64 or not _RE_STATE_URN.fullmatch(mv)):
         _state_fail("mavedb", "must be null or a MaveDB score-set URN")
     out["mavedb"] = mv
+    # Optional: hotspots also count predicted-deleterious variants. Kept only when true (old links unchanged).
+    hp = get("hotspotPred")
+    if hp is not None and not isinstance(hp, bool):
+        _state_fail("hotspotPred", "must be true or false")
+    if hp is True:
+        out["hotspotPred"] = True
     return out
 
 

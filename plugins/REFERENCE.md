@@ -23,6 +23,7 @@ More commands (all take an optional object / accession; the panel has the same c
 | `ufv_binding 108` / `ufv_pdbekb` | PDBe-KB experimental ligands / PPI interfaces at a residue / as a sphere layer |
 | `ufv_tractability` | Open Targets tractability (small molecule, antibody, PROTAC) |
 | `ufv_gnomad` | gnomAD v4 allele counts for the protein's gene (on request, merged only if residues agree >= 98%); adds gnomad_ac / gnomad_an / gnomad_hom to the CSV |
+| `ufv_data save\|load\|info\|unload` | A dated, reloadable copy of the protein's data (see Data bundles) |
 | `ufv_provenance [uid]` | Data sources of the protein: one row per source (UniProt release, AlphaFold DB version, gnomAD dataset, MaveDB URN, ...) with version, retrieval date and URL. The same sources and date head every CSV (`ufv_csv`, `ufv_traj_csv`) as line 1, a `# ` comment |
 | `ufv_state save <file.json>` / `load <file.json or link>` / `url` | The shareable view state (schema v1, `doc/state-schema.md`; the same one the browser extension's "Copy link to this view" uses). `save` writes the current view (structure, colouring, layers, variant query, focused residue, Nearby, pocket q, pLDDT fade, MaveDB set) as canonical JSON; `load` fetches the accession and structure and applies it (a pasted link works too); `url` prints the UniProt link that opens the same view in the browser. A bad file names the bad key |
 | `ufv_clinvar <residue>` | ClinVar link-outs and on-demand details for the variants at that residue: per RCV its ClinVar link, review status with stars, last-evaluated date and condition (asks NCBI, sending the accession, only when run) |
@@ -32,6 +33,7 @@ More commands (all take an optional object / accession; the panel has the same c
 | `ufv_pae_domains [cutoff [, obj]]` | Colour the cartoon by domains predicted from the AlphaFold PAE (canonical AlphaFold models with a PAE file; the extension's colour menu has the same mode, "Predicted domains (PAE)"). Exact average-linkage clustering of the symmetrised PAE, stopped when the closest pair of clusters has mean PAE above `cutoff` (default 5 A); clusters of at least 10 residues are domains 1, 2, ... (palette colours), everything else is grey (unassigned). Prints each domain's residue ranges next to the overlapping UniProt domain-like features (Domain, Repeat, Zinc finger, DNA binding, Coiled coil). Proteins over 1500 residues are clustered in 2-residue windows (the legend says so). Same labels in all three front ends (nearest-neighbour-chain algorithm, float64; `tests/py/test_pae_domains.py`). PyMOL runs it in a background thread. |
 | `ufv_am_heatmap [obj [, size [, path]]]` | AlphaMissense map of the protein (annotations must be loaded): 20 amino acids (rows, `ACDEFGHIKLMNPQRSTVWY`) x residues, blue = likely benign (<= 0.34), red = likely pathogenic (> 0.564), grey = ambiguous in between, observed variants outlined in their consequence colour. A fixed-size window (PyMOL Qt dialog / VMD Tk photo; horizontal scroll for long proteins; same PNG from core `am_heatmap_png`, `size` = pixels per residue column, default 4, residues beyond 2500 are not drawn and a note says so) - clicking a cell focuses that residue (a view action) and marks the substitution in the residue report's prediction table. The extension has the same map in its Download menu ("AlphaMissense map"). Headless: the PNG is written to `path` or a temporary file. |
 | `ufv_ligand_identity 50` | AlphaFill: show transplants with ≥ 50 % donor identity (presets 25–70) |
+| `ufv_hotspot_pred on\|off [, obj]` | Hotspot cases: by default only variants with a clinical (likely) pathogenic call; `on` also counts variants with only a computational "predicted deleterious" call (the panel's *+ predicted* tick, shown with Hotspots colouring; the extension's *Include predicted deleterious* switch). Recolours objects showing hotspots; no argument prints the setting. Saved in the share state (`hotspotPred`) |
 | `ufv_save_bfactor out.pdb, obj, hotspots` | PDB with an analysis in the B-factor column (`alphamissense`, `hotspots`, `hubs`, `burden`, `pocket`, `plddt`, `selected`) |
 | `ufv_select` | PyMOL selection of the residues shown in 3D |
 | `ufv_show_annotations obj, variants, search=pathogenic` | Tick annotation rows from a script (`all`, row ids, or `search=`; add `add` to keep existing ticks) |
@@ -145,7 +147,7 @@ occupancy 0.5 s.
 
 ## CSV provenance line
 
-Exported CSVs start with one `# 3D Feature Viewer ...` provenance line (version, protein, data-source versions, retrieval date) before the column header. The provenance line is always exactly one line, so skip it by count: `pandas.read_csv(path, skiprows=1)` or R `read.csv(path, skip=1)`. Avoid `comment='#'` / `comment.char='#'`: they also cut a row at any `#` inside a text cell.
+Exported CSVs start with one `# 3D Feature Viewer ...` provenance line (version, protein, each data source whose data is in the file with its version, or with `(no version; retrieved <date>)` when the source publishes none, and the latest retrieval date) before the column header. Example: `# 3D Feature Viewer 2.3.1 | P04637 | UniProt 2026_04 | EBI variation (no version; retrieved 2026-12-05) | AlphaFold DB v6 | AlphaMissense (no version; retrieved 2026-12-05) | retrieved 2026-12-05`. The provenance line is always exactly one line, so skip it by count: `pandas.read_csv(path, skiprows=1)` or R `read.csv(path, skip=1)`. Avoid `comment='#'` / `comment.char='#'`: they also cut a row at any `#` inside a text cell.
 
 ## Cache
 
@@ -154,9 +156,30 @@ Annotation and metadata downloads, structure files (≤ 64 MB each) and ProtVar 
 disk space (override the folder
 with `UFV_CACHE_DIR`, the lifetime with `UFV_CACHE_TTL_DAYS`, or disable it with
 `UFV_NO_CACHE=1`). `ufv_fetch <uid>` always downloads a fresh copy. When the network fails, an
-expired cached copy is used instead of nothing; `UFV_OFFLINE=1` never touches the network (cache only).
-If 3D-Beacons cannot be reached, the structure list says so in one line (console and panel status):
-computed models (SWISS-MODEL, ModelArchive, AlphaFill) are then missing until the next fetch.
+expired cached copy is used instead of nothing; `UFV_OFFLINE=1` never touches the network (cache and a
+loaded data bundle only). gnomAD, ClinVar, MaveDB and ProtVar interaction / complex requests are not
+disk-cached: offline they are available only from a data bundle (`ufv_data`, below).
+
+**Unreachable sources.** Every request has a timeout (60 s; ClinVar 15 s, ProtVar 20 s). A source that times
+out, cannot be reached or answers HTTP 5xx / 429 is named, with the reason, in the console and the panel status,
+e.g. `could not reach EBI variation (timed out) - those layers are missing, not empty`; an HTTP 404 is an answer
+("no such entry"), not a failure. An annotation set with a missing source is fetched again by the next command
+that needs it (after 60 s), and an incomplete structure list is not kept, so one network hiccup does not stay
+for the session. If no structure source answers, the message says so instead of "no structures".
+
+## Data bundles (`ufv_data`)
+
+`ufv_data save [file [, uniprot]]` writes every response fetched for the protein in this session (UniProt, EBI,
+AlphaFold DB, AlphaMissense, structure files, PDBe/SIFTS, RCSB, 3D-Beacons, AlphaFill, ProtVar incl. complexes,
+gnomAD, ClinVar, MaveDB, PDBe-KB, Open Targets, PubChem), each with its download date, plus the provenance table
+and the save time, to one gzip JSON file (default `ufv_<UID>_<date>.ufvdata`). `ufv_data load file [, offline]`
+answers every recorded request from that file (before the network and the disk cache), restores the provenance
+with the original download dates (so CSV headers made later show when the data was really fetched) and fetches
+the protein again from it; with `offline` nothing else is fetched and a request that is not in the file is named
+`not in bundle`. `ufv_data info file` summarises a file; `ufv_data unload` returns to the network. The panels show
+`Data from <file> (saved <time>)` while a bundle is loaded. Bundles are plain data (JSON + base64), validated on
+load and never executed; the same files work in PyMOL and VMD (VMD: `ufv_data save ?file? ?uid?`,
+`ufv_data load file ?offline?`).
 
 ## Commands (PyMOL and VMD)
 
@@ -173,7 +196,7 @@ the current molecule, which is the last one loaded or the one chosen with `ufv_u
 | Data, loading | `ufv_fetch` `ufv_structures` `ufv_load` `ufv_use` `ufv_align` `ufv_info` (VMD also `ufv_load_structure <key>`) |
 | Numbering | `ufv_map` `ufv_chain` `ufv_chainmap` `ufv_custom` `ufv_chimera` |
 | Marker layers | `ufv_load_annotations` `ufv_unload_annotations` `ufv_ptms` `ufv_variants` `ufv_diseases` `ufv_sites` `ufv_mutagenesis` `ufv_ligands` `ufv_ligands_hide` `ufv_partners` `ufv_partner_layers` `ufv_pdbekb` `ufv_prox` `ufv_hide` `ufv_select` `ufv_clear` (VMD also `ufv_show`, `ufv_layers`) |
-| Cartoon colourings | `ufv_domains` `ufv_topology` `ufv_alphamissense` `ufv_plddt` `ufv_bfactor` `ufv_burden` `ufv_hotspots` `ufv_contacthubs` `ufv_pockets` `ufv_pocket_q` `ufv_pockets_all` (VMD also `ufv_cartoon plain`) |
+| Cartoon colourings | `ufv_domains` `ufv_topology` `ufv_alphamissense` `ufv_plddt` `ufv_bfactor` `ufv_burden` `ufv_hotspots` `ufv_hotspot_pred` `ufv_contacthubs` `ufv_pockets` `ufv_pocket_q` `ufv_pockets_all` (VMD also `ufv_cartoon plain`) |
 | Residue, ligand | `ufv_report` `ufv_focus` `ufv_resetview` `ufv_nearby` `ufv_ligand_focus` `ufv_show_pocket` `ufv_motif_search` `ufv_binding` `ufv_tractability` `ufv_ligand_identity` (VMD also `ufv_residue`, `ufv_ligand_info`, `ufv_open_uniprot`) |
 | Export | `ufv_csv` `ufv_save_bfactor` |
 | Trajectory | `ufv_traj` `ufv_traj_frames` `ufv_traj_rmsf` `ufv_traj_dist` `ufv_traj_pockets` `ufv_traj_contacts` `ufv_traj_annot` `ufv_traj_nearby` `ufv_traj_tiers` `ufv_traj_csv` (VMD also `ufv_traj_bfactor`, `ufv_traj_show`, `ufv_traj_engine`, `ufv_traj_cancel`, `ufv_traj_gui`) |

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ufv3d"
-# Version 2.3.0 is read from ufv_core.TOOL_VERSION (single definition, parity-checked against data.js).
+# Version 2.3.1 is read from ufv_core.TOOL_VERSION (single definition, parity-checked against data.js).
 dynamic = ["version"]
 description = "3D Feature Viewer core: UniProt annotations, variants and structure analysis shared by the browser extension, PyMOL and VMD plugins"
 readme = "README.md"

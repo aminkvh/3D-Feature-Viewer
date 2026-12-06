@@ -1,5 +1,5 @@
 """
-3D Feature Viewer 2.3.0 — PyMOL plugin
+3D Feature Viewer 2.3.1 — PyMOL plugin
 ============================================
 
 Brings UniProt residue-level annotations onto a structure or trajectory already
@@ -1987,6 +1987,42 @@ def ufv_hotspots(obj=None, uid=None):
     print("[UFV] %s: %d hotspot residues." % (obj, n))
 
 
+def _set_hotspot_pred(on):
+    """Hotspot cases: clinical (likely) pathogenic only (False, default) or also predicted deleterious (True).
+    A change drops every cached hotspot result (also other trajectory states' and partner points)."""
+    on = bool(on)
+    if on != HOTSPOT_SETTINGS["predicted"]:
+        HOTSPOT_SETTINGS["predicted"] = on
+        is_hot = lambda k: str(k[2]).startswith("hotspots")
+        for k in [k for k in list(_ANALYSIS_CACHE) if is_hot(k)]:
+            _ANALYSIS_CACHE.pop(k, None)
+        for stash in _TRAJ_STASH.values():
+            for _g, an in stash.values():
+                for k in [k for k in list(an) if is_hot(k)]:
+                    an.pop(k, None)
+    return on
+
+
+@_undo_paused
+def ufv_hotspot_pred(mode=None, obj=None):
+    """ufv_hotspot_pred [on|off [, object]] — hotspots use clinical (likely) pathogenic variants (off, default);
+    'on' also counts variants with only a computational 'predicted deleterious' call. Objects showing the
+    hotspot colouring are recomputed. Without an argument, prints the current setting."""
+    if mode in (None, ""):
+        print("[UFV] hotspot cases: %s" % ("clinical pathogenic + predicted deleterious"
+                                             if HOTSPOT_SETTINGS["predicted"] else "clinical pathogenic only"))
+        return HOTSPOT_SETTINGS["predicted"]
+    m = str(mode).strip().lower()
+    if m not in ("on", "off", "1", "0", "true", "false"):
+        print("[UFV] usage: ufv_hotspot_pred on|off")
+        return HOTSPOT_SETTINGS["predicted"]
+    on = _set_hotspot_pred(m in ("on", "1", "true"))
+    objs = [_resolve_object(obj)] if obj else [o for o, lay in _CARTOON_LAYER.items() if lay == "hotspots"]
+    for o in objs:
+        ufv_hotspots(o)
+    return on
+
+
 @_undo_paused
 def ufv_contacthubs(obj=None, uid=None):
     """ufv_contacthubs [object] — colour long-range contact-hub tiers (Cα betweenness, all sources)."""
@@ -2697,7 +2733,8 @@ def state_capture(obj=None, uid=None, notes=None):
         "focus": int(focus) if focus else None,
         "nearby": min(STATE_NEARBY_RANGE[1], max(STATE_NEARBY_RANGE[0], NEARBY_SETTINGS["dist"])),
         "pocketQ": POCKET_SETTINGS["q"], "confidenceFade": thr if src else False,
-        "mavedb": (lay or {}).get("urn")}, note=notes.append)
+        "mavedb": (lay or {}).get("urn"),
+        **({"hotspotPred": True} if HOTSPOT_SETTINGS["predicted"] else {})}, note=notes.append)
 
 
 def _state_object(st, notes):
@@ -2738,6 +2775,7 @@ def state_apply(st, obj=None):
         ufv_confidence("on", fade, obj)
     ufv_nearby(st["nearby"], obj)
     _set_pocket_q(st["pocketQ"])
+    _set_hotspot_pred(st.get("hotspotPred", False))
     if st["mavedb"]:
         res = ufv_mavedb("load", st["mavedb"], obj)
         if isinstance(res, dict) and not res.get("ok"):
@@ -3275,6 +3313,45 @@ def ufv_csv(filename=None, obj=None, uid=None, protvar=0):
     return filename
 
 
+def ufv_data(action="", arg="", arg2=""):
+    """ufv_data save [file [, uniprot_id]] | load file [, offline] | info file | unload — a dated, reloadable copy of the data.
+    save: write every response fetched for the protein in this session (UniProt, EBI, AlphaFold DB, AlphaMissense, PDBe, RCSB,
+    3D-Beacons, AlphaFill, ProtVar incl. complexes, gnomAD, ClinVar, MaveDB, ...) plus its provenance table and the save time
+    to one file (default ufv_<UID>_<date>.ufvdata). load: answer every recorded request from that file, restore the
+    provenance with the ORIGINAL download dates, and fetch the protein again from it; with `offline` nothing else is fetched
+    (a request that is not in the file is named as "not in bundle"). info: summarise a file. unload: back to the network."""
+    parts = str(action or "").split(None, 2)
+    action = parts[0].lower() if parts else ""
+    if len(parts) > 1 and not arg:
+        arg = parts[1].strip()
+    if len(parts) > 2 and not arg2:
+        arg2 = parts[2].strip()
+    arg, arg2 = str(arg or "").strip().strip('"'), str(arg2 or "").strip().strip('"')
+    if action == "save":
+        r = data_save(arg or None, arg2 or None)
+        print("[UFV] data for %s saved to %s (%d responses, %.1f MB; %s)." % (
+            r["uid"], r["path"], r["n"], r["bytes"] / 1e6, ", ".join(r["sources"])))
+        if r["missing"]:
+            print("[UFV] not saved (no longer in memory or the disk cache): " + ", ".join(r["missing"]))
+        return r
+    if action == "load" and arg:
+        info = data_load(arg, offline=arg2.lower() in ("offline", "1", "true", "yes"))
+        print("[UFV] %s: %s, saved %s, %d responses%s." % (arg, info["uid"], info["saved"], info["n"],
+                                                          " (offline)" if info["offline"] else ""))
+        fetch_annotations(info["uid"], force=True)
+        _STATE["uid"] = info["uid"]
+        return info
+    if action == "info" and arg:
+        print("[UFV] " + data_info(arg).replace("\n", "\n[UFV] "))
+        return None
+    if action == "unload":
+        uid = data_unload()
+        print("[UFV] data bundle unloaded%s; data now comes from the network again." % ((" (" + uid + ")") if uid else ""))
+        return uid
+    print("[UFV] usage: ufv_data save [file [, uniprot]] | load file [, offline] | info file | unload")
+    return None
+
+
 def ufv_provenance(uid=None):
     """ufv_provenance [uniprot_id] — print where this protein's data came from: one row per source (UniProt release, AlphaFold DB
     version, gnomAD dataset, MaveDB URN, ...) with its version, retrieval date and URL. The same sources, versions and date head
@@ -3310,7 +3387,8 @@ def residue_report(obj, uid, uni_pos):
                        "description": p.get("description")}, **_pae_row(pae, uni_pos, p["position"]))
                  for p, d, *_ in rp["ptms"]]
     prox_vars = [dict({"pos": v["position"], "dist": d, "label": _vlabel(v), "consequence": v.get("consequence"),
-                       "color": v.get("consequenceColor"), "diseases": v.get("diseases") or []},
+                       "color": v.get("consequenceColor"), "diseases": v.get("diseases") or [],
+                       "clinical": bool(v.get("clinical"))},
                       **_pae_row(pae, uni_pos, v["position"])) for v, d, *_ in rp["variants"]]
     # ligands/cofactors within 5 Å of this residue — skip the spatial query entirely when the
     # structure has no ligands (the common AlphaFold case), so each click stays cheap.
@@ -3903,7 +3981,7 @@ if _HAS_PYMOL:
         ("ufv_alphamissense", ufv_alphamissense), ("ufv_burden", ufv_burden),
         ("ufv_plddt", ufv_plddt), ("ufv_bfactor", ufv_bfactor),
         ("ufv_hotspots", ufv_hotspots), ("ufv_contacthubs", ufv_contacthubs), ("ufv_pockets", ufv_pockets),
-        ("ufv_pocket_q", ufv_pocket_q), ("ufv_prox", ufv_prox), ("ufv_diseases", ufv_diseases),
+        ("ufv_pocket_q", ufv_pocket_q), ("ufv_hotspot_pred", ufv_hotspot_pred), ("ufv_prox", ufv_prox), ("ufv_diseases", ufv_diseases),
         ("ufv_partner_layers", ufv_partner_layers),
         ("ufv_structures", ufv_structures), ("ufv_use", ufv_use),
         ("ufv_report", ufv_report), ("ufv_focus", ufv_focus), ("ufv_resetview", ufv_resetview),
@@ -3912,7 +3990,7 @@ if _HAS_PYMOL:
         ("ufv_ligands", ufv_ligands), ("ufv_ligands_hide", ufv_ligands_hide),
         ("ufv_ligand_focus", ufv_ligand_focus), ("ufv_show_pocket", ufv_show_pocket),
         ("ufv_hide", ufv_hide), ("ufv_clear", ufv_clear), ("ufv_info", ufv_info),
-        ("ufv_csv", ufv_csv), ("ufv_provenance", ufv_provenance), ("ufv_state", ufv_state),
+        ("ufv_csv", ufv_csv), ("ufv_provenance", ufv_provenance), ("ufv_state", ufv_state), ("ufv_data", ufv_data),
         ("ufv_ligand_identity", ufv_ligand_identity), ("ufv_pockets_all", ufv_pockets_all),
         ("ufv_binding", ufv_binding), ("ufv_pdbekb", ufv_pdbekb), ("ufv_tractability", ufv_tractability),
         ("ufv_gnomad", ufv_gnomad), ("ufv_clinvar", ufv_clinvar), ("ufv_mavedb", ufv_mavedb), ("ufv_confidence", ufv_confidence), ("ufv_pae", ufv_pae), ("ufv_am_heatmap", ufv_am_heatmap), ("ufv_pae_domains", ufv_pae_domains),
@@ -6107,7 +6185,7 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
         def __init__(self, panel):
             super(_AnnModel, self).__init__(panel)
             self.rows, self.on, self.unmod, self.head = [], {}, frozenset(), "Annotation"
-            self._brushes = {}
+            self._brushes = {}; self._ufont = None
 
         def set_rows(self, rows, on, unmod):
             self.beginResetModel()
@@ -6139,8 +6217,13 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                 return _CHECKED if self.is_on(r) else _UNCHECKED
             if role == QtCore.Qt.ForegroundRole and c:
                 return self._brush("#b4bac1" if r["id"] in self.unmod else r["color"])
+            if role == QtCore.Qt.FontRole and c == 3 and r.get("u"):
+                if self._ufont is None:
+                    self._ufont = QtGui.QFont(); self._ufont.setUnderline(True)
+                return self._ufont                  # clinical classification (not only a prediction)
             if role == QtCore.Qt.ToolTipRole:
-                return r["label"] + ("  (not modelled in this structure)" if r["id"] in self.unmod else "")
+                return r["label"] + ("  (not modelled in this structure)" if r["id"] in self.unmod else "") + (
+                    "  · clinical classification (underlined)" if r.get("u") else "")
             return None
 
         def headerData(self, sec, orient, role=QtCore.Qt.DisplayRole):
@@ -6420,16 +6503,30 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                                  "then are cached)")
             cr0.addWidget(self.cart)
             self.cart.currentIndexChanged.connect(lambda _i: self.apply_cartoon())
-            self.q_label = QtWidgets.QLabel("q ≤"); cr0.addWidget(self.q_label)
+            # one fixed slot after the dropdown: the pocket q box (Constraint pocket) or the hotspot-case
+            # switch (Hotspots); a stacked widget keeps its size, so switching modes never moves anything
+            self.cart_extra = QtWidgets.QStackedWidget()
+            _qpage = QtWidgets.QWidget(); _qlay = QtWidgets.QHBoxLayout(_qpage); _qlay.setContentsMargins(0, 0, 0, 0)
+            _hpage = QtWidgets.QWidget(); _hlay = QtWidgets.QHBoxLayout(_hpage); _hlay.setContentsMargins(0, 0, 0, 0)
+            self.hp_chk = QtWidgets.QCheckBox("+ predicted")
+            self.hp_chk.setToolTip("Hotspots use clinical (likely) pathogenic variants. Tick to also count variants "
+                                   "that only have a computational 'predicted deleterious' call — ufv_hotspot_pred")
+            self.hp_chk.setChecked(HOTSPOT_SETTINGS["predicted"])
+            self.hp_chk.toggled.connect(self.on_hotspot_pred)
+            _hlay.addWidget(self.hp_chk); _hlay.addStretch(1)
+            self.cart_extra.addWidget(QtWidgets.QWidget())      # 0: nothing
+            self.cart_extra.addWidget(_qpage)                   # 1: pocket q
+            self.cart_extra.addWidget(_hpage)                   # 2: hotspot switch
+            cr0.addWidget(self.cart_extra)
+            self.q_label = QtWidgets.QLabel("q ≤"); _qlay.addWidget(self.q_label)
             self.q_label.setToolTip("Constraint-pocket sensitivity (BH q)")
             self.q_spin = QtWidgets.QDoubleSpinBox(); self.q_spin.setRange(0.01, 0.40)
             self.q_spin.setSingleStep(0.01); self.q_spin.setDecimals(2); self.q_spin.setValue(POCKET_SETTINGS["q"])
             self.q_spin.setToolTip("Constraint-pocket FDR threshold (BH q). Every candidate's q is cached, so "
                                    "changing it recolours instantly — ufv_pocket_q")
-            cr0.addWidget(self.q_spin)
+            _qlay.addWidget(self.q_spin)
             self.q_spin.valueChanged.connect(self.on_pocket_q)
-            self.q_label.setVisible(False); self.q_spin.setVisible(False)
-            _keep_space(self.q_label, self.q_spin)
+            self.cart_extra.setCurrentIndex(0)
             self.allpk_btn = QtWidgets.QPushButton("All pockets")
             self.allpk_btn.setToolTip("Every ProtVar (AutoSite) pocket of the protein: scans all residues once (slow "
                                       "the first time, cached), colours each pocket and lists them — ufv_pockets_all")
@@ -6678,8 +6775,7 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                         was = self.cart.blockSignals(True)
                         self.cart.setCurrentIndex(i)
                         self.cart.blockSignals(was)
-                    pk = self.cart.currentText() == "Constraint pocket"
-                    self.q_label.setVisible(pk); self.q_spin.setVisible(pk)
+                    self._sync_cart_extra()
                 self._layers_summary()
                 self._ann_sync()
                 self._seq_sched()
@@ -7147,9 +7243,10 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
             self._sections["protein"].setSummary("%s · %d aa%s" % (ann["uid"], len(ann["sequence"]), (
                 " · " + (ann.get("protnlm") or {}).get("name")) if (ann.get("protnlm") or {}).get("name") else ""))
             cons = Counter(_cons_token(v["consequence"]) for v in ann["variants"])
-            txt = "%s · %d aa · PTM %d · Var %d (path %d) · Site %d · Mutag %d · Dom %d · AM %s" % (
+            # path = clinical (likely) pathogenic; pred-del = only a computational "predicted deleterious" call
+            txt = "%s · %d aa · PTM %d · Var %d (path %d · pred-del %d) · Site %d · Mutag %d · Dom %d · AM %s" % (
                 ann["uid"], len(ann["sequence"]), len(ann["ptms"]), len(ann["variants"]),
-                cons.get("pathogenic", 0), len(ann["sites"]), len(ann.get("mutagenesis", [])),
+                cons.get("pathogenic", 0), cons.get("deleterious", 0), len(ann["sites"]), len(ann.get("mutagenesis", [])),
                 len(ann["domains"]), "y" if ann["amMean"] else "n")
             fn = ann.get("function") or {}
             if fn.get("locations"):
@@ -7588,9 +7685,23 @@ def _build_panel_class(QtWidgets, QtCore, QtGui):
                     except Exception:
                         pass
 
+        def _sync_cart_extra(self):
+            """The slot after the colour dropdown: pocket q for Constraint pocket, the + predicted switch for
+            Hotspots, empty otherwise (same size in every case)."""
+            c = self.cart.currentText()
+            self.cart_extra.setCurrentIndex(1 if c == "Constraint pocket" else 2 if c == "Hotspots" else 0)
+            was = self.hp_chk.blockSignals(True)
+            self.hp_chk.setChecked(HOTSPOT_SETTINGS["predicted"])
+            self.hp_chk.blockSignals(was)
+
+        def on_hotspot_pred(self, on):
+            _set_hotspot_pred(on)
+            if self.cart.currentText() == "Hotspots":
+                self.apply_cartoon()             # recomputes in the background (cache was dropped)
+
         def apply_cartoon(self):
             objs = self.target_objs(); choice = self.cart.currentText()
-            self.q_label.setVisible(choice == "Constraint pocket"); self.q_spin.setVisible(choice == "Constraint pocket")
+            self._sync_cart_extra()
             if not objs:
                 return
             if choice == "None":

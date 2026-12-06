@@ -180,10 +180,15 @@ const UFVAnalysis = (() => {
      * Empirical p-values use the (b+1)/(m+1) estimator (Phipson & Smyth, SAGMB 2010) so a
      * p-value is never exactly zero.
      */
-    function computeHotspots(viewer, variants, structure = null, threshold = 8, partnerPoints = []) {
+    // Hotspot cases: clinical "Likely pathogenic or pathogenic" only; with includePredicted also
+    // "Predicted deleterious" (computational call, no clinical classification).
+    function hotspotCaseRe(includePredicted) { return includePredicted ? /pathogenic|deleterious/i : /pathogenic/i; }
+
+    function computeHotspots(viewer, variants, structure = null, threshold = 8, partnerPoints = [], opts = {}) {
+        const caseRe = hotspotCaseRe(!!opts.includePredicted);
         const pathogenicPositions = new Set();
         variants.forEach(v => {
-            if (/pathogenic|deleterious/i.test(v.consequence || '')) pathogenicPositions.add(v.position);
+            if (caseRe.test(v.consequence || '')) pathogenicPositions.add(v.position);
         });
         const benignOnlyPositions = new Set();
         variants.forEach(v => {
@@ -833,5 +838,5 @@ const UFVAnalysis = (() => {
         return { minDist: d, band: d < 2.0 ? 'severe' : d < 2.6 ? 'suspicious' : 'normal' };
     }
 
-    return { residueNeighborhood, computeHotspots, computeDistantContacts, aggregateAlphaMissense, computeResidueBurden, computePtmVariantProximity, computeResidueProximity, annotateNearbyPae, pocketEvidence, ligandClash, mapUniToPdb };
+    return { residueNeighborhood, computeHotspots, hotspotCaseRe, computeDistantContacts, aggregateAlphaMissense, computeResidueBurden, computePtmVariantProximity, computeResidueProximity, annotateNearbyPae, pocketEvidence, ligandClash, mapUniToPdb };
 })();

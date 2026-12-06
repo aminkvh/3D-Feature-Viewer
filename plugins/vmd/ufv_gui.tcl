@@ -547,7 +547,7 @@ proc ::ufv::gui::build {} {
     variable W; variable C; variable U; variable v; variable S; variable cartmodes; variable markers
     set t0 [clock microseconds]
     fonts
-    array set v [list uid $::ufv::uid struct "" cart None q 0.10 all 0 vcolor consequence kind "" \
+    array set v [list uid $::ufv::uid struct "" cart None q 0.10 hotpred 0 all 0 vcolor consequence kind "" \
         filter "" ptmA 8 varA 12 nearby [expr {int($::ufv::nearby)}] pick 0 protnlm 0 settings 0]
     set S(anncat) all
 
@@ -695,12 +695,15 @@ proc ::ufv::gui::build {} {
         -command ::ufv::gui::on_q -style Ufv.TSpinbox
     bind $f0.q <Return> ::ufv::gui::on_q
     tip $f0.q "Constraint-pocket sensitivity: FDR threshold (BH q)"
+    checkbutton $f0.hp -text "+ predicted" -variable ::ufv::gui::v(hotpred) -command ::ufv::gui::on_hotpred         -bg $C(bg) -activebackground $C(bg) -font ufvSmall -highlightthickness 0 -anchor w
+    tip $f0.hp "Hotspots use clinical (likely) pathogenic variants. Tick to also count variants that only have a computational 'predicted deleterious' call - ufv_hotspot_pred"
     grid $f0.l $f0.c $f0.ql $f0.q -sticky nsew
     grid configure $f0.c -padx {6 0}
     grid configure $f0.ql -padx {6 2}
     grid columnconfigure $f0 1 -weight 1
-    grid remove $f0.ql $f0.q
-    set S(cartrow) $f0; set S(qspin) $f0.q
+    grid $f0.hp -row 0 -column 2 -columnspan 2 -sticky w -padx {6 0}
+    grid remove $f0.ql $f0.q $f0.hp
+    set S(cartrow) $f0; set S(qspin) $f0.q; set S(hotpred) $f0.hp
     pack $f0 -fill x
     set fa [frame $b.aff -bg $C(bg)]
     label $fa.l -text "AlphaFill donor identity" -bg $C(bg) -fg $C(grey) -font ufvSmall
@@ -914,11 +917,14 @@ proc ::ufv::gui::_on_fetched {uid} {
     set a [ann $uid]
     if {$a eq ""} return
     set nv [llength [dict get $a variants]]
-    set np 0
-    foreach x [dict get $a variants] { if {[dg $x tok] eq "pathogenic"} { incr np } }
+    # path = clinical (likely) pathogenic; pred-del = only a computational "predicted deleterious" call
+    set np 0; set nd 0
+    foreach x [dict get $a variants] {
+        switch -- [dg $x tok] { pathogenic { incr np } deleterious { incr nd } }
+    }
     set rng 0; foreach d [dict get $a domains] { incr rng }
-    set txt [format "%s %s %d aa %s PTM %d %s Var %d (path %d) %s Site %d %s Mutag %d %s Dom %d %s AM %d" \
-        $uid "\u00b7" [dict get $a seqlen] "\u00b7" [llength [dict get $a ptms]] "\u00b7" $nv $np "\u00b7" \
+    set txt [format "%s %s %d aa %s PTM %d %s Var %d (path %d %s pred-del %d) %s Site %d %s Mutag %d %s Dom %d %s AM %d" \
+        $uid "\u00b7" [dict get $a seqlen] "\u00b7" [llength [dict get $a ptms]] "\u00b7" $nv $np "\u00b7" $nd "\u00b7" \
         [llength [dict get $a sites]] "\u00b7" [llength [dict get $a mutagenesis]] "\u00b7" $rng "\u00b7" [dict size [dict get $a am]]]
     settext $S(info) $txt
     set fn [dg $a function]
@@ -998,6 +1004,10 @@ proc ::ufv::gui::sync_layers {} {
     # constraint-pocket sensitivity spin only while that mode is shown
     set qon [expr {$mode eq "pockets"}]
     if {$qon && ![winfo ismapped $S(qspin)]} { grid $S(cartrow).ql $S(qspin) } elseif {!$qon} { grid remove $S(cartrow).ql $S(qspin) }
+    # hotspot-case switch only while the hotspots are shown (same grid cells as the q spin)
+    set hon [expr {$mode eq "hotspots"}]
+    set v(hotpred) [expr {[info exists ::ufv::hotspot_pred] ? $::ufv::hotspot_pred : 0}]
+    if {$hon && ![winfo ismapped $S(hotpred)]} { grid $S(hotpred) } elseif {!$hon} { grid remove $S(hotpred) }
     summary layers "[expr {$lbl ne "None" ? $lbl : "plain cartoon"}][expr {$v(all) ? " \u00b7 all molecules" : ""}]"
     # "All pockets" colouring only when the features module provides it
     set apok [llength [info commands ::ufv::pockets_all_async]]
@@ -1638,6 +1648,11 @@ proc ::ufv::gui::_ann_insert {gen order i} {
         if {$col eq ""} { set col $C(fg) }
         set tag c[string trimleft $col #]
         if {![info exists S(tag,$tag)]} { $tv tag configure $tag -foreground $col; set S(tag,$tag) 1 }
+        # underlined row = a variant whose call is a clinical classification (not only a prediction)
+        if {[dict exists $r u] && [dict get $r u]} {
+            if {![info exists S(tag,clinul)]} { $tv tag configure clinul -font ufvLink; set S(tag,clinul) 1 }
+            set tag [list $tag clinul]
+        }
         $tv insert pool end -id $id -tags $tag \
             -values [list [expr {$S(on,$id) ? $U(on) : $U(off)}] [::ufv::annot::short $S(rc,$id)] [dict get $r poslabel] [dict get $r label]]
         dict set S(ins) $id 1
@@ -2881,6 +2896,13 @@ proc ::ufv::gui::_cart_tier_n {m kind ok n} {
     sync_later
 }
 
+proc ::ufv::gui::on_hotpred {} {
+    variable v
+    if {![alive] || ![llength [info commands ::ufv::hotspot_pred_set]]} return
+    ::ufv::hotspot_pred_set $v(hotpred) "" 0
+    if {$v(cart) eq "Hotspots"} { apply_cartoon }
+}
+
 proc ::ufv::gui::_q_apply {} {
     variable v
     if {![alive] || ![string is double -strict $v(q)]} return
@@ -2932,6 +2954,11 @@ proc ::ufv::gui::_on_report_data {m pos res} {
 }
 
 # colour tag (foreground) for the report text
+proc ::ufv::gui::utag {} {
+    variable S
+    if {![info exists S(ctag,ul)]} { $S(report) tag configure ul -underline 1; set S(ctag,ul) 1 }
+    return ul
+}
 proc ::ufv::gui::ctag {hex {bold 0}} {
     variable S
     if {$hex eq ""} { return "" }
@@ -2985,7 +3012,12 @@ proc ::ufv::gui::render_rich {m pos res} {
             set lab [dg $row label]; set val [dg $row value]; set col [dg $row color]
             if {[dg $row evidence 0]} { rput "    $lab  " small; rput "$val\n" small; continue }
             rput "  "
-            if {[dg $row bold 0]} { rput $lab [ctag [expr {$col ne "" ? $col : $C(fg)}] 1] } else { rput $lab key }
+            if {[dg $row bold 0]} {
+                # underline = the variant's call is a clinical classification (not only a prediction)
+                set tags [list [ctag [expr {$col ne "" ? $col : $C(fg)}] 1]]
+                if {[dg $row underline 0]} { lappend tags [utag] }
+                rput $lab $tags
+            } else { rput $lab key }
             rput "  "
             set ps [dg $row positions]
             set toks [split $val ,]

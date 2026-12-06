@@ -141,7 +141,7 @@ These are amino acid positions where variants have been reported in the context 
 
 **Filtering options:**
 - **By disease:** Restrict to variants associated with a specific disease.
-- **By consequence:** Filter by annotation confidence. Categories include Likely pathogenic, Predicted deleterious, Uncertain significance, and Likely benign, following ClinVar's classification framework.
+- **By consequence:** Filter by annotation confidence. Categories include Likely pathogenic, Predicted deleterious, Uncertain significance, and Likely benign, following ClinVar's classification framework. A variant with both pathogenic and benign submissions is counted as Uncertain significance. In the variant lists, an **underlined** label means the call is a clinical classification (ClinVar or UniProt curation); a label that is not underlined is a computational prediction only. Colours are unchanged.
 - **By provenance:** Filter by annotation source: UniProt reviewed, ClinVar / ClinGen, cancer somatic studies (COSMIC/TCGA), population cohorts (gnomAD, ExAC, TOPMed, 1000 Genomes), or other large-scale studies.
 - **By allele frequency:** Filter by gnomAD population frequency: no gnomAD frequency, ultra-rare (<0.01%), rare (0.01–1%), or common (≥1%).
 - **By substitution type:** Filter by the physico-chemical character of the amino acid change: stop gained, glycine/proline/cysteine change, charge change, hydrophobicity change, conservative, or other (indels and complex changes).
@@ -205,7 +205,7 @@ The **color mode** dropdown changes how the protein backbone is colored. Annotat
 
 | Mode | What it shows |
 |---|---|
-| **Pathogenic variant hotspots** | Residues where disease-associated variants are more spatially concentrated than expected by permutation, using an approach analogous to published spatial clustering methods (e.g. Kamburov et al., 2015, *PNAS*). Tiered by statistical support (strong, moderate, weak). |
+| **Pathogenic variant hotspots** | Residues where clinically pathogenic variants are more spatially concentrated than expected by permutation, using an approach analogous to published spatial clustering methods (e.g. Kamburov et al., 2015, *PNAS*). Tiered by statistical support (strong, moderate, weak). The switch *Include predicted deleterious* (shown with this mode) also counts variants that only have a computational "predicted deleterious" call. |
 | **Contact-network centrality** | Residues with high betweenness centrality in the Ca-Ca contact graph (8 Å cutoff), computed with Brandes' exact algorithm. High-centrality residues lie on many shortest paths through the contact network and may be relevant to structural communication or stability. |
 | **Recurrent phenotype residues** | Positions that accumulate multiple distinct disease or phenotype labels across independent variant reports, scored by a composite of variant count and phenotype diversity. |
 | **Constraint pocket clusters** | Residue groups forming geometrically buried, evolutionarily constrained cavities, identified using a heuristic analogous to pocket detection methods. A sensitivity slider controls the FDR threshold. |
@@ -332,7 +332,7 @@ Other ligands in the same structure ranked by Tanimoto similarity of their CACTV
 - **PAE:** a plot of the predicted aligned error for canonical AlphaFold models, a "Predicted domains (PAE)" colour mode (average-linkage clustering of the PAE), and uncertain-pair marking (default 15 A).
 - **AlphaMissense map:** all 20 amino acids by all residues (Download menu), blue = likely benign (score at most 0.34), red = likely pathogenic (above 0.564), grey in between; observed variants are outlined.
 - **Predicted complexes:** ProtVar's predicted protein-protein complexes appear in the structure list next to the other structures.
-- **Data sources and sharing:** the Data sources panel lists every source with version and retrieval date, and the same header starts every CSV. "Copy link to this view" produces a link that reopens the same structure, colouring, layers and variant filters; PyMOL (`ufv_state url`) and VMD read the same links.
+- **Data sources and sharing:** the Data sources panel lists every source with version and retrieval date, and the same header starts every CSV. If a source cannot be reached (timeout, network error, server error), an orange bar under the title names it and says the affected layers are missing rather than empty; **Retry** fetches them again. "Copy link to this view" produces a link that reopens the same structure, colouring, layers and variant filters; PyMOL (`ufv_state url`) and VMD read the same links.
 
 ## Exporting Your Results
 
@@ -340,7 +340,7 @@ Click **Download** in the top bar for all export options.
 
 ### CSV annotation table
 
-Exported CSVs start with one `# 3D Feature Viewer ...` provenance line (version, protein, data-source versions, retrieval date) before the column header. The provenance line is always exactly one line, so skip it by count: `pandas.read_csv(path, skiprows=1)` or R `read.csv(path, skip=1)`. Avoid `comment='#'` / `comment.char='#'`: they also cut a row at any `#` inside a text cell.
+Exported CSVs start with one `# 3D Feature Viewer ...` provenance line (version, protein, each data source whose data is in the file with its version, or with `(no version; retrieved <date>)` when the source publishes none, and the latest retrieval date) before the column header. Example: `# 3D Feature Viewer 2.3.1 | P04637 | UniProt 2026_04 | EBI variation (no version; retrieved 2026-12-05) | AlphaFold DB v6 | AlphaMissense (no version; retrieved 2026-12-05) | retrieved 2026-12-05`. The provenance line is always exactly one line, so skip it by count: `pandas.read_csv(path, skiprows=1)` or R `read.csv(path, skip=1)`. Avoid `comment='#'` / `comment.char='#'`: they also cut a row at any `#` inside a text cell.
 
 A tabular file with one row per UniProt residue position. Columns include: amino acid identity, PTM annotations (one column per category), disease-associated variant counts and labels, functional site flags, gnomAD population frequencies, AlphaMissense per-position statistics, exploratory algorithm outputs, and nearby ligand CCD codes.
 
@@ -384,6 +384,7 @@ The same annotations, predictors and analyses inside PyMOL and VMD, on any struc
 - **Colouring and analyses:** domains, AlphaMissense, hotspots, contact hubs, pockets (with the same pocket-character radar as the extension).
 - **Trajectories:** RMSF, distances, pocket dynamics and contact occupancy, plotted per frame.
 - **Export:** per-residue CSV, or a PDB with any score in the B-factor column.
+- **New in 2.3.1:** `ufv_data save | load | info | unload` (a dated, reloadable, offline-capable copy of a protein's data, including gnomAD, ClinVar, MaveDB and ProtVar complexes), `ufv_hotspot_pred` (hotspots also count predicted-deleterious variants), and named messages when a data source cannot be reached. See [plugins/REFERENCE.md](../plugins/REFERENCE.md).
 - **New in 2.3.0:** `ufv_gnomad`, `ufv_confidence`, `ufv_pae`, `ufv_pae_domains`, `ufv_mavedb`, `ufv_provenance`, `ufv_state`, `ufv_am_heatmap`, `ufv_clinvar` and `ufv_traj_ions` (bulk counterions in trajectory ligand analyses), with the same names in PyMOL and VMD.
 - **Sequence strip (2.3.0):** the panel's Sequence section (below Structures) shows one track per chain. Each letter's background is that residue's current 3D colour, read back from what the viewer shows, with white or dark text for contrast. Marks: red bar above = variant, orange bar below = PTM, bold box = shown in 3D, purple outline = nearby, thick outline = selected, faded letter = low confidence (faded in 3D), pale grey = not in the structure (not clickable). Click a letter for the residue report and to focus that chain's residue (the only camera move). There is no hover in PyMOL and VMD. The box has a fixed height and scrolls. With no structure loaded the sequence is grey and a click gives the report only.
 - **VMD B-factor colouring (2.3.0):** `ufv_bfactor` uses the extension gradient (#313695, #f7f7f7, #d73027 over B 0 to 100, clamped) through a borrowed colour scale; your colour-scale method is restored when the colouring is removed. Without the plugin backend it falls back to VMD's BWR scale. Changing VMD's colour-scale midpoint, min or max while it is on restores plain BWR; re-apply `ufv_bfactor`. In PyMOL a `color` typed in the console reaches the strip at the next panel or layer action (PyMOL has no colour-change callback).
