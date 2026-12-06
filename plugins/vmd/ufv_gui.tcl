@@ -733,7 +733,7 @@ proc ::ufv::gui::build {} {
     bind $f0.q <Return> ::ufv::gui::on_q
     tip $f0.q "Constraint-pocket sensitivity: FDR threshold (BH q)"
     ::ufv::gui::combo $f0.pb -textvariable ::ufv::gui::v(basis) -values {"Burial-adjusted" "Raw AlphaMissense"} \
-        -state readonly -width 10 -style Ufv.TCombobox
+        -state readonly -width 17 -style Ufv.TCombobox
     bind $f0.pb <<ComboboxSelected>> ::ufv::gui::on_basis
     tip $f0.pb "Constraint basis. Burial-adjusted (default): constrained sites not explained by burial, e.g. exposed functional sites. Raw AlphaMissense: constrained clusters including the buried core, which favours buried catalytic sites. Changing it recomputes once per basis - ufv_pocket_basis"
     checkbutton $f0.hp -text "+ predicted" -variable ::ufv::gui::v(hotpred) -command ::ufv::gui::on_hotpred         -bg $C(bg) -activebackground $C(bg) -font ufvSmall -highlightthickness 0 -anchor w
