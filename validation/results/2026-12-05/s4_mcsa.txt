@@ -1,5 +1,5 @@
 === S4 (SI): constraint pockets vs M-CSA catalytic residues ===
-Run 2026-12-07 01:04:34 UTC | 3D Feature Viewer 2.3.3 | Node v20.20.1
+Run 2026-12-07 04:13:20 UTC | 3D Feature Viewer 2.3.4 | Node v20.20.1
 Data: snapshot 2026-12-05 (created 2026-12-05; mode replay)
 Structures: AlphaFold DB models; AlphaMissense: AlphaFold DB; catalytic residues: M-CSA API. q <= 0.1; target 40 enzymes
 Pair weights: distance x AlphaFold PAE (as in the app)
