@@ -148,7 +148,7 @@ occupancy 0.5 s.
 
 ## CSV provenance line
 
-Exported CSVs start with one `# 3D Feature Viewer ...` provenance line (version, protein, each data source whose data is in the file with its version, or with `(no version; retrieved <date>)` when the source publishes none, and the latest retrieval date) before the column header. Example: `# 3D Feature Viewer 2.3.2 | P04637 | UniProt 2026_04 | EBI variation (no version; retrieved 2026-12-05) | AlphaFold DB v6 | AlphaMissense (no version; retrieved 2026-12-05) | retrieved 2026-12-05`. The provenance line is always exactly one line, so skip it by count: `pandas.read_csv(path, skiprows=1)` or R `read.csv(path, skip=1)`. Avoid `comment='#'` / `comment.char='#'`: they also cut a row at any `#` inside a text cell.
+Exported CSVs start with one `# 3D Feature Viewer ...` provenance line (version, protein, each data source whose data is in the file with its version, or with `(no version; retrieved <date>)` when the source publishes none, and the latest retrieval date) before the column header. Example: `# 3D Feature Viewer 2.3.3 | P04637 | UniProt 2026_04 | EBI variation (no version; retrieved 2026-12-05) | AlphaFold DB v6 | AlphaMissense (no version; retrieved 2026-12-05) | retrieved 2026-12-05`. The provenance line is always exactly one line, so skip it by count: `pandas.read_csv(path, skiprows=1)` or R `read.csv(path, skip=1)`. Avoid `comment='#'` / `comment.char='#'`: they also cut a row at any `#` inside a text cell.
 
 ## Cache
 

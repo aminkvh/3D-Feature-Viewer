@@ -41,19 +41,19 @@ class Static(unittest.TestCase):
         self.assertTrue(os.path.isfile(p), "plugins/pyproject.toml missing")
         t = open(p, encoding="utf-8").read()
         self.assertIn('name = "ufv3d"', t)
-        self.assertIn("2.3.2", t)                       # documented; the value itself comes from TOOL_VERSION
+        self.assertIn("2.3.3", t)                       # documented; the value itself comes from TOOL_VERSION
         self.assertIn("ufv_core.TOOL_VERSION", t)
         self.assertIn('requires-python = ">=3.9"', t)
         self.assertIn("numpy", t)
         self.assertIn("ufv3d = ", t)
-        self.assertEqual(core.TOOL_VERSION, "2.3.2")
+        self.assertEqual(core.TOOL_VERSION, "2.3.3")
 
     def test_cli_version_reads_core_constant(self):
         import ufv3d_cli
         self.assertEqual(ufv3d_cli.version_text(), core.TOOL_VERSION)
         r = subprocess.run([sys.executable, os.path.join(PLUGINS, "ufv3d_cli.py"), "--version"],
                            capture_output=True, text=True)
-        self.assertEqual(r.stdout.strip(), "2.3.2")
+        self.assertEqual(r.stdout.strip(), "2.3.3")
 
     def test_annotate_writes_provenance_first_line(self):
         import ufv3d_cli
@@ -68,7 +68,7 @@ class Static(unittest.TestCase):
             lines = open(out, encoding="utf-8").read().splitlines()
         core._PROVENANCE.clear()
         self.assertEqual(rc, 0)
-        self.assertEqual(lines[0], "# 3D Feature Viewer 2.3.2 | P04637 | UniProt 2026_04 | retrieved 2026-11-14")
+        self.assertEqual(lines[0], "# 3D Feature Viewer 2.3.3 | P04637 | UniProt 2026_04 | retrieved 2026-11-14")
         self.assertTrue(lines[1].startswith("position,"))
 
     def test_serve_uses_core_entry(self):
@@ -148,15 +148,15 @@ class BuildInstall(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             exe = os.path.join(bindir, "ufv3d")
             r = self._run([exe, "--version"], cwd=td)
-            self.assertEqual(r.stdout.strip(), "2.3.2", r.stderr)
+            self.assertEqual(r.stdout.strip(), "2.3.3", r.stderr)
             r = self._run([vpy, "-c", "import ufv_core; print(ufv_core.TOOL_VERSION)"], cwd=td)
-            self.assertEqual(r.stdout.strip(), "2.3.2", r.stderr)
+            self.assertEqual(r.stdout.strip(), "2.3.3", r.stderr)
             r = self._run([vpy, "-c", "import ufv3d_widget as w, os; print(os.path.isfile(w.JS_PATH), "
                            "'ufv3d_widget.js' in os.listdir(os.path.dirname(w.__file__)), w.JS_PATH, w.HAVE_ANYWIDGET)"], cwd=td)
             self.assertTrue(r.stdout.startswith("True True"), r.stdout + r.stderr)       # imports without anywidget, finds its JS
             self.assertIn("site-packages", r.stdout)
             r = self._run([vpy, "-m", "pip", "show", "ufv3d"])
-            self.assertIn("Version: 2.3.2", r.stdout)
+            self.assertIn("Version: 2.3.3", r.stdout)
             r = self._run([exe, "annotate", "NOTANACC", "--csv", os.path.join(td, "x.csv")], cwd=td)
             self.assertEqual(r.returncode, 1)
 

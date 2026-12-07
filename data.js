@@ -1163,7 +1163,7 @@ const DataProcessor = {
     DMS_UNCALIBRATED_LABEL: 'uncalibrated: higher = ? (see assay)',
     DMS_CALIBRATED_LABEL: 'calibrated: blue = normal, red = abnormal',
     // Data provenance: the tool version written to every export header and the sources in canonical order.
-    TOOL_VERSION: '2.3.2',
+    TOOL_VERSION: '2.3.3',
     PROVENANCE_SOURCES: ['UniProt', 'EBI variation', 'AlphaFold DB', 'AlphaMissense', 'ProtVar', 'gnomAD', 'MaveDB', 'ClinVar (NCBI)', 'PDBe/SIFTS', 'RCSB', 'AlphaFill',
                          '3D-Beacons', 'PDBe-KB', 'Open Targets', 'PubChem'],
     FETCH_TIMEOUT_MS: 30000,        // api.js _timedFetch: a request that has not answered after this long is abandoned and logged

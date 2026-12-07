@@ -2202,7 +2202,7 @@ DMS_RAMP = ["#2166ac", "#67a9cf", "#f7f7f7", "#ef8a62", "#b2182b"]       # 0 = n
 DMS_UNCALIBRATED_LABEL = "uncalibrated: higher = ? (see assay)"
 DMS_CALIBRATED_LABEL = "calibrated: blue = normal, red = abnormal"
 # Data provenance (data.js TOOL_VERSION / PROVENANCE_SOURCES / provenanceHeader; api.js provenance)
-TOOL_VERSION = "2.3.2"
+TOOL_VERSION = "2.3.3"
 PROVENANCE_SOURCES = ["UniProt", "EBI variation", "AlphaFold DB", "AlphaMissense", "ProtVar", "gnomAD", "MaveDB", "ClinVar (NCBI)",
                       "PDBe/SIFTS", "RCSB", "AlphaFill", "3D-Beacons", "PDBe-KB", "Open Targets", "PubChem"]
 _AA1_TO_3 = {v: k for k, v in _GNOMAD_AA3.items()}
