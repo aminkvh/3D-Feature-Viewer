@@ -870,14 +870,34 @@ def _genomic_hgvs(f):
 _RE_RSID = re.compile(r"^rs\d+$", re.I)
 
 
+def _ref_mismatch(f, pos, seq):
+    """2.3.4: a record whose stated wild-type residue(s) differ from the canonical sequence at its position is
+    mis-mapped upstream (e.g. NCI-TCGA entries carrying nucleotide changes such as G>T in the amino-acid fields) and is
+    dropped. Positions outside the sequence and non-residue wild types ('*', '-') are left to the existing handling."""
+    wt = f.get("wildType")
+    if not seq or not wt or not re.match(r"^[A-Z]+$", wt):
+        return False
+    try:
+        stop = int(f.get("end"))
+    except (TypeError, ValueError):
+        stop = pos
+    if pos < 1 or stop > len(seq):
+        return False
+    return seq[pos - 1:stop] != wt
+
+
 def _extract_variants(variation, am_map):
     out = []
+    seq = (variation or {}).get("sequence")
+    seq = seq if isinstance(seq, str) else ""
     for f in (variation or {}).get("features", []):
         if f.get("type") != "VARIANT":
             continue
         try:
             pos = int(f.get("begin"))
         except (TypeError, ValueError):
+            continue
+        if _ref_mismatch(f, pos, seq):
             continue
         if not f.get("alternativeSequence"):
             continue
@@ -2202,7 +2222,7 @@ DMS_RAMP = ["#2166ac", "#67a9cf", "#f7f7f7", "#ef8a62", "#b2182b"]       # 0 = n
 DMS_UNCALIBRATED_LABEL = "uncalibrated: higher = ? (see assay)"
 DMS_CALIBRATED_LABEL = "calibrated: blue = normal, red = abnormal"
 # Data provenance (data.js TOOL_VERSION / PROVENANCE_SOURCES / provenanceHeader; api.js provenance)
-TOOL_VERSION = "2.3.3"
+TOOL_VERSION = "2.3.4"
 PROVENANCE_SOURCES = ["UniProt", "EBI variation", "AlphaFold DB", "AlphaMissense", "ProtVar", "gnomAD", "MaveDB", "ClinVar (NCBI)",
                       "PDBe/SIFTS", "RCSB", "AlphaFill", "3D-Beacons", "PDBe-KB", "Open Targets", "PubChem"]
 _AA1_TO_3 = {v: k for k, v in _GNOMAD_AA3.items()}

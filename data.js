@@ -470,6 +470,20 @@ const DataProcessor = {
     },
 
     /**
+     * 2.3.4: a record whose stated wild-type residue(s) differ from the canonical sequence at its position is mis-mapped
+     * upstream (e.g. NCI-TCGA entries carrying nucleotide changes such as G>T in the amino-acid fields) and is dropped.
+     * Positions outside the sequence and non-residue wild types ('*', '-') are left to the existing handling.
+     */
+    _refMismatch(f, pos, seq) {
+        const wt = f.wildType;
+        if (!seq || !wt || !/^[A-Z]+$/.test(wt)) return false;
+        const end = parseInt(f.end);
+        const stop = isNaN(end) ? pos : end;
+        if (pos < 1 || stop > seq.length) return false;
+        return seq.slice(pos - 1, stop) !== wt;
+    },
+
+    /**
      * Extract variants from EBI variation API response.
      * Each variant has .position (residue number).
      */
@@ -477,10 +491,12 @@ const DataProcessor = {
         if (!variationData || !variationData.features) return [];
 
         const variants = [];
+        const seq = typeof variationData.sequence === 'string' ? variationData.sequence : '';
         variationData.features.forEach(f => {
             if (f.type !== 'VARIANT') return;
             const pos = parseInt(f.begin);
             if (isNaN(pos)) return;
+            if (this._refMismatch(f, pos, seq)) return;
             // Keep stop-gain / nonsense variants (alternativeSequence === '*'); only skip
             // entries with no substituted residue at all. AlphaMissense lookups for '*' simply
             // return null (it scores missense only), which the impact extractor handles.
@@ -1163,7 +1179,7 @@ const DataProcessor = {
     DMS_UNCALIBRATED_LABEL: 'uncalibrated: higher = ? (see assay)',
     DMS_CALIBRATED_LABEL: 'calibrated: blue = normal, red = abnormal',
     // Data provenance: the tool version written to every export header and the sources in canonical order.
-    TOOL_VERSION: '2.3.3',
+    TOOL_VERSION: '2.3.4',
     PROVENANCE_SOURCES: ['UniProt', 'EBI variation', 'AlphaFold DB', 'AlphaMissense', 'ProtVar', 'gnomAD', 'MaveDB', 'ClinVar (NCBI)', 'PDBe/SIFTS', 'RCSB', 'AlphaFill',
                          '3D-Beacons', 'PDBe-KB', 'Open Targets', 'PubChem'],
     FETCH_TIMEOUT_MS: 30000,        // api.js _timedFetch: a request that has not answered after this long is abandoned and logged

@@ -101,9 +101,9 @@ assert.strictEqual(variants.some(v => v.gnomadCounts), false, 'the old check cou
 const E = (source, version, retrieved) => ({ source, version, retrieved, url: '' });
 const entries = [E('UniProt', '2026_04', '2026-11-12'), E('gnomAD', 'gnomad_r4', '2026-11-13'), E('MaveDB', 'urn:mavedb:00000068-b-1', '2026-11-13')];
 assert.strictEqual(DP.provenanceHeader('P04637', entries, DP.provenanceUsed(false, DP.hasGnomadCounts(variants), false, false)),
-    '# 3D Feature Viewer 2.3.3 | P04637 | UniProt 2026_04 | gnomAD gnomad_r4 | retrieved 2026-11-13');
+    '# 3D Feature Viewer 2.3.4 | P04637 | UniProt 2026_04 | gnomAD gnomad_r4 | retrieved 2026-11-13');
 assert.strictEqual(DP.provenanceHeader('P04637', entries, DP.provenanceUsed(false, DP.hasGnomadCounts(DP.extractVariants(variation, null)), false, false)),
-    '# 3D Feature Viewer 2.3.3 | P04637 | UniProt 2026_04 | retrieved 2026-11-12');
+    '# 3D Feature Viewer 2.3.4 | P04637 | UniProt 2026_04 | retrieved 2026-11-12');
 
 // Sidebar row counts count only the variants the window can show: with a disease list, a variant without one of
 // those diseases is never drawn, so it must not inflate e.g. "3* expert panel (48)" when ticking it shows 14.
