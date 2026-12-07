@@ -56,6 +56,7 @@ process.stdout.write(JSON.stringify(out));
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
+@unittest.skipIf(ufv_core._numpy() is None, "numpy not installed (constraint clusters need it)")
 class TestPocketBasis(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
